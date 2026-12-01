@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <permission
+        android:name="com.miko.glasslayer.transsion.permission.PREFS"
+        android:protectionLevel="signature" />
+
+    <uses-permission android:name="com.miko.glasslayer.transsion.permission.PREFS" />
+
+    <queries>
+        <package android:name="com.android.systemui" />
+        <package android:name="com.android.settings" />
+        <package android:name="com.google.android.packageinstaller" />
+        <package android:name="com.android.packageinstaller" />
+        <package android:name="com.google.android.inputmethod.latin" />
+        <package android:name="com.transsion.launcher3" />
+        <package android:name="com.android.launcher3" />
+        <package android:name="com.transsion.livewallpaper.page" />
+        <package android:name="com.transsion.livewallpaper.custompictorial" />
+    </queries>
+
+    <application
+        android:name=".GlassLayerApp"
+        android:allowBackup="true"
+        android:description="@string/xposed_description"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.GlassLayer">
+        <activity
+            android:name=".ui.main.MainActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.GlassLayer"
+            android:windowSoftInputMode="adjustResize"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".ui.tile.GlassTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_glass"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <provider
+            android:name=".data.source.PrefsProvider"
+            android:authorities="com.miko.glasslayer.transsion.prefs"
+            android:directBootAware="true"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+
+        <receiver
+            android:name=".data.source.HookReportReceiver"
+            android:exported="true"
+            android:permission="android.permission.STATUS_BAR_SERVICE">
+            <intent-filter>
+                <action android:name="com.miko.glasslayer.transsion.action.HOOK_REPORT" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

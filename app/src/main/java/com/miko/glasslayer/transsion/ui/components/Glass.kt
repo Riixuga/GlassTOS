@@ -1,0 +1,47 @@
+package com.miko.glasslayer.transsion.ui.components
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.dp
+import com.miko.glasslayer.transsion.ui.theme.Surface
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+
+@Composable
+fun Modifier.glass(
+    backdrop: Backdrop,
+    shape: Shape,
+    tint: (() -> Color)? = null,
+    frosted: Boolean = false,
+    exported: LayerBackdrop? = null
+): Modifier {
+    val surface = Surface
+    val surfaceTint = tint ?: { surface }
+    return drawBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = {
+            vibrancy()
+            if (frosted) {
+                blur(FROST_BLUR.toPx())
+                lens(FROST_REFRACTION.toPx(), FROST_REFRACTION.toPx() * 2f, depthEffect = true)
+            }
+        },
+        highlight = { Highlight.Default.copy(alpha = RIM_ALPHA) },
+        exportedBackdrop = exported,
+        onDrawSurface = {
+            drawRect(surfaceTint())
+        }
+    )
+}
+
+private const val RIM_ALPHA = 0.5f
+private val FROST_BLUR = 4.dp
+private val FROST_REFRACTION = 16.dp

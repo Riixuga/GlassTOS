@@ -1,0 +1,129 @@
+# Glass Layer Transsion: port notes
+
+Package / applicationId: `com.miko.glasslayer.transsion`. Hook entry point: `...xposed.ModuleMain` (libxposed API 101+, scope: SystemUI).
+
+The module degrades gracefully: when a hook target does not exist on the device, that installer reports
+"no hooks matched" and stays inactive instead of crashing. Open the app, go to Status, request a hook report
+and check which mods have hooks > 0.
+
+## Status against TranSystemUI.apk (class and method names checked in dex, behaviour not yet tested on device)
+
+| Status | Mods |
+| --- | --- |
+| Targets found | BackGesture, BouncerScrim, ChargingRipple, DialogGlass, QsOpenMotion, SliderGlass, UnlockRipple, DisplayRootTracker, DozeTracker, TouchTracker |
+| Partly found, needs replacement hooks | QsTileGlass, NotificationGlass, VolumeGlass, VolumePanelGlass, PowerMenuGlass, BouncerGlass, LockscreenClockGlass, LockscreenShortcutGlass, MediaGlass, SwitchGlass, ButtonGlass, ShadeGlass |
+| Compose target missing, XOS uses View path | BrightnessGlass, QsFooterGlass, StatusBarChipGlass, TransitionGlass |
+
+## Done in this fork
+
+- The module now also loads in the launcher process (`LauncherModule`, packages in `META-INF/xposed/scope.list`).
+  The real package names, read from the shipped APKs, are `com.transsion.launcher3` (XOS Launcher 17.3.0.505),
+  `com.transsion.livewallpaper.page` (Wallpapers 1.0.16.344) and `com.transsion.livewallpaper.custompictorial`
+  (Custom Pictorial 1.0.16.160). The earlier guesses (`com.transsion.hilauncher`, `com.transsion.wallpaper`, ...)
+  matched nothing, so the launcher looked unhooked. Those processes get the class-agnostic installers
+  (`ViewGlassUnderlay`, `ButtonGlass`, `SliderGlass`, `SwitchGlass`) and keep live backdrop capture enabled, unlike
+  Settings where it is switched off.
+- The lockscreen clock is **not** in the wallpaper APKs: the live-wallpaper packages only ship the wallpaper
+  catalogue. The clock is `com.transsion.keyguard.clock.ui.KeyguardClockView` (a `RelativeLayout`) inside
+  `com.android.systemui` (classes3.dex), created by a `(Context, ClockInfo) -> KeyguardClockView` factory.
+  `LockscreenClockGlass` now watches that view from its constructor, so the existing wallpaper-mask glass runs on it.
+- `LauncherGlass` (launcher process) draws the two surfaces the user asked for:
+  - Dock / dockbar: `com.android.launcher3.TrHotseatBackgroundHelper.drawRoundRect(Canvas, float, int, boolean)`
+    paints the pill with `fillPaint` + `borderPaint` instead of a background drawable. The hook clears both colours
+    for the duration of the call and draws `ComposeLiquidGlass.drawView` over the helper's own `rectF`, with the
+    radius from `getThirdRadius()` clamped to half the short side.
+  - Folder: `com.android.launcher3.folder.Folder` overrides `getBackground()` to return its `mBackground`
+    `GradientDrawable`, so the open folder panel is attached to `ViewGlassUnderlay` on `onAttachedToWindow` and gets
+    the same treatment as a SystemUI card (stock alpha reduced, glass drawn underneath, radius from the drawable).
+- `SurfaceProbe` logs the launcher/wallpaper view class names that look like glass surfaces (dock, folder, blur,
+  wallpaper, clock, ...) once each. It draws nothing; it exists so the launcher and wallpaper hooks can be pointed
+  at the real XOS classes after one run (filter the LSPosed log for `SurfaceProbe`).
+- NotificationGlass hooks `TrNotificationBackgroundView.onDraw` as well as the AOSP base class. The XOS subclass
+  overrides `onDraw`, so hooking only the base class misses it. A per-thread guard prevents double drawing when the
+  override calls super.
+- Notification corners: XOS leaves `mCornerRadii` at zero, so the radius is resolved from the background drawable,
+  then the row, then the platform `notification_corner_radius` (28dp fallback). Clipped rows keep square edges,
+  and a row only keeps a square bottom when the next row in the same container starts where it ends, because XOS
+  leaves `mBottomIsRounded` false and trusting it squared the bottom of every card. Clipped rows keep the full card
+  shape and are cut by the canvas clip instead of losing their corners, which is what squared the cards behind a stack.
+- Notification tint in the shader only replaces the background colour layer. Rows without one keep their stock
+  tint through the background alpha; tinting them in the shader too is what made the shade look grey.
+- Notification tint is passed into the glass shader instead of being painted as an opaque path on top, which used to
+  wash the blur out on light (system) notification surfaces.
+- The QS "open animation" mod (QsOpenMotion) was removed, along with its setting, so opening the shade is instant.
+
+## Diagnostics
+
+NotificationGlass logs each distinct event once (hook reached, or the exact reason glass is skipped). Check the hook
+report in the app or the LSPosed log, filter "NotificationGlass".
+
+## `1.3.0-transsion.9`
+
+- Dock, root cause found in the launcher dex: `SmoothRoundWidgetLayout` (the `mHotseatBgOverlay` instance) fills its
+  own canvas with `getContext().getColor(mDefaultBgColor)` at the start of `dispatchDraw`, then draws its children and
+  restores. That fill is what covered the glass, even after the overlay background was hidden by `tintInGlass`. The
+  overlay's `dispatchDraw` is now replaced with `ViewGroup.dispatchDraw` (reflection, same instance) while glass is
+  available, so the icons still draw and only the stock fill disappears. The stock background is still hidden through
+  `ViewGlassUnderlay`. Log: `dock: stock fill skipped on the overlay`.
+- Folder: glass is now attached to `Folder.mBackground` (the `FolderPagedView` panel) as well as to `Folder` itself.
+- Notification rows in the shade were skipped by their own surface flag: the report shows
+  `enabled=false` for `notifications` and `lockscreen_notifications` while heads-up works, i.e. the module is being told
+  those two pages are off. The skip line now prints every input (`module`, `notifications`, `headsUp`, `keyguard`,
+  `onKeyguard`) so a single log settles it.
+
+## `1.3.0-transsion.10`
+
+Hook positions taken from the launcher-glass module that was hand-written for this ROM (`com.riixuga.launcherglass`,
+`1.0`), read back from its dex:
+
+- Dock: the visible pill is `TrHotseat.mHotseatBgOverlay`, a `SmoothRoundWidgetLayout` added under the hotseat. Its
+  `draw` only clips and then delegates, and its `dispatchDraw` fills the whole canvas with
+  `context.getColor(mDefaultBgColor)` — that fill is what covered the glass. `LauncherGlass` now hooks
+  `SmoothRoundWidgetLayout.draw`, and for a view whose parent chain contains `Hotseat` it draws the glass from the
+  overlay's own canvas and returns without the stock frame, so no per-frame reflection into `dispatchDraw` is needed
+  anymore. Radius comes from `mCornerRadius`, clamped to half the short side. Log: `dock: glass drawn on the hotseat overlay`.
+- Dock fallback (`TrHotseatBackgroundHelper.drawRoundRect`) is still hooked for builds without the overlay, and its
+  two Paints are cleared while the hotseat owns an overlay so the pill is not painted twice. The hotseat `onDraw`
+  hook now only records `mIsSuportBackground` / `mIsSmoothRoundBGSupport` / `mHotseatBgOverlay` for diagnostics.
+- Folder icon: `FolderIcon.drawBackground(Canvas)` (inherited by `TrFolderIcon`) is the method that paints the tile's
+  preview background. The glass is drawn there over the bounds the preview background reports through `getBounds`,
+  and the stock shape is skipped for that frame. `TrFolderIcon.isUnionEnable()` now returns `false` so XOS's own
+  union effect does not paint behind the glass. Log: `folder: glass drawn on the folder tile`.
+- `TrUnionGaussianBlurHelper.disableCrossWindowBlur(View)` and `disableUnionBlur(View)` are called once per replaced
+  view; without that the launcher's own cross-window blur sits behind the glass and reads as a grey panel.
+- The open folder panel (`Folder` / `Folder.mBackground`) keeps the underlay attachment from `.9`.
+
+## `1.3.0-transsion.11`
+
+- Folder icon: both the AOSP `FolderIcon` and the XOS `TrFolderIcon` are hooked now (the previous build only hooked the first class that existed, which was the base class, so an overridden `drawBackground` in `TrFolderIcon` never ran). Stock blur helper calls are each wrapped so a missing method cannot abort the others.
+- Dock: `underHotseat` now matches the ROM's own check (direct parent class name, walking its superclass chain for `Hotseat`) before falling back to the parent chain, and logs the overlay's parent when it is not a hotseat so a missing dock can be traced.
+- (still pending device log) system notifications (flashlight/timer/recorder), stacked hide-content rows and lockscreen media remain stock; notification centre / QS blur reduction and dimming remain via ShadeGlass defaults.
+
+## Known conflicts / next work
+
+- Launcher status after `1.3.0-transsion.8` (hooks written from the dex, not yet seen on a device). The dex shows
+  `TrHotseat.onDraw` -> `super.onDraw` -> `TrHotseatBackgroundHelper.drawRoundRect(canvas, scale, columns, flag)`
+  guarded by `mIsSuportBackground`, so the helper path is real. `mHotseatBgOverlay: SmoothRoundWidgetLayout` is a
+  second layer that draws after `onDraw` and can bury the glass, so the hotseat is now hooked too: the overlay is
+  attached with `tintInGlass` (stock drawable alpha 0, tint inside the shader) whenever it owns a background, and the
+  helper path is skipped for that hotseat to avoid drawing the pill twice. The same `tintInGlass` flag is used for
+  folders, whose stock `mBackground` GradientDrawable was covering the glass.
+- Log line `LauncherGlass dock: supports=.. smoothRound=.. helper=.. overlay=..` reports which dock path this build
+  uses; `dock: glass attached on <class>` confirms the overlay took over. If nothing appears, the module is not loaded
+  in `com.transsion.launcher3` yet (scope change needs one reboot).
+- Launcher hook targets that are still untouched: `TrNewAZCategoryFolderBlurBackgroundController` (all-apps folder
+  blur), `com.transsion.launcher3.gaussian.TrGaussianBlurHelper` (launcher's own gaussian blur),
+  `com.android.launcher3.popup.PopupBlurHelper` (long-press popup) and `TrWorkSpace`.
+
+- XOS has its own glass/blur pipeline (`DepthUtil`, `TranBlurController`, `PanelBlurView`, and
+  `TrNotificationBackgroundView.setLiquidGlassDrawable`). It can overlap with this module's glass on notifications and panels.
+- XOS View targets for the rewrites: `BrightnessSliderView` / `TrBrightnessSliderView` / `ToggleSeekBar` (brightness),
+  `ChipBackgroundContainer` / `OngoingPrivacyChip` (status bar chips), `TransitionAnimator` /
+  `GhostedViewTransitionAnimatorController` (transitions). The QS footer class still has to be located
+  (probably under `com.transsion.systemui.controlcenter`).
+- Volume: `TrVolumeDialogImpl`; power menu: `TrGlobalActionsDialogLite`.
+
+## Build
+
+Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,
+`KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` secrets to keep a stable signing key.

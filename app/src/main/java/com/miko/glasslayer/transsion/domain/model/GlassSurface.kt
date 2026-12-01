@@ -1,0 +1,29 @@
+package com.miko.glasslayer.transsion.domain.model
+
+enum class GlassSurface {
+    TILES,
+    FOOTER,
+    BRIGHTNESS,
+    MEDIA,
+    NOTIFICATIONS,
+    HEADS_UP,
+    LOCKSCREEN_NOTIFICATIONS,
+    LOCKSCREEN_SHORTCUTS,
+    LOCKSCREEN_CLOCK,
+    FINGERPRINT,
+    BOUNCER,
+    VOLUME,
+    POWER_MENU,
+    SWITCHES,
+    SLIDERS,
+    BUTTONS,
+    VOLUME_PANEL,
+    DIALOGS,
+    TOASTS,
+    BACK_GESTURE,
+    STATUS_BAR_CHIPS,
+    TRANSITIONS,
+    SETTINGS_CARDS,
+    INSTALLER_DIALOGS,
+    KEYBOARD
+}

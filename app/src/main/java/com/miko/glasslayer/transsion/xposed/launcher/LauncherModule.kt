@@ -1,0 +1,70 @@
+package com.miko.glasslayer.transsion.xposed.launcher
+
+import android.content.pm.ApplicationInfo
+import com.miko.glasslayer.transsion.xposed.hook.HookEnv
+import com.miko.glasslayer.transsion.xposed.prefs.ModulePrefs
+import com.miko.glasslayer.transsion.xposed.systemui.ButtonGlass
+import com.miko.glasslayer.transsion.xposed.systemui.GlassConfig
+import com.miko.glasslayer.transsion.xposed.systemui.SliderGlass
+import com.miko.glasslayer.transsion.xposed.systemui.SwitchGlass
+import com.miko.glasslayer.transsion.xposed.systemui.ViewGlassUnderlay
+import java.util.concurrent.atomic.AtomicBoolean
+
+// XOS keeps the launcher (dock, folders) in its own APK, so nothing hooked inside SystemUI ever
+// reaches it. The lockscreen clock itself lives in SystemUI (com.transsion.keyguard.clock), the
+// live-wallpaper APKs only ship the wallpaper catalogue. This module runs the launcher hooks plus
+// the class-agnostic installers in that process; SurfaceProbe reports unknown glass surfaces.
+object LauncherModule {
+
+    val PACKAGES = setOf(
+        "com.transsion.launcher3",
+        "com.android.launcher3",
+        "com.transsion.livewallpaper.page",
+        "com.transsion.livewallpaper.custompictorial"
+    )
+
+    private val started = AtomicBoolean(false)
+
+    private val installers: List<Pair<String, () -> Int>> = listOf(
+        "ViewGlassUnderlay" to ViewGlassUnderlay::install,
+        "ButtonGlass" to ButtonGlass::install,
+        "SliderGlass" to SliderGlass::install,
+        "SwitchGlass" to SwitchGlass::install,
+        "LauncherGlass" to LauncherGlass::install,
+        "SurfaceProbe" to SurfaceProbe::install
+    )
+
+    fun claim(): Boolean = started.compareAndSet(false, true)
+
+    fun start(info: ApplicationInfo?) {
+        // Live backdrop stays on here: unlike Settings, the launcher is drawn straight over the
+        // wallpaper, so its dock and folder glass needs the real-time capture path.
+        ModulePrefs.init(HookEnv.module, info?.deviceProtectedDataDir)
+        GlassConfig.reload()
+        ModulePrefs.addListener {
+            GlassConfig.reload()
+            refresh()
+        }
+        installers.forEach { (name, install) ->
+            try {
+                HookEnv.owner = name
+                val hooks = install()
+                HookEnv.log(if (hooks > 0) "Launcher $name: $hooks hooks" else "Launcher $name: no hooks matched")
+            } catch (throwable: Throwable) {
+                HookEnv.log("Launcher $name install failed", throwable)
+            }
+        }
+        HookEnv.owner = ""
+    }
+
+    private fun refresh() {
+        try {
+            ViewGlassUnderlay.refresh()
+            ButtonGlass.refresh()
+            SliderGlass.refresh()
+            SwitchGlass.refresh()
+        } catch (throwable: Throwable) {
+            HookEnv.log("Launcher refresh failed", throwable)
+        }
+    }
+}
