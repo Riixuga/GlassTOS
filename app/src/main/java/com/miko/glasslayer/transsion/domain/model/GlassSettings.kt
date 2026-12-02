@@ -1,5 +1,7 @@
 package com.miko.glasslayer.transsion.domain.model
 
+import com.miko.glasslayer.transsion.data.source.PrefKeys
+
 data class GlassSettings(
     val toggles: Map<GlassToggle, Boolean> = emptyMap(),
     val levels: Map<GlassLevel, Float> = emptyMap(),
@@ -19,6 +21,21 @@ data class GlassSettings(
     fun override(surface: GlassSurface, param: StyleParam): Float? = overrides[surface]?.get(param)
 
     fun effective(surface: GlassSurface, param: StyleParam): Float = override(surface, param)
-        ?: if (surface == GlassSurface.DOCK || surface == GlassSurface.FOLDER) effective(GlassSurface.LAUNCHER, param)
-        else style(param)
+        ?: launcherDefault(surface, param)
+        ?: style(param)
+
+    // Dock and folders follow the Launcher page, never the global glass style. Keep the values in sync with
+    // GlassConfig.reload, which the module reads.
+    private fun launcherDefault(surface: GlassSurface, param: StyleParam): Float? = when {
+        surface == GlassSurface.LAUNCHER -> when (param) {
+            StyleParam.BLUR_RADIUS -> PrefKeys.DEFAULT_LAUNCHER_BLUR
+            StyleParam.REFRACTION -> PrefKeys.DEFAULT_LAUNCHER_REFRACTION
+            StyleParam.REFLECTION -> PrefKeys.DEFAULT_LAUNCHER_REFLECTION
+            StyleParam.RIM -> PrefKeys.DEFAULT_LAUNCHER_RIM
+            StyleParam.SHADOW -> PrefKeys.DEFAULT_LAUNCHER_SHADOW
+        }
+
+        surface == GlassSurface.DOCK || surface == GlassSurface.FOLDER -> launcherDefault(GlassSurface.LAUNCHER, param)
+        else -> null
+    }
 }

@@ -298,7 +298,9 @@ enum class GlassPage(
         null,
         GlassSurface.FOLDER,
         true,
-        listOf(GlassLevel.FOLDER_TINT)
+        listOf(GlassLevel.FOLDER_TINT),
+        // Folder tiles draw no border, so only blur, refraction, reflection and shadow do anything.
+        listOf(StyleParam.BLUR_RADIUS, StyleParam.REFRACTION, StyleParam.REFLECTION, StyleParam.SHADOW)
     );
 
     val hasSettings: Boolean

@@ -488,11 +488,9 @@ internal class GlassSheet {
         buildOutline(width, height, radius, shape)
         ensureShaders(width, height, density, style, alpha)
 
-        // The strokes are clipped to the outline, so only half of each width shows. On a small tile the fixed dp
-        // widths turn into a heavy border; thin mode caps them to a fraction of the tile's short side.
+        // Folder tiles have no border at all: the glass body is the whole tile. Only its soft contact shadow and
+        // the interior sheen/glint are kept, so nothing draws a ring around a 1x1 tile.
         val minSide = min(width, height)
-        val depthWidth = if (thin) min(minSide * THIN_DEPTH_FRACTION, THIN_DEPTH_MAX_DP * density) else 2f * DEPTH_DP * density
-        val bevelWidth = if (thin) min(minSide * THIN_BEVEL_FRACTION, THIN_BEVEL_MAX_DP * density) else 2f * BEVEL_DP * density
 
         val count = canvas.save()
         try {
@@ -507,16 +505,18 @@ internal class GlassSheet {
                 canvas.drawRect(0f, 0f, width, height, fill)
                 fill.shader = null
             }
-            line.alpha = 255
-            line.shader = depth
-            line.strokeWidth = depthWidth
-            canvas.drawPath(outline, line)
-            if (style.rim > 0f) {
-                line.shader = bevel
-                line.strokeWidth = bevelWidth
+            if (!thin) {
+                line.alpha = 255
+                line.shader = depth
+                line.strokeWidth = 2f * DEPTH_DP * density
                 canvas.drawPath(outline, line)
+                if (style.rim > 0f) {
+                    line.shader = bevel
+                    line.strokeWidth = 2f * BEVEL_DP * density
+                    canvas.drawPath(outline, line)
+                }
+                line.shader = null
             }
-            line.shader = null
         } finally {
             canvas.restoreToCount(count)
         }
@@ -634,11 +634,7 @@ internal class GlassSheet {
         const val DEPTH_DP = 2.5f
         const val DEPTH_ALPHA = 0.16f
 
-        // Thin mode (folder tiles): hairline strokes, capped in dp so a small 1x1 tile never gets a heavy border.
-        const val THIN_DEPTH_FRACTION = 0.010f
-        const val THIN_BEVEL_FRACTION = 0.007f
+        // Thin mode (folder tiles) draws no border; only the contact shadow is capped to the tile's short side.
         const val THIN_SHADOW_FRACTION = 0.03f
-        const val THIN_DEPTH_MAX_DP = 1.6f
-        const val THIN_BEVEL_MAX_DP = 1.2f
     }
 }

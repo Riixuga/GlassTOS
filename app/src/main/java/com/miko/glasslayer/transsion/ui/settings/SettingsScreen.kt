@@ -75,8 +75,14 @@ fun SettingsScreen(
                 GlassContainer(CardShape, dimmed.animateItem(), enabled = enabled) {
                     group.pages.forEachIndexed { index, page ->
                         if (index > 0) RowDivider()
-                        val toggle = page.toggle ?: return@forEachIndexed
-                        if (page.hasSettings) {
+                        val toggle = page.toggle
+                        if (toggle == null) {
+                            // Pages without a switch (the Launcher group) only open their own settings page.
+                            ChoiceRow(
+                                stringResource(page.title),
+                                stringResource(page.summary)
+                            ) { onOpen(page) }
+                        } else if (page.hasSettings) {
                             SplitToggleRow(
                                 stringResource(page.title),
                                 stringResource(page.summary),

@@ -298,10 +298,20 @@ object GlassConfig {
         val rim = ModulePrefs.float(PrefKeys.RIM, PrefKeys.DEFAULT_STYLE)
         val shadow = ModulePrefs.float(PrefKeys.SHADOW, PrefKeys.DEFAULT_STYLE)
         global = styleOf(blurDp, refraction, reflection, rim, shadow)
-        // The launcher has its own base style, so its sliders never move the notification/global glass. Dock and
-        // folders inherit that base and can still be overridden per surface on their own pages.
+        // The launcher has its own base style, so its sliders never move the notification/global glass and the
+        // global sliders never move the launcher. Dock and folders inherit that base and can still be overridden
+        // per surface on their own pages.
         val base = listOf(blurDp, refraction, reflection, rim, shadow)
-        val launcher = base.mapIndexed { index, value -> override(PrefKeys.LAUNCHER, PrefKeys.STYLE_PARAMS[index], value) }
+        val launcherDefaults = listOf(
+            PrefKeys.DEFAULT_LAUNCHER_BLUR,
+            PrefKeys.DEFAULT_LAUNCHER_REFRACTION,
+            PrefKeys.DEFAULT_LAUNCHER_REFLECTION,
+            PrefKeys.DEFAULT_LAUNCHER_RIM,
+            PrefKeys.DEFAULT_LAUNCHER_SHADOW
+        )
+        val launcher = launcherDefaults.mapIndexed { index, value ->
+            override(PrefKeys.LAUNCHER, PrefKeys.STYLE_PARAMS[index], value)
+        }
         surfaces = PrefKeys.STYLE_SURFACES.associateWith { surface ->
             val values = when (surface) {
                 PrefKeys.LAUNCHER -> launcher

@@ -154,6 +154,12 @@ object PrefKeys {
     const val DEFAULT_NOTIFICATION_TINT = 55f
     const val DEFAULT_DOCK_TINT = 30f
     const val DEFAULT_FOLDER_TINT = 30f
+    // The launcher has its own base style, so the global sliders never move the dock or the folders.
+    const val DEFAULT_LAUNCHER_BLUR = 12f
+    const val DEFAULT_LAUNCHER_REFRACTION = 25f
+    const val DEFAULT_LAUNCHER_REFLECTION = 100f
+    const val DEFAULT_LAUNCHER_RIM = 100f
+    const val DEFAULT_LAUNCHER_SHADOW = 100f
     const val DEFAULT_NOTIFICATION_FOOTER_TINT = 30f
     const val DEFAULT_HEADS_UP_TINT = 55f
     const val DEFAULT_LOCKSCREEN_NOTIFICATION_TINT = 55f
