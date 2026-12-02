@@ -1,5 +1,6 @@
 package com.miko.glasslayer.transsion.xposed.glass
 
+import android.app.WallpaperManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -28,6 +29,7 @@ import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 object ComposeLiquidGlass : BackdropClient {
 
@@ -44,6 +46,9 @@ object ComposeLiquidGlass : BackdropClient {
     private const val LAYOUT_COORDINATES_CLASS = "androidx.compose.ui.layout.LayoutCoordinates"
     private const val INT_STATE_CLASS = "androidx.compose.runtime.ParcelableSnapshotMutableIntState"
     private const val AMBIENT_REFRESH_RATE = 30f
+    private const val WALLPAPER_TAG = "ComposeLiquidGlass.wallpaper"
+    private const val WALLPAPER_SCALE = 0.5f
+    private const val WALLPAPER_CHECK_MS = 4000L
 
     private val surfaces = WeakHashMap<Any, GlassSurface>()
     private val views = WeakHashMap<View, Long>()
@@ -85,6 +90,12 @@ object ComposeLiquidGlass : BackdropClient {
 
     @Volatile
     private var frameInterval = 0L
+
+    private var wallpaperBackdrop: BackdropFrame? = null
+    private var wallpaperKey = Int.MIN_VALUE
+    private var wallpaperCheckedAt = 0L
+    private var wallpaperWidth = 0
+    private var wallpaperHeight = 0
 
     private val watchLocation = IntArray(2)
     private val movedViews = ArrayList<View>()
@@ -267,14 +278,18 @@ object ComposeLiquidGlass : BackdropClient {
         }
         views[view] = now
 
-        refreshExcludedLayers()
-        if (!registered) {
-            registered = true
-            BackdropCapture.register(this)
+        // In the launcher the glass sits on the wallpaper and nothing else may end up inside it. A display capture
+        // there also caught other app windows and the notification shade (during the return-to-home transition as
+        // well), so the launcher reads the wallpaper itself instead of the screen.
+        val current: BackdropFrame?
+        if (excludeOwnWindows) {
+            current = wallpaperFrame(view)
+            if (current == null) startLiveCapture(view)
+        } else {
+            startLiveCapture(view)
+            current = frameFor(surface)
         }
-        watch(view)
-
-        val current = frameFor(surface) ?: run {
+        if (current == null) {
             pendingViews[view] = true
             return false
         }
@@ -614,6 +629,66 @@ object ComposeLiquidGlass : BackdropClient {
             if (now - lastDrawn <= stale || pendingViews.containsKey(view) || keptAlive) view.invalidate() else views.remove(view)
         }
         pendingViews.clear()
+    }
+
+    private fun startLiveCapture(view: View) {
+        refreshExcludedLayers()
+        if (!registered) {
+            registered = true
+            BackdropCapture.register(this)
+        }
+        watch(view)
+    }
+
+    // Wallpaper-only backdrop for the launcher. It is a still frame built from the system wallpaper, so no folder,
+    // dock or panel can ever blur the shade, an app or the launcher's own icons.
+    private fun wallpaperFrame(view: View): BackdropFrame? {
+        val root = view.rootView
+        val width = root.width.takeIf { it > 0 } ?: view.resources.displayMetrics.widthPixels
+        val height = root.height.takeIf { it > 0 } ?: view.resources.displayMetrics.heightPixels
+        if (width <= 0 || height <= 0) return null
+        val now = SystemClock.uptimeMillis()
+        val cached = wallpaperBackdrop
+        val sameSize = cached != null && wallpaperWidth == width && wallpaperHeight == height
+        if (sameSize && now - wallpaperCheckedAt < WALLPAPER_CHECK_MS) return cached
+        wallpaperCheckedAt = now
+        return Guard.run(WALLPAPER_TAG, if (sameSize) cached else null) {
+            val manager = WallpaperManager.getInstance(view.context)
+            val key = manager.getWallpaperId(WallpaperManager.FLAG_SYSTEM)
+            if (!sameSize || key != wallpaperKey) {
+                wallpaperKey = key
+                wallpaperWidth = width
+                wallpaperHeight = height
+                wallpaperBackdrop = loadWallpaper(manager, width, height) ?: if (sameSize) cached else null
+            }
+            wallpaperBackdrop
+        }
+    }
+
+    private fun loadWallpaper(manager: WallpaperManager, width: Int, height: Int): BackdropFrame? {
+        val drawable = manager.peekDrawable() ?: return null
+        val bitmapWidth = (width * WALLPAPER_SCALE).roundToInt().coerceAtLeast(1)
+        val bitmapHeight = (height * WALLPAPER_SCALE).roundToInt().coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val sourceWidth = drawable.intrinsicWidth.takeIf { it > 0 } ?: bitmapWidth
+        val sourceHeight = drawable.intrinsicHeight.takeIf { it > 0 } ?: bitmapHeight
+        val cover = maxOf(bitmapWidth.toFloat() / sourceWidth, bitmapHeight.toFloat() / sourceHeight)
+        val drawnWidth = ceil(sourceWidth * cover).toInt()
+        val drawnHeight = ceil(sourceHeight * cover).toInt()
+        val left = (bitmapWidth - drawnWidth) / 2
+        val top = (bitmapHeight - drawnHeight) / 2
+        drawable.setBounds(left, top, left + drawnWidth, top + drawnHeight)
+        drawable.draw(canvas)
+        // A live wallpaper can return a drawable that has nothing to paint outside its own window. Leaving the
+        // frame empty would make the glass transparent, so the caller falls back to the live capture path instead.
+        if (bitmap.getPixel(bitmapWidth / 2, bitmapHeight / 2) == 0) return null
+        return BackdropFrame(
+            bitmap,
+            Rect(0, 0, width, height),
+            bitmapWidth.toFloat() / width,
+            capturedAt = SystemClock.uptimeMillis()
+        )
     }
 
     private fun watch(view: View) {

@@ -6,7 +6,6 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
@@ -56,13 +55,9 @@ object LauncherShapes {
     // Dock/folder tint is a 0..1 slider; the body alpha is that fraction scaled to a sensible black wash.
     internal const val TINT_SCALE = 0.35f
 
-    // Short side (dp) at which the folder rim reaches its full width. Smaller tiles fade the rim band down so a
-    // 1x1 folder does not end up with a border as thick as an expanded one.
-    private const val RIM_REFERENCE_DP = 140f
-    private const val MIN_RIM_SCALE = 0.2f
-
-    internal fun rimScale(minSide: Float, density: Float): Float =
-        (minSide / (RIM_REFERENCE_DP * density)).coerceIn(MIN_RIM_SCALE, 1f)
+    // Folder tiles keep a hairline rim only. A wider band reads as a thick border on a 1x1 tile, while the same
+    // band is barely visible on an expanded folder, so it is removed for every folder size instead of scaled.
+    private const val FOLDER_RIM_WIDTH = 0f
 
     // The module being off (or live glass disabled) hands the stock dock and folders back.
     // Not GlassConfig.glassAvailable: that also needs ComposeLiquidGlass.isAvailable, which looks up a Compose class
@@ -84,11 +79,8 @@ object LauncherShapes {
         val surface = GlassConfig.surface(surfaceKey)
         val tintFraction = if (surfaceKey == DOCK_SURFACE) GlassConfig.dockTint else GlassConfig.folderTint
         val tint = Color.argb((tintFraction * TINT_SCALE * 255f).roundToInt().coerceIn(0, 255), 0, 0, 0)
-        // The rim band is a fixed dp width, which reads as a thick border on a 1x1 tile and looks right on an
-        // expanded folder. Folder tiles scale it with their short side instead.
         val style = if (surfaceKey == FOLDER_SURFACE) {
-            val minSide = min(rect.width(), rect.height())
-            surface.style.copy(rimWidth = rimScale(minSide, view.resources.displayMetrics.density))
+            surface.style.copy(rimWidth = FOLDER_RIM_WIDTH)
         } else {
             surface.style
         }
@@ -265,8 +257,8 @@ internal object FolderGlassShape {
     private const val TAG_EDGE = "LauncherShapes.folder.edge"
 
     private val states = WeakHashMap<View, ShapeState>()
-    private val bounds = Rect()
     private val box = RectF()
+    private const val MIN_SHAPE_COVERAGE = 0.97f
 
     private fun Any?.number(name: String): Float? = (field(name) as? Number)?.toFloat()
 
@@ -278,32 +270,14 @@ internal object FolderGlassShape {
         if (width < 4 || height < 4) return null
         val state = states.getOrPut(view) { ShapeState() }
         val background = view.field("mBackground")
+        // The tile glass fills the whole folder cell. The stock preview background reports its own preview rect,
+        // which is inset on a 1x1 folder; drawing only that rect left a ring of uncovered wallpaper around the
+        // tile, and that ring is what read as a thick edge next to the wider folders. The stock shape is skipped
+        // for the frame, so the glass has to cover the tile edge to edge on every folder size.
         val rect = state.rect
-
-        val offsetX = background.number("mPreviewOffsetX")
-        val offsetY = background.number("mPreviewOffsetY")
-        val previewWidth = background.number("mPreviewWidth")
-        val previewHeight = background.number("mPreviewHeight")
+        rect.set(0f, 0f, width.toFloat(), height.toFloat())
         val baseX = background.number("basePreviewOffsetX")
         val baseY = background.number("basePreviewOffsetY")
-
-        if (offsetX != null && offsetY != null && previewWidth != null && previewHeight != null &&
-            previewWidth >= 4f && previewHeight >= 4f
-        ) {
-            rect.set(offsetX, offsetY, offsetX + previewWidth, offsetY + previewHeight)
-        } else {
-            bounds.setEmpty()
-            if (background != null) background.call("getBounds", bounds)
-            val size = background.number("previewSize")
-            when {
-                bounds.width() >= 4 && bounds.height() >= 4 -> rect.set(bounds)
-                baseX != null && baseY != null && size != null && size >= 4f ->
-                    rect.set(baseX, baseY, baseX + size, baseY + size)
-
-                else -> rect.set(0f, 0f, width.toFloat(), height.toFloat())
-            }
-        }
-        if (rect.width() < 4f || rect.height() < 4f) return null
 
         val density = view.resources.displayMetrics.density
         val half = min(rect.width(), rect.height()) * 0.5f
@@ -341,8 +315,10 @@ internal object FolderGlassShape {
         val height = rect.height()
         clip.computeBounds(box, true)
         if (box.isEmpty) return false
-        if (box.width() < width * 0.6f || box.width() > width * 1.4f) return false
-        if (box.height() < height * 0.6f || box.height() > height * 1.4f) return false
+        // Only a shape that already fills the tile is used. An inset outline would clip the glass away from the
+        // tile edge again, which is the ring the 1x1 folder showed.
+        if (box.width() < width * MIN_SHAPE_COVERAGE || box.width() > width / MIN_SHAPE_COVERAGE) return false
+        if (box.height() < height * MIN_SHAPE_COVERAGE || box.height() > height / MIN_SHAPE_COVERAGE) return false
 
         val centerX = box.centerX()
         val centerY = box.centerY()
