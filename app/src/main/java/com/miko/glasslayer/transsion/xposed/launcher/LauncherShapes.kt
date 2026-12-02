@@ -374,7 +374,8 @@ internal object FolderGlassShape {
                 fresh.rect,
                 fresh.radius,
                 if (fresh.hasShape) fresh.shape else null,
-                surface.style
+                surface.style,
+                thin = true
             )
         }
     }
@@ -464,7 +465,8 @@ internal class GlassSheet {
         radius: Float,
         shape: Path?,
         style: LiquidGlassStyle,
-        alpha: Float = 1f
+        alpha: Float = 1f,
+        thin: Boolean = false
     ) {
         val width = rect.width()
         val height = rect.height()
@@ -474,10 +476,16 @@ internal class GlassSheet {
         buildOutline(width, height, radius, shape)
         ensureShaders(width, height, density, style, alpha)
 
+        // The strokes are clipped to the outline, so only half of each width shows. On a small tile the fixed dp
+        // widths turn into a heavy border; thin mode caps them to a fraction of the tile's short side.
+        val minSide = min(width, height)
+        val depthWidth = if (thin) min(2f * DEPTH_DP * density, minSide * THIN_DEPTH_FRACTION) else 2f * DEPTH_DP * density
+        val bevelWidth = if (thin) min(2f * BEVEL_DP * density, minSide * THIN_BEVEL_FRACTION) else 2f * BEVEL_DP * density
+
         val count = canvas.save()
         try {
             canvas.translate(rect.left, rect.top)
-            drawShadow(canvas, density, style, alpha)
+            drawShadow(canvas, density, style, alpha, if (thin) minSide * THIN_SHADOW_FRACTION else null)
             canvas.clipPath(outline)
             if (style.reflection > 0f) {
                 fill.shader = sheen
@@ -489,11 +497,11 @@ internal class GlassSheet {
             }
             line.alpha = 255
             line.shader = depth
-            line.strokeWidth = 2f * DEPTH_DP * density
+            line.strokeWidth = depthWidth
             canvas.drawPath(outline, line)
             if (style.rim > 0f) {
                 line.shader = bevel
-                line.strokeWidth = 2f * BEVEL_DP * density
+                line.strokeWidth = bevelWidth
                 canvas.drawPath(outline, line)
             }
             line.shader = null
@@ -503,10 +511,10 @@ internal class GlassSheet {
     }
 
     // Soft contact shadow, drawn only outside the shape (clipOut), nudged down a little.
-    private fun drawShadow(canvas: Canvas, density: Float, style: LiquidGlassStyle, alpha: Float) {
+    private fun drawShadow(canvas: Canvas, density: Float, style: LiquidGlassStyle, alpha: Float, maxSpread: Float? = null) {
         val strength = (SHADOW_ALPHA * style.shadow * alpha).coerceIn(0f, 1f)
         if (strength <= 0f) return
-        val spread = SHADOW_SPREAD_DP * density
+        val spread = min(SHADOW_SPREAD_DP * density, maxSpread ?: Float.MAX_VALUE)
         val count = canvas.save()
         canvas.clipOutPath(outline)
         canvas.translate(0f, SHADOW_DY_DP * density)
@@ -613,5 +621,10 @@ internal class GlassSheet {
 
         const val DEPTH_DP = 2.5f
         const val DEPTH_ALPHA = 0.16f
+
+        // Thin mode (folder tiles): stroke widths as a fraction of the tile's short side.
+        const val THIN_DEPTH_FRACTION = 0.018f
+        const val THIN_BEVEL_FRACTION = 0.012f
+        const val THIN_SHADOW_FRACTION = 0.05f
     }
 }
