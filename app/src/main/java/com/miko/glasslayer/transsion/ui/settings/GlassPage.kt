@@ -273,6 +273,15 @@ enum class GlassPage(
         listOf(GlassLevel.KEYBOARD_TINT, GlassLevel.KEYBOARD_KEY_TINT, GlassLevel.KEYBOARD_ACCENT_TINT),
         listOf(StyleParam.BLUR_RADIUS, StyleParam.REFLECTION, StyleParam.RIM)
     ),
+    LAUNCHER(
+        R.string.mod_launcher,
+        R.string.page_launcher_title,
+        R.string.mod_launcher_summary,
+        null,
+        GlassSurface.LAUNCHER,
+        true,
+        emptyList()
+    ),
     DOCK(
         R.string.mod_dock,
         R.string.page_dock_title,

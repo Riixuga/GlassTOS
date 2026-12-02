@@ -18,5 +18,7 @@ data class GlassSettings(
 
     fun override(surface: GlassSurface, param: StyleParam): Float? = overrides[surface]?.get(param)
 
-    fun effective(surface: GlassSurface, param: StyleParam): Float = override(surface, param) ?: style(param)
+    fun effective(surface: GlassSurface, param: StyleParam): Float = override(surface, param)
+        ?: if (surface == GlassSurface.DOCK || surface == GlassSurface.FOLDER) effective(GlassSurface.LAUNCHER, param)
+        else style(param)
 }

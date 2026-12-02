@@ -58,6 +58,10 @@ object ComposeLiquidGlass : BackdropClient {
 
     private val excluded = ArrayList<ExcludedWindow>()
     private val keepAliveViews = WeakHashMap<View, Boolean>()
+    // SurfaceControls of this process's own app windows (the launcher). They are remembered separately from the
+    // rolling layer refresh so that a window-list change in the middle of a transition (notification shade opening
+    // or closing) cannot expose the launcher's icons to the backdrop capture for a frame.
+    private val ownSurfaces = WeakHashMap<View, SurfaceControl>()
     private val frames = WeakHashMap<View, BackdropFrame>()
     private val previousFrames = WeakHashMap<View, BackdropFrame>()
     private val glassRoots = ArrayList<View>()
@@ -573,6 +577,12 @@ object ComposeLiquidGlass : BackdropClient {
                 if (!glassBelow && window.surface.isValid) out.add(window.surface)
             }
         }
+        // Own windows stay excluded even when the latest refresh has not enumerated them yet.
+        synchronized(ownSurfaces) {
+            ownSurfaces.values.forEach { surface ->
+                if (surface.isValid && out.none { it === surface }) out.add(surface)
+            }
+        }
     }
 
     override fun onBackdrop(frame: BackdropFrame) {
@@ -596,8 +606,12 @@ object ComposeLiquidGlass : BackdropClient {
         if (lastFrameAt > 0L) frameInterval = now - lastFrameAt
         lastFrameAt = now
         val stale = staleMs()
+        // A kept-alive view is only redrawn while its window is the one on screen; behind the notification shade the
+        // launcher must not keep repainting, otherwise its surfaces flicker back into the capture while it animates.
+        val top = topRoot?.get()
         views.entries.toList().forEach { (view, lastDrawn) ->
-            if (now - lastDrawn <= stale || pendingViews.containsKey(view) || keepAliveViews.containsKey(view)) view.invalidate() else views.remove(view)
+            val keptAlive = keepAliveViews.containsKey(view) && (top == null || view.rootView === top)
+            if (now - lastDrawn <= stale || pendingViews.containsKey(view) || keptAlive) view.invalidate() else views.remove(view)
         }
         pendingViews.clear()
     }
@@ -780,7 +794,9 @@ object ComposeLiquidGlass : BackdropClient {
             if (!isSystem && !excludeOwnWindows) return@forEach
             val surface = root.call("getSurfaceControl") as? SurfaceControl
             if (surface != null && surface.isValid) {
-                layers.add(ExcludedWindow(view, surface, isSystem && type == WindowManager.LayoutParams.TYPE_STATUS_BAR, WindowLayers.of(type), own = !isSystem))
+                val own = !isSystem
+                if (own) synchronized(ownSurfaces) { ownSurfaces[view] = surface }
+                layers.add(ExcludedWindow(view, surface, isSystem && type == WindowManager.LayoutParams.TYPE_STATUS_BAR, WindowLayers.of(type), own = own))
             }
             if (view.visibility == View.VISIBLE) {
                 view.display?.let {
@@ -795,5 +811,7 @@ object ComposeLiquidGlass : BackdropClient {
             excluded.clear()
             excluded.addAll(layers)
         }
+        // Drop remembered own windows once their view is gone; the SurfaceControl must not outlive the window.
+        synchronized(ownSurfaces) { ownSurfaces.keys.removeAll { view -> !view.isAttachedToWindow } }
     }
 }

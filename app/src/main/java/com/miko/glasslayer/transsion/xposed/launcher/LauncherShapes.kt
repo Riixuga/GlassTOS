@@ -491,8 +491,8 @@ internal class GlassSheet {
         // The strokes are clipped to the outline, so only half of each width shows. On a small tile the fixed dp
         // widths turn into a heavy border; thin mode caps them to a fraction of the tile's short side.
         val minSide = min(width, height)
-        val depthWidth = if (thin) min(2f * DEPTH_DP * density, minSide * THIN_DEPTH_FRACTION) else 2f * DEPTH_DP * density
-        val bevelWidth = if (thin) min(2f * BEVEL_DP * density, minSide * THIN_BEVEL_FRACTION) else 2f * BEVEL_DP * density
+        val depthWidth = if (thin) min(minSide * THIN_DEPTH_FRACTION, THIN_DEPTH_MAX_DP * density) else 2f * DEPTH_DP * density
+        val bevelWidth = if (thin) min(minSide * THIN_BEVEL_FRACTION, THIN_BEVEL_MAX_DP * density) else 2f * BEVEL_DP * density
 
         val count = canvas.save()
         try {
@@ -634,9 +634,11 @@ internal class GlassSheet {
         const val DEPTH_DP = 2.5f
         const val DEPTH_ALPHA = 0.16f
 
-        // Thin mode (folder tiles): stroke widths as a fraction of the tile's short side.
-        const val THIN_DEPTH_FRACTION = 0.018f
-        const val THIN_BEVEL_FRACTION = 0.012f
-        const val THIN_SHADOW_FRACTION = 0.05f
+        // Thin mode (folder tiles): hairline strokes, capped in dp so a small 1x1 tile never gets a heavy border.
+        const val THIN_DEPTH_FRACTION = 0.010f
+        const val THIN_BEVEL_FRACTION = 0.007f
+        const val THIN_SHADOW_FRACTION = 0.03f
+        const val THIN_DEPTH_MAX_DP = 1.6f
+        const val THIN_BEVEL_MAX_DP = 1.2f
     }
 }

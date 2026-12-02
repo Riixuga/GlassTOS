@@ -29,6 +29,7 @@ object PrefKeys {
     const val MEDIA_TINT = "media_tint"
     const val BACKGROUND_DIM = "background_dim"
     const val BACKGROUND_BLUR = "background_blur"
+    const val LAUNCHER = "launcher"
     const val DOCK = "dock"
     const val DOCK_TINT = "dock_tint"
     const val FOLDER = "folder"
@@ -128,6 +129,7 @@ object PrefKeys {
         SETTINGS_CARDS,
         INSTALLER_DIALOGS,
         KEYBOARD,
+        LAUNCHER,
         DOCK,
         FOLDER
     )

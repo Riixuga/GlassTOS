@@ -334,6 +334,9 @@
     <string name="source_url" translatable="false">https://github.com/Mahmud0808/GlassLayer</string>
     <string name="support_url" translatable="false">https://buymeacoffee.com/drdisagree</string>
     <string name="group_launcher">Launcher</string>
+    <string name="mod_launcher">Glass style</string>
+    <string name="mod_launcher_summary">Blur, refraction and edge style for the home screen</string>
+    <string name="page_launcher_title">Launcher glass</string>
     <string name="mod_dock">Dock</string>
     <string name="mod_dock_summary">Glass dock bar on the home screen</string>
     <string name="page_dock_title">Dock</string>

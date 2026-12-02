@@ -298,14 +298,20 @@ object GlassConfig {
         val rim = ModulePrefs.float(PrefKeys.RIM, PrefKeys.DEFAULT_STYLE)
         val shadow = ModulePrefs.float(PrefKeys.SHADOW, PrefKeys.DEFAULT_STYLE)
         global = styleOf(blurDp, refraction, reflection, rim, shadow)
+        // The launcher has its own base style, so its sliders never move the notification/global glass. Dock and
+        // folders inherit that base and can still be overridden per surface on their own pages.
+        val base = listOf(blurDp, refraction, reflection, rim, shadow)
+        val launcher = base.mapIndexed { index, value -> override(PrefKeys.LAUNCHER, PrefKeys.STYLE_PARAMS[index], value) }
         surfaces = PrefKeys.STYLE_SURFACES.associateWith { surface ->
-            styleOf(
-                override(surface, PrefKeys.BLUR_RADIUS, blurDp),
-                override(surface, PrefKeys.REFRACTION, refraction),
-                override(surface, PrefKeys.REFLECTION, reflection),
-                override(surface, PrefKeys.RIM, rim),
-                override(surface, PrefKeys.SHADOW, shadow)
-            )
+            val values = when (surface) {
+                PrefKeys.LAUNCHER -> launcher
+                PrefKeys.DOCK, PrefKeys.FOLDER -> launcher.mapIndexed { index, value ->
+                    override(surface, PrefKeys.STYLE_PARAMS[index], value)
+                }
+
+                else -> base.mapIndexed { index, value -> override(surface, PrefKeys.STYLE_PARAMS[index], value) }
+            }
+            styleOf(values[0], values[1], values[2], values[3], values[4])
         }
         tileTint = percent(PrefKeys.TILE_TINT, PrefKeys.DEFAULT_TILE_TINT)
         activeTileTint = percent(PrefKeys.ACTIVE_TILE_TINT, PrefKeys.DEFAULT_ACTIVE_TILE_TINT)

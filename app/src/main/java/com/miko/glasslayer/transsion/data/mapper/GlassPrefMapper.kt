@@ -199,6 +199,7 @@ object GlassPrefMapper {
         GlassSurface.SETTINGS_CARDS -> PrefKeys.SETTINGS_CARDS
         GlassSurface.INSTALLER_DIALOGS -> PrefKeys.INSTALLER_DIALOGS
         GlassSurface.KEYBOARD -> PrefKeys.KEYBOARD
+        GlassSurface.LAUNCHER -> PrefKeys.LAUNCHER
         GlassSurface.DOCK -> PrefKeys.DOCK
         GlassSurface.FOLDER -> PrefKeys.FOLDER
     }
