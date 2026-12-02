@@ -99,6 +99,32 @@ Hook positions taken from the launcher-glass module that was hand-written for th
 - Dock: `underHotseat` now matches the ROM's own check (direct parent class name, walking its superclass chain for `Hotseat`) before falling back to the parent chain, and logs the overlay's parent when it is not a hotseat so a missing dock can be traced.
 - (still pending device log) system notifications (flashlight/timer/recorder), stacked hide-content rows and lockscreen media remain stock; notification centre / QS blur reduction and dimming remain via ShadeGlass defaults.
 
+## `1.3.0-transsion.12`
+
+Launcher dock and folder tiles are now replaced by glass **shapes** (`xposed/launcher/LauncherShapes.kt`) and the
+stock surfaces are switched off by the hooks in `LauncherGlass.kt`.
+
+- Bug fixed: the old `LauncherGlass.drawGlass` passed `FloatArray(4)` as radii to `ComposeLiquidGlass.drawView`, which
+  builds `Path.addRoundRect(..., radii, ...)` and needs 8 values. It threw on every call, `Guard` swallowed it, and the
+  dock/folder only ever showed the dark fallback. Shapes now pass `FloatArray(8)`.
+- `ComposeLiquidGlass.drawView` takes an optional `shape: Path?` (local to `left/top`) so a folder tile can be clipped to
+  the IconShape outline instead of a rounded rect. The shader still measures refraction against the rounded box.
+- A shape = body (liquid glass, dark translucent fallback while no backdrop frame exists) + `GlassSheet` edge pass
+  (outer shadow, bevel, specular sheen, glint toward the light, far-side depth), drawn over the icons.
+- Dock hooks: `TrHotseatBackgroundHelper.drawRoundRect` (record geometry, body if no overlay, skip stock paints),
+  `SmoothRoundWidgetLayout.draw` (hotseat child only: body on the overlay, stock blur off, stock draw skipped),
+  `TrHotseat.onDraw` (after: fallback body, serial check), `TrHotseat.dispatchDraw` (after: edge pass).
+- Folder hooks: `TrFolderIcon`/`FolderIcon.drawBackground` (body on tile bounds + clip path, stock skipped),
+  `TrFolderIcon.isUnionEnable` -> false, `dispatchDraw` (after: edge pass).
+- Hooks are looked up with `declaredIn`, which stops at framework classes, so a missing override can no longer become a
+  hook on `View.draw` / `ViewGroup.dispatchDraw`.
+- Stock is only skipped while the body pass succeeded; if its guard trips the stock dock/folder is drawn again.
+- Switches: `LauncherShapes.stock` (true keeps stock underneath, for comparing), `dockCornerDp`, `folderCornerDp`
+  (0 = radius reported by the launcher). Module off or live glass off hands the stock surfaces back.
+- Not verified on a device. Open question: whether the launcher process may capture the screen at all and whether that
+  capture includes the launcher's own window (the glass would then sample itself). Filter the LSPosed log for
+  `LauncherGlass` and `BackdropCapture`.
+
 ## Known conflicts / next work
 
 - Launcher status after `1.3.0-transsion.8` (hooks written from the dex, not yet seen on a device). The dex shows

@@ -211,7 +211,8 @@ object ComposeLiquidGlass : BackdropClient {
         alpha: Float = 1f,
         key: Int = 0,
         openSmallEdges: Boolean = false,
-        join: GlassJoin? = null
+        join: GlassJoin? = null,
+        shape: Path? = null
     ): Boolean {
         if (width <= 0f || height <= 0f || !view.isAttachedToWindow) return false
 
@@ -266,7 +267,9 @@ object ComposeLiquidGlass : BackdropClient {
             return false
         }
         val path = surface.path(key)
-        path.addRoundRect(0f, 0f, width, height, radii, Path.Direction.CW)
+        // shape: optional custom outline in coordinates local to (left, top), e.g. a squircle icon shape.
+        // The shader keeps measuring refraction against the rounded box from radii; the path only clips.
+        if (shape != null) path.addPath(shape) else path.addRoundRect(0f, 0f, width, height, radii, Path.Direction.CW)
         val corners = surface.corners
         corners[0] = radii[0]
         corners[1] = radii[2]
