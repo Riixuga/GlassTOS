@@ -52,8 +52,11 @@ object LauncherShapes {
     internal val BODY_TINT: Int = Color.argb(26, 0, 0, 0)
 
     // The module being off (or live glass disabled) hands the stock dock and folders back.
+    // Not GlassConfig.glassAvailable: that also needs ComposeLiquidGlass.isAvailable, which looks up a Compose class
+    // and stays false in a launcher that does not ship Compose. drawView itself only needs the backdrop capture and
+    // falls back to the dark body while there is none, so the shapes must not wait for it.
     internal val active: Boolean
-        get() = GlassConfig.glassAvailable
+        get() = GlassConfig.enabled && GlassConfig.liveGlass
 
     internal fun drawBody(
         view: View,
