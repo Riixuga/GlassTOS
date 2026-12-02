@@ -1,6 +1,7 @@
 package com.miko.glasslayer.transsion.xposed.launcher
 
 import android.content.pm.ApplicationInfo
+import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.prefs.ModulePrefs
 import com.miko.glasslayer.transsion.xposed.systemui.ButtonGlass
@@ -40,6 +41,9 @@ object LauncherModule {
         // Live backdrop stays on here: unlike Settings, the launcher is drawn straight over the
         // wallpaper, so its dock and folder glass needs the real-time capture path.
         ModulePrefs.init(HookEnv.module, info?.deviceProtectedDataDir)
+        // The launcher's own window holds the icons and folder content. Keep it out of the backdrop capture so the
+        // glass blurs only what is behind the launcher (wallpaper), not its own drawing.
+        ComposeLiquidGlass.excludeOwnWindows = true
         GlassConfig.reload()
         ModulePrefs.addListener {
             GlassConfig.reload()
