@@ -50,6 +50,12 @@ object ComposeLiquidGlass : BackdropClient {
     private val pendingViews = WeakHashMap<View, Boolean>()
     private val viewLocation = IntArray(2)
     private val ghostPlacement = FloatArray(4)
+    // Set by the launcher process only. Its WindowManagerGlobal roots are nothing but the launcher's own app
+    // windows, which the system-window filter in refreshExcludedLayers skips. Without them in the exclusion list
+    // the launcher's icons, folder contents and dock were captured into the glass and blurred behind it.
+    @Volatile
+    var excludeOwnWindows = false
+
     private val excluded = ArrayList<ExcludedWindow>()
     private val frames = WeakHashMap<View, BackdropFrame>()
     private val previousFrames = WeakHashMap<View, BackdropFrame>()
@@ -759,11 +765,12 @@ object ComposeLiquidGlass : BackdropClient {
         roots.forEach { root ->
             val view = root.call("getView") as? View ?: return@forEach
             if (!view.isAttachedToWindow) return@forEach
-            val type = (root.field("mWindowAttributes") as? WindowManager.LayoutParams)?.type
-            if (type == null || type < WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW) return@forEach
+            val type = (root.field("mWindowAttributes") as? WindowManager.LayoutParams)?.type ?: return@forEach
+            val isSystem = type >= WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW
+            if (!isSystem && !excludeOwnWindows) return@forEach
             val surface = root.call("getSurfaceControl") as? SurfaceControl
             if (surface != null && surface.isValid) {
-                layers.add(ExcludedWindow(view, surface, type == WindowManager.LayoutParams.TYPE_STATUS_BAR, WindowLayers.of(type)))
+                layers.add(ExcludedWindow(view, surface, isSystem && type == WindowManager.LayoutParams.TYPE_STATUS_BAR, WindowLayers.of(type)))
             }
             if (view.visibility == View.VISIBLE) {
                 view.display?.let {
