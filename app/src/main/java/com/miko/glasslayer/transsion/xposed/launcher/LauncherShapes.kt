@@ -56,6 +56,14 @@ object LauncherShapes {
     // Dock/folder tint is a 0..1 slider; the body alpha is that fraction scaled to a sensible black wash.
     internal const val TINT_SCALE = 0.35f
 
+    // Short side (dp) at which the folder rim reaches its full width. Smaller tiles fade the rim band down so a
+    // 1x1 folder does not end up with a border as thick as an expanded one.
+    private const val RIM_REFERENCE_DP = 140f
+    private const val MIN_RIM_SCALE = 0.2f
+
+    internal fun rimScale(minSide: Float, density: Float): Float =
+        (minSide / (RIM_REFERENCE_DP * density)).coerceIn(MIN_RIM_SCALE, 1f)
+
     // The module being off (or live glass disabled) hands the stock dock and folders back.
     // Not GlassConfig.glassAvailable: that also needs ComposeLiquidGlass.isAvailable, which looks up a Compose class
     // and stays false in a launcher that does not ship Compose. drawView itself only needs the backdrop capture and
@@ -76,6 +84,14 @@ object LauncherShapes {
         val surface = GlassConfig.surface(surfaceKey)
         val tintFraction = if (surfaceKey == DOCK_SURFACE) GlassConfig.dockTint else GlassConfig.folderTint
         val tint = Color.argb((tintFraction * TINT_SCALE * 255f).roundToInt().coerceIn(0, 255), 0, 0, 0)
+        // The rim band is a fixed dp width, which reads as a thick border on a 1x1 tile and looks right on an
+        // expanded folder. Folder tiles scale it with their short side instead.
+        val style = if (surfaceKey == FOLDER_SURFACE) {
+            val minSide = min(rect.width(), rect.height())
+            surface.style.copy(rimWidth = rimScale(minSide, view.resources.displayMetrics.density))
+        } else {
+            surface.style
+        }
         // Launcher glass sits on the wallpaper and must keep redrawing while the screen is idle. Otherwise its
         // backdrop frame goes stale and the body falls back to the dark shape.
         ComposeLiquidGlass.keepAlive(view, true)
@@ -91,7 +107,7 @@ object LauncherShapes {
                 FloatArray(8) { radius },
                 surface.blurRadiusPx,
                 tint,
-                surface.style,
+                style,
                 key = tag.hashCode(),
                 shape = shape
             )

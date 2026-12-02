@@ -32,6 +32,7 @@ object LauncherModule {
         "SliderGlass" to SliderGlass::install,
         "SwitchGlass" to SwitchGlass::install,
         "LauncherGlass" to LauncherGlass::install,
+        "LauncherPanels" to LauncherPanels::install,
         "SurfaceProbe" to SurfaceProbe::install
     )
 

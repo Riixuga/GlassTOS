@@ -34,6 +34,13 @@ object PrefKeys {
     const val DOCK_TINT = "dock_tint"
     const val FOLDER = "folder"
     const val FOLDER_TINT = "folder_tint"
+    const val LAUNCHER_SEARCH = "launcher_search"
+    const val LAUNCHER_SEARCH_TINT = "launcher_search_tint"
+    const val LAUNCHER_SUGGESTIONS = "launcher_suggestions"
+    const val LAUNCHER_SUGGESTIONS_TINT = "launcher_suggestions_tint"
+    const val LAUNCHER_APP_LIBRARY = "launcher_app_library"
+    const val LAUNCHER_APP_LIBRARY_TINT = "launcher_app_library_tint"
+    const val LAUNCHER_SHADE_DIM = "launcher_shade_dim"
     const val NOTIFICATIONS = "notifications"
     const val NOTIFICATION_TINT = "notification_tint"
     const val NOTIFICATION_FOOTER_TINT = "notification_footer_tint"
@@ -131,7 +138,10 @@ object PrefKeys {
         KEYBOARD,
         LAUNCHER,
         DOCK,
-        FOLDER
+        FOLDER,
+        LAUNCHER_SEARCH,
+        LAUNCHER_SUGGESTIONS,
+        LAUNCHER_APP_LIBRARY
     )
     val STYLE_PARAMS = listOf(BLUR_RADIUS, REFRACTION, REFLECTION, RIM, SHADOW)
 
@@ -160,6 +170,11 @@ object PrefKeys {
     const val DEFAULT_LAUNCHER_REFLECTION = 100f
     const val DEFAULT_LAUNCHER_RIM = 100f
     const val DEFAULT_LAUNCHER_SHADOW = 100f
+    const val DEFAULT_LAUNCHER_SEARCH_TINT = 30f
+    const val DEFAULT_LAUNCHER_SUGGESTIONS_TINT = 30f
+    const val DEFAULT_LAUNCHER_APP_LIBRARY_TINT = 30f
+    // Off by default: the launcher already draws its own scrim under the shade, this only makes it darker.
+    const val DEFAULT_LAUNCHER_SHADE_DIM = 0f
     const val DEFAULT_NOTIFICATION_FOOTER_TINT = 30f
     const val DEFAULT_HEADS_UP_TINT = 55f
     const val DEFAULT_LOCKSCREEN_NOTIFICATION_TINT = 55f

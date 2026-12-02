@@ -28,5 +28,8 @@ enum class GlassSurface {
     KEYBOARD,
     LAUNCHER,
     DOCK,
-    FOLDER
+    FOLDER,
+    LAUNCHER_SEARCH,
+    LAUNCHER_SUGGESTIONS,
+    LAUNCHER_APP_LIBRARY
 }

@@ -61,6 +61,10 @@ object GlassPrefMapper {
         GlassLevel.NOTIFICATION_TINT -> PrefKeys.NOTIFICATION_TINT
         GlassLevel.DOCK_TINT -> PrefKeys.DOCK_TINT
         GlassLevel.FOLDER_TINT -> PrefKeys.FOLDER_TINT
+        GlassLevel.LAUNCHER_SEARCH_TINT -> PrefKeys.LAUNCHER_SEARCH_TINT
+        GlassLevel.LAUNCHER_SUGGESTIONS_TINT -> PrefKeys.LAUNCHER_SUGGESTIONS_TINT
+        GlassLevel.LAUNCHER_APP_LIBRARY_TINT -> PrefKeys.LAUNCHER_APP_LIBRARY_TINT
+        GlassLevel.LAUNCHER_SHADE_DIM -> PrefKeys.LAUNCHER_SHADE_DIM
         GlassLevel.NOTIFICATION_FOOTER_TINT -> PrefKeys.NOTIFICATION_FOOTER_TINT
         GlassLevel.HEADS_UP_TINT -> PrefKeys.HEADS_UP_TINT
         GlassLevel.LOCKSCREEN_NOTIFICATION_TINT -> PrefKeys.LOCKSCREEN_NOTIFICATION_TINT
@@ -117,6 +121,10 @@ object GlassPrefMapper {
         GlassLevel.NOTIFICATION_TINT -> PrefKeys.DEFAULT_NOTIFICATION_TINT
         GlassLevel.DOCK_TINT -> PrefKeys.DEFAULT_DOCK_TINT
         GlassLevel.FOLDER_TINT -> PrefKeys.DEFAULT_FOLDER_TINT
+        GlassLevel.LAUNCHER_SEARCH_TINT -> PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT
+        GlassLevel.LAUNCHER_SUGGESTIONS_TINT -> PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT
+        GlassLevel.LAUNCHER_APP_LIBRARY_TINT -> PrefKeys.DEFAULT_LAUNCHER_APP_LIBRARY_TINT
+        GlassLevel.LAUNCHER_SHADE_DIM -> PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM
         GlassLevel.NOTIFICATION_FOOTER_TINT -> PrefKeys.DEFAULT_NOTIFICATION_FOOTER_TINT
         GlassLevel.HEADS_UP_TINT -> PrefKeys.DEFAULT_HEADS_UP_TINT
         GlassLevel.LOCKSCREEN_NOTIFICATION_TINT -> PrefKeys.DEFAULT_LOCKSCREEN_NOTIFICATION_TINT
@@ -202,6 +210,9 @@ object GlassPrefMapper {
         GlassSurface.LAUNCHER -> PrefKeys.LAUNCHER
         GlassSurface.DOCK -> PrefKeys.DOCK
         GlassSurface.FOLDER -> PrefKeys.FOLDER
+        GlassSurface.LAUNCHER_SEARCH -> PrefKeys.LAUNCHER_SEARCH
+        GlassSurface.LAUNCHER_SUGGESTIONS -> PrefKeys.LAUNCHER_SUGGESTIONS
+        GlassSurface.LAUNCHER_APP_LIBRARY -> PrefKeys.LAUNCHER_APP_LIBRARY
     }
 
     fun key(surface: GlassSurface, param: StyleParam): String = PrefKeys.styleOverride(key(surface), key(param))

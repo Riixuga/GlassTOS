@@ -280,7 +280,8 @@ enum class GlassPage(
         null,
         GlassSurface.LAUNCHER,
         true,
-        emptyList()
+        // Dimming of the home screen while the notification shade is open, never on the lockscreen.
+        listOf(GlassLevel.LAUNCHER_SHADE_DIM)
     ),
     DOCK(
         R.string.mod_dock,
@@ -301,6 +302,33 @@ enum class GlassPage(
         listOf(GlassLevel.FOLDER_TINT),
         // Folder tiles draw no border, so only blur, refraction, reflection and shadow do anything.
         listOf(StyleParam.BLUR_RADIUS, StyleParam.REFRACTION, StyleParam.REFLECTION, StyleParam.SHADOW)
+    ),
+    LAUNCHER_SEARCH(
+        R.string.mod_launcher_search,
+        R.string.page_launcher_search_title,
+        R.string.mod_launcher_search_summary,
+        null,
+        GlassSurface.LAUNCHER_SEARCH,
+        true,
+        listOf(GlassLevel.LAUNCHER_SEARCH_TINT)
+    ),
+    LAUNCHER_SUGGESTIONS(
+        R.string.mod_launcher_suggestions,
+        R.string.page_launcher_suggestions_title,
+        R.string.mod_launcher_suggestions_summary,
+        null,
+        GlassSurface.LAUNCHER_SUGGESTIONS,
+        true,
+        listOf(GlassLevel.LAUNCHER_SUGGESTIONS_TINT)
+    ),
+    LAUNCHER_APP_LIBRARY(
+        R.string.mod_launcher_app_library,
+        R.string.page_launcher_app_library_title,
+        R.string.mod_launcher_app_library_summary,
+        null,
+        GlassSurface.LAUNCHER_APP_LIBRARY,
+        true,
+        listOf(GlassLevel.LAUNCHER_APP_LIBRARY_TINT)
     );
 
     val hasSettings: Boolean

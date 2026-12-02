@@ -57,6 +57,14 @@ object GlassConfig {
         private set
     var folderTint = PrefKeys.DEFAULT_FOLDER_TINT / 100f
         private set
+    var launcherSearchTint = PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT / 100f
+        private set
+    var launcherSuggestionsTint = PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT / 100f
+        private set
+    var launcherAppLibraryTint = PrefKeys.DEFAULT_LAUNCHER_APP_LIBRARY_TINT / 100f
+        private set
+    var launcherShadeDim = PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM / 100f
+        private set
     var headsUp = PrefKeys.DEFAULT_MODULE
         private set
     var headsUpTint = PrefKeys.DEFAULT_HEADS_UP_TINT / 100f
@@ -315,7 +323,11 @@ object GlassConfig {
         surfaces = PrefKeys.STYLE_SURFACES.associateWith { surface ->
             val values = when (surface) {
                 PrefKeys.LAUNCHER -> launcher
-                PrefKeys.DOCK, PrefKeys.FOLDER -> launcher.mapIndexed { index, value ->
+                PrefKeys.DOCK,
+                PrefKeys.FOLDER,
+                PrefKeys.LAUNCHER_SEARCH,
+                PrefKeys.LAUNCHER_SUGGESTIONS,
+                PrefKeys.LAUNCHER_APP_LIBRARY -> launcher.mapIndexed { index, value ->
                     override(surface, PrefKeys.STYLE_PARAMS[index], value)
                 }
 
@@ -343,6 +355,12 @@ object GlassConfig {
             percent(PrefKeys.NOTIFICATION_FOOTER_TINT, PrefKeys.DEFAULT_NOTIFICATION_FOOTER_TINT)
         dockTint = percent(PrefKeys.DOCK_TINT, PrefKeys.DEFAULT_DOCK_TINT)
         folderTint = percent(PrefKeys.FOLDER_TINT, PrefKeys.DEFAULT_FOLDER_TINT)
+        launcherSearchTint = percent(PrefKeys.LAUNCHER_SEARCH_TINT, PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT)
+        launcherSuggestionsTint =
+            percent(PrefKeys.LAUNCHER_SUGGESTIONS_TINT, PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT)
+        launcherAppLibraryTint =
+            percent(PrefKeys.LAUNCHER_APP_LIBRARY_TINT, PrefKeys.DEFAULT_LAUNCHER_APP_LIBRARY_TINT)
+        launcherShadeDim = percent(PrefKeys.LAUNCHER_SHADE_DIM, PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM)
         headsUp = ModulePrefs.boolean(PrefKeys.HEADS_UP, PrefKeys.DEFAULT_MODULE)
         headsUpTint = percent(PrefKeys.HEADS_UP_TINT, PrefKeys.DEFAULT_HEADS_UP_TINT)
         lockscreenNotifications =

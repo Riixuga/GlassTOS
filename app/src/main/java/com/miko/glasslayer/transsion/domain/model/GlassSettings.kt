@@ -35,7 +35,12 @@ data class GlassSettings(
             StyleParam.SHADOW -> PrefKeys.DEFAULT_LAUNCHER_SHADOW
         }
 
-        surface == GlassSurface.DOCK || surface == GlassSurface.FOLDER -> launcherDefault(GlassSurface.LAUNCHER, param)
+        surface == GlassSurface.DOCK ||
+            surface == GlassSurface.FOLDER ||
+            surface == GlassSurface.LAUNCHER_SEARCH ||
+            surface == GlassSurface.LAUNCHER_SUGGESTIONS ||
+            surface == GlassSurface.LAUNCHER_APP_LIBRARY -> launcherDefault(GlassSurface.LAUNCHER, param)
+
         else -> null
     }
 }

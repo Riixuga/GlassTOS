@@ -345,4 +345,17 @@
     <string name="page_folder_title">Folders</string>
     <string name="level_dock_tint">Dock tint</string>
     <string name="level_folder_tint">Folder tint</string>
+    <string name="mod_launcher_search">Home search</string>
+    <string name="mod_launcher_search_summary">Glass behind the search button on the home screen</string>
+    <string name="page_launcher_search_title">Home search</string>
+    <string name="mod_launcher_suggestions">AI Suggestions</string>
+    <string name="mod_launcher_suggestions_summary">Glass behind the AI Suggestions folder</string>
+    <string name="page_launcher_suggestions_title">AI Suggestions</string>
+    <string name="mod_launcher_app_library">App Library</string>
+    <string name="mod_launcher_app_library_summary">Glass behind the App Library search bar</string>
+    <string name="page_launcher_app_library_title">App Library</string>
+    <string name="level_launcher_search_tint">Search tint</string>
+    <string name="level_launcher_suggestions_tint">Suggestions tint</string>
+    <string name="level_launcher_app_library_tint">App Library tint</string>
+    <string name="level_launcher_shade_dim">Dim behind the shade</string>
 </resources>

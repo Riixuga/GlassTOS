@@ -44,6 +44,13 @@ enum class ModGroup(@param:StringRes val title: Int, @param:DrawableRes val icon
     LAUNCHER(
         R.string.group_launcher,
         R.drawable.ic_section_system_apps,
-        listOf(GlassPage.LAUNCHER, GlassPage.DOCK, GlassPage.FOLDER)
+        listOf(
+            GlassPage.LAUNCHER,
+            GlassPage.DOCK,
+            GlassPage.FOLDER,
+            GlassPage.LAUNCHER_SEARCH,
+            GlassPage.LAUNCHER_SUGGESTIONS,
+            GlassPage.LAUNCHER_APP_LIBRARY
+        )
     )
 }
