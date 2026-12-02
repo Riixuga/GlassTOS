@@ -233,9 +233,9 @@ object LauncherGlass {
                 if (ViewGlassUnderlay.isAttached(target)) return@forEach
                 ViewGlassUnderlay.attach(
                     target,
-                    LauncherShapes.SURFACE,
+                    LauncherShapes.FOLDER_SURFACE,
                     { GlassConfig.glassAvailable },
-                    { GlassConfig.notificationTint },
+                    { GlassConfig.folderTint },
                     openEdges = false,
                     tintInGlass = true
                 )

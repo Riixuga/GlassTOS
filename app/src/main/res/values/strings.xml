@@ -333,4 +333,13 @@
     <string name="developer_url" translatable="false">https://github.com/Mahmud0808</string>
     <string name="source_url" translatable="false">https://github.com/Mahmud0808/GlassLayer</string>
     <string name="support_url" translatable="false">https://buymeacoffee.com/drdisagree</string>
+    <string name="group_launcher">Launcher</string>
+    <string name="mod_dock">Dock</string>
+    <string name="mod_dock_summary">Glass dock bar on the home screen</string>
+    <string name="page_dock_title">Dock</string>
+    <string name="mod_folder">Folders</string>
+    <string name="mod_folder_summary">Glass home screen folders</string>
+    <string name="page_folder_title">Folders</string>
+    <string name="level_dock_tint">Dock tint</string>
+    <string name="level_folder_tint">Folder tint</string>
 </resources>

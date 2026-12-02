@@ -59,6 +59,8 @@ object GlassPrefMapper {
         GlassLevel.BACKGROUND_DIM -> PrefKeys.BACKGROUND_DIM
         GlassLevel.BACKGROUND_BLUR -> PrefKeys.BACKGROUND_BLUR
         GlassLevel.NOTIFICATION_TINT -> PrefKeys.NOTIFICATION_TINT
+        GlassLevel.DOCK_TINT -> PrefKeys.DOCK_TINT
+        GlassLevel.FOLDER_TINT -> PrefKeys.FOLDER_TINT
         GlassLevel.NOTIFICATION_FOOTER_TINT -> PrefKeys.NOTIFICATION_FOOTER_TINT
         GlassLevel.HEADS_UP_TINT -> PrefKeys.HEADS_UP_TINT
         GlassLevel.LOCKSCREEN_NOTIFICATION_TINT -> PrefKeys.LOCKSCREEN_NOTIFICATION_TINT
@@ -113,6 +115,8 @@ object GlassPrefMapper {
         GlassLevel.BACKGROUND_DIM -> PrefKeys.DEFAULT_BACKGROUND_DIM
         GlassLevel.BACKGROUND_BLUR -> PrefKeys.DEFAULT_BACKGROUND_BLUR
         GlassLevel.NOTIFICATION_TINT -> PrefKeys.DEFAULT_NOTIFICATION_TINT
+        GlassLevel.DOCK_TINT -> PrefKeys.DEFAULT_DOCK_TINT
+        GlassLevel.FOLDER_TINT -> PrefKeys.DEFAULT_FOLDER_TINT
         GlassLevel.NOTIFICATION_FOOTER_TINT -> PrefKeys.DEFAULT_NOTIFICATION_FOOTER_TINT
         GlassLevel.HEADS_UP_TINT -> PrefKeys.DEFAULT_HEADS_UP_TINT
         GlassLevel.LOCKSCREEN_NOTIFICATION_TINT -> PrefKeys.DEFAULT_LOCKSCREEN_NOTIFICATION_TINT
@@ -195,6 +199,8 @@ object GlassPrefMapper {
         GlassSurface.SETTINGS_CARDS -> PrefKeys.SETTINGS_CARDS
         GlassSurface.INSTALLER_DIALOGS -> PrefKeys.INSTALLER_DIALOGS
         GlassSurface.KEYBOARD -> PrefKeys.KEYBOARD
+        GlassSurface.DOCK -> PrefKeys.DOCK
+        GlassSurface.FOLDER -> PrefKeys.FOLDER
     }
 
     fun key(surface: GlassSurface, param: StyleParam): String = PrefKeys.styleOverride(key(surface), key(param))

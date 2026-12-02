@@ -24,6 +24,7 @@ import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 // Replacement shapes for the launcher dock pill and the home-screen folder tiles.
 //
@@ -47,9 +48,13 @@ object LauncherShapes {
     @Volatile
     var folderCornerDp = 0f
 
-    internal const val SURFACE = PrefKeys.NOTIFICATIONS
+    // Own style surfaces, separate from the notification glass.
+    internal const val DOCK_SURFACE = PrefKeys.DOCK
+    internal const val FOLDER_SURFACE = PrefKeys.FOLDER
     internal const val FOLDER_FALLBACK_DP = 26f
-    internal val BODY_TINT: Int = Color.argb(26, 0, 0, 0)
+
+    // Dock/folder tint is a 0..1 slider; the body alpha is that fraction scaled to a sensible black wash.
+    internal const val TINT_SCALE = 0.35f
 
     // The module being off (or live glass disabled) hands the stock dock and folders back.
     // Not GlassConfig.glassAvailable: that also needs ComposeLiquidGlass.isAvailable, which looks up a Compose class
@@ -65,9 +70,15 @@ object LauncherShapes {
         radius: Float,
         shape: Path?,
         state: ShapeState,
-        tag: String
+        tag: String,
+        surfaceKey: String
     ): Boolean {
-        val surface = GlassConfig.surface(SURFACE)
+        val surface = GlassConfig.surface(surfaceKey)
+        val tintFraction = if (surfaceKey == DOCK_SURFACE) GlassConfig.dockTint else GlassConfig.folderTint
+        val tint = Color.argb((tintFraction * TINT_SCALE * 255f).roundToInt().coerceIn(0, 255), 0, 0, 0)
+        // Launcher glass sits on the wallpaper and must keep redrawing while the screen is idle. Otherwise its
+        // backdrop frame goes stale and the body falls back to the dark shape.
+        ComposeLiquidGlass.keepAlive(view, true)
         val live = Guard.run(tag, false) {
             ComposeLiquidGlass.drawView(
                 view,
@@ -79,7 +90,7 @@ object LauncherShapes {
                 // drawView wants 8 values (x and y per corner), Path.addRoundRect throws on fewer.
                 FloatArray(8) { radius },
                 surface.blurRadiusPx,
-                BODY_TINT,
+                tint,
                 surface.style,
                 key = tag.hashCode(),
                 shape = shape
@@ -174,7 +185,7 @@ internal object DockGlassShape {
     // `view` is whatever owns the canvas (the hotseat, or the overlay), `rect` is in that canvas' coordinates.
     fun body(view: View, hotseat: View, canvas: Canvas, rect: RectF, radius: Float) {
         val state = state(hotseat)
-        LauncherShapes.drawBody(view, canvas, rect, radius, null, state, TAG)
+        LauncherShapes.drawBody(view, canvas, rect, radius, null, state, TAG, LauncherShapes.DOCK_SURFACE)
         state.bodyFrame = hotseat.drawingTime
     }
 
@@ -221,7 +232,7 @@ internal object DockGlassShape {
         val state = states[hotseat]?.takeIf { it.valid } ?: return
         if (state.edgeFrame == hotseat.drawingTime) return
         state.edgeFrame = hotseat.drawingTime
-        val surface = GlassConfig.surface(LauncherShapes.SURFACE)
+        val surface = GlassConfig.surface(LauncherShapes.DOCK_SURFACE)
         Guard.run(TAG_EDGE, Unit) {
             state.sheet.drawEdge(hotseat, canvas, state.rect, state.radius, null, surface.style)
         }
@@ -352,7 +363,8 @@ internal object FolderGlassShape {
                 state.radius,
                 if (state.hasShape) state.shape else null,
                 state,
-                TAG
+                TAG,
+                LauncherShapes.FOLDER_SURFACE
             )
             state.bodyFrame = view.drawingTime
         }
@@ -366,7 +378,7 @@ internal object FolderGlassShape {
         state.edgeFrame = view.drawingTime
         // The rect can have moved since the body pass (drag, page scroll), so it is resolved again.
         val fresh = resolve(view) ?: return
-        val surface = GlassConfig.surface(LauncherShapes.SURFACE)
+        val surface = GlassConfig.surface(LauncherShapes.FOLDER_SURFACE)
         Guard.run(TAG_EDGE, Unit) {
             fresh.sheet.drawEdge(
                 view,

@@ -25,5 +25,7 @@ enum class GlassSurface {
     TRANSITIONS,
     SETTINGS_CARDS,
     INSTALLER_DIALOGS,
-    KEYBOARD
+    KEYBOARD,
+    DOCK,
+    FOLDER
 }

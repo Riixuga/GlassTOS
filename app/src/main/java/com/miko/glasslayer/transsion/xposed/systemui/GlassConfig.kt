@@ -53,6 +53,10 @@ object GlassConfig {
         private set
     var notificationFooterTint = PrefKeys.DEFAULT_NOTIFICATION_FOOTER_TINT / 100f
         private set
+    var dockTint = PrefKeys.DEFAULT_DOCK_TINT / 100f
+        private set
+    var folderTint = PrefKeys.DEFAULT_FOLDER_TINT / 100f
+        private set
     var headsUp = PrefKeys.DEFAULT_MODULE
         private set
     var headsUpTint = PrefKeys.DEFAULT_HEADS_UP_TINT / 100f
@@ -321,6 +325,8 @@ object GlassConfig {
         notificationTint = percent(PrefKeys.NOTIFICATION_TINT, PrefKeys.DEFAULT_NOTIFICATION_TINT)
         notificationFooterTint =
             percent(PrefKeys.NOTIFICATION_FOOTER_TINT, PrefKeys.DEFAULT_NOTIFICATION_FOOTER_TINT)
+        dockTint = percent(PrefKeys.DOCK_TINT, PrefKeys.DEFAULT_DOCK_TINT)
+        folderTint = percent(PrefKeys.FOLDER_TINT, PrefKeys.DEFAULT_FOLDER_TINT)
         headsUp = ModulePrefs.boolean(PrefKeys.HEADS_UP, PrefKeys.DEFAULT_MODULE)
         headsUpTint = percent(PrefKeys.HEADS_UP_TINT, PrefKeys.DEFAULT_HEADS_UP_TINT)
         lockscreenNotifications =

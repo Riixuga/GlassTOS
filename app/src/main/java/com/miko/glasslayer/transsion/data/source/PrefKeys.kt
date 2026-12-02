@@ -29,6 +29,10 @@ object PrefKeys {
     const val MEDIA_TINT = "media_tint"
     const val BACKGROUND_DIM = "background_dim"
     const val BACKGROUND_BLUR = "background_blur"
+    const val DOCK = "dock"
+    const val DOCK_TINT = "dock_tint"
+    const val FOLDER = "folder"
+    const val FOLDER_TINT = "folder_tint"
     const val NOTIFICATIONS = "notifications"
     const val NOTIFICATION_TINT = "notification_tint"
     const val NOTIFICATION_FOOTER_TINT = "notification_footer_tint"
@@ -123,7 +127,9 @@ object PrefKeys {
         TRANSITIONS,
         SETTINGS_CARDS,
         INSTALLER_DIALOGS,
-        KEYBOARD
+        KEYBOARD,
+        DOCK,
+        FOLDER
     )
     val STYLE_PARAMS = listOf(BLUR_RADIUS, REFRACTION, REFLECTION, RIM, SHADOW)
 
@@ -144,6 +150,8 @@ object PrefKeys {
     const val DEFAULT_BACKGROUND_DIM = 40f
     const val DEFAULT_BACKGROUND_BLUR = 40f
     const val DEFAULT_NOTIFICATION_TINT = 55f
+    const val DEFAULT_DOCK_TINT = 30f
+    const val DEFAULT_FOLDER_TINT = 30f
     const val DEFAULT_NOTIFICATION_FOOTER_TINT = 30f
     const val DEFAULT_HEADS_UP_TINT = 55f
     const val DEFAULT_LOCKSCREEN_NOTIFICATION_TINT = 55f

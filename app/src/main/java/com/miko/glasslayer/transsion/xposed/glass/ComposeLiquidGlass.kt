@@ -57,6 +57,7 @@ object ComposeLiquidGlass : BackdropClient {
     var excludeOwnWindows = false
 
     private val excluded = ArrayList<ExcludedWindow>()
+    private val keepAliveViews = WeakHashMap<View, Boolean>()
     private val frames = WeakHashMap<View, BackdropFrame>()
     private val previousFrames = WeakHashMap<View, BackdropFrame>()
     private val glassRoots = ArrayList<View>()
@@ -251,6 +252,7 @@ object ComposeLiquidGlass : BackdropClient {
                     ceil(screenTop + height * scaleY).toInt()
                 )
                 it.lastDrawn = now
+                it.persistent = keepAliveViews.containsKey(view)
                 it.originX = if (ghostRoot != null) floor(ghostPlacement[0]).toInt() else viewLocation[0]
                 it.originY = if (ghostRoot != null) floor(ghostPlacement[1]).toInt() else viewLocation[1]
                 if (it.root?.get() !== root) {
@@ -541,7 +543,7 @@ object ComposeLiquidGlass : BackdropClient {
         synchronized(surfaces) {
             glassRoots.clear()
             surfaces.values.forEach { surface ->
-                if (now - surface.lastDrawn > staleMs() || surface.rect.isEmpty) return@forEach
+                if (!isLive(surface, now) || surface.rect.isEmpty) return@forEach
                 val root = surface.root?.get() ?: return@forEach
                 if (glassRoots.none { it === root }) glassRoots.add(root)
             }
@@ -549,7 +551,7 @@ object ComposeLiquidGlass : BackdropClient {
             pendingRoot = chosen?.let { WeakReference(it) }
             ambientCapture = chosen != null && isAmbient(chosen)
             surfaces.values.forEach { surface ->
-                if (now - surface.lastDrawn > staleMs() || surface.rect.isEmpty) return@forEach
+                if (!isLive(surface, now) || surface.rect.isEmpty) return@forEach
                 if (chosen != null && glassRoots.size > 1 && surface.root?.get() !== chosen) return@forEach
                 if (out.isEmpty) out.set(surface.rect) else out.union(surface.rect)
             }
@@ -566,7 +568,7 @@ object ComposeLiquidGlass : BackdropClient {
             val chosenIndex = excluded.indexOfFirst { it.root.get() === chosen }
             excluded.forEachIndexed { index, window ->
                 val root = window.root.get()
-                val glassBelow = chosenIndex >= 0 && index < chosenIndex && root != null && roots.any { it === root }
+                val glassBelow = !window.own && chosenIndex >= 0 && index < chosenIndex && root != null && roots.any { it === root }
                 if (!window.surface.isValid) excludedAt = 0L
                 if (!glassBelow && window.surface.isValid) out.add(window.surface)
             }
@@ -595,7 +597,7 @@ object ComposeLiquidGlass : BackdropClient {
         lastFrameAt = now
         val stale = staleMs()
         views.entries.toList().forEach { (view, lastDrawn) ->
-            if (now - lastDrawn <= stale || pendingViews.containsKey(view)) view.invalidate() else views.remove(view)
+            if (now - lastDrawn <= stale || pendingViews.containsKey(view) || keepAliveViews.containsKey(view)) view.invalidate() else views.remove(view)
         }
         pendingViews.clear()
     }
@@ -679,6 +681,11 @@ object ComposeLiquidGlass : BackdropClient {
     private fun composeOwner(coordinator: Any): View? =
         coordinator.field(LAYOUT_NODE)?.field(OWNER) as? View
 
+    // Keeps the view redrawn on every backdrop frame, so its glass does not drop out while the screen is idle.
+    fun keepAlive(view: View, on: Boolean) {
+        if (on) keepAliveViews[view] = true else keepAliveViews.remove(view)
+    }
+
     fun ensureExcluded(root: View) {
         val known = synchronized(excluded) { excluded.any { it.root.get() === root } }
         if (known) return
@@ -729,13 +736,16 @@ object ComposeLiquidGlass : BackdropClient {
         return frames[root]
     }
 
+    private fun isLive(surface: GlassSurface, now: Long): Boolean =
+        surface.persistent || now - surface.lastDrawn <= staleMs()
+
     private fun staleMs(): Long = maxOf(STALE_MS, frameInterval * STALE_FRAMES)
 
     private fun stopIfIdle() {
         if (!registered) return
         val now = SystemClock.uptimeMillis()
         val idle = synchronized(surfaces) {
-            surfaces.values.none { now - it.lastDrawn <= staleMs() }
+            surfaces.values.none { isLive(it, now) }
         }
         if (!idle) return
         registered = false
@@ -770,7 +780,7 @@ object ComposeLiquidGlass : BackdropClient {
             if (!isSystem && !excludeOwnWindows) return@forEach
             val surface = root.call("getSurfaceControl") as? SurfaceControl
             if (surface != null && surface.isValid) {
-                layers.add(ExcludedWindow(view, surface, isSystem && type == WindowManager.LayoutParams.TYPE_STATUS_BAR, WindowLayers.of(type)))
+                layers.add(ExcludedWindow(view, surface, isSystem && type == WindowManager.LayoutParams.TYPE_STATUS_BAR, WindowLayers.of(type), own = !isSystem))
             }
             if (view.visibility == View.VISIBLE) {
                 view.display?.let {

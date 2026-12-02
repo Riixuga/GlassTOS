@@ -272,6 +272,24 @@ enum class GlassPage(
         true,
         listOf(GlassLevel.KEYBOARD_TINT, GlassLevel.KEYBOARD_KEY_TINT, GlassLevel.KEYBOARD_ACCENT_TINT),
         listOf(StyleParam.BLUR_RADIUS, StyleParam.REFLECTION, StyleParam.RIM)
+    ),
+    DOCK(
+        R.string.mod_dock,
+        R.string.page_dock_title,
+        R.string.mod_dock_summary,
+        null,
+        GlassSurface.DOCK,
+        true,
+        listOf(GlassLevel.DOCK_TINT)
+    ),
+    FOLDER(
+        R.string.mod_folder,
+        R.string.page_folder_title,
+        R.string.mod_folder_summary,
+        null,
+        GlassSurface.FOLDER,
+        true,
+        listOf(GlassLevel.FOLDER_TINT)
     );
 
     val hasSettings: Boolean
