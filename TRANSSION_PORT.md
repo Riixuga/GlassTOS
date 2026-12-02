@@ -125,6 +125,24 @@ stock surfaces are switched off by the hooks in `LauncherGlass.kt`.
   capture includes the launcher's own window (the glass would then sample itself). Filter the LSPosed log for
   `LauncherGlass` and `BackdropCapture`.
 
+## `1.3.0-transsion.13`
+
+- Folder tiles: the glass body now fills the whole folder cell and the shader rim band is switched off for folder
+  surfaces. `PreviewBackground` reports an inset preview rect on a 1x1 folder, so the body only covered that inset and
+  left a ring of wallpaper around the tile, which read as a thick border next to the wider folders. `getClipPath()` is
+  only used when the IconShape outline covers at least 97% of the tile; otherwise the tile falls back to the rounded
+  rect at the tile radius, so no inset outline can clip the glass away from the edge again.
+- Launcher glass backdrop is wallpaper-only in the launcher process. `ComposeLiquidGlass` builds a still backdrop from
+  the system wallpaper (`WallpaperManager.peekDrawable`, half scale, cover crop, checked for change every 4 s) instead
+  of capturing the display, so a folder, the dock or the search/suggestions glass can no longer blur the notification
+  shade, another app or the return-to-home animation. When the wallpaper cannot be painted (live wallpaper) or the
+  frame comes back empty, it falls back to the display capture path.
+- Launcher shade dim (`Dim behind the shade`) is drawn before the root's children and stays off while a `Folder`
+  panel is on screen, so it darkens only the wallpaper behind the notification shade / QS and never the icons or the
+  opened folder.
+- Not verified on a device. Watch the LSPosed log for `ComposeLiquidGlass.wallpaper` if the launcher glass stays on
+  its dark fallback: that means the wallpaper could not be drawn and the display capture path was used instead.
+
 ## Known conflicts / next work
 
 - Launcher status after `1.3.0-transsion.8` (hooks written from the dex, not yet seen on a device). The dex shows
