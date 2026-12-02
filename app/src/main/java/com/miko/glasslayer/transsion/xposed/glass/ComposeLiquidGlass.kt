@@ -595,8 +595,8 @@ object ComposeLiquidGlass : BackdropClient {
             (previousFrames[previous] ?: frames[previous])?.let { frames[previous] = frozen(it) }
         }
         topRoot = root?.let { WeakReference(it) }
-        root?.takeUnless { heldRoots.containsKey(it) || settling(it, frame) }?.let { key ->
-            frames[key]?.let { previousFrames[key] = it }
+        root?.takeUnless { heldRoots.containsKey(it) || settling(it, frame) || isUnfocusedLauncher(it) }?.let { key ->
+            previousFrames[key] = (previousFrames[key] ?: frames[key])?.let { frozen(it) }
             frames[key] = frame
         }
         frameCount++
@@ -699,6 +699,12 @@ object ComposeLiquidGlass : BackdropClient {
     fun keepAlive(view: View, on: Boolean) {
         if (on) keepAliveViews[view] = true else keepAliveViews.remove(view)
     }
+
+    // Launcher glass only accepts frames captured while the launcher window has focus. While the notification
+    // shade or another app is up, the screen holds their content, so those frames are skipped and the last clean
+    // frame (wallpaper behind the launcher) stays in use.
+    private fun isUnfocusedLauncher(root: View): Boolean =
+        keepAliveViews.keys.any { it.rootView === root } && !root.hasWindowFocus()
 
     fun ensureExcluded(root: View) {
         val known = synchronized(excluded) { excluded.any { it.root.get() === root } }
