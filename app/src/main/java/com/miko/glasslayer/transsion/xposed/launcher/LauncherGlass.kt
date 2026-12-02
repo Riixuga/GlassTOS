@@ -60,9 +60,6 @@ object LauncherGlass {
 
     private val logged = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val stockBlurOff = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
-    // Opened folder panels. XOS reuses the launcher scrim to dim behind a folder, so the shade dim has to stay
-    // off while one of these is on screen.
-    private val openFolders = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
 
     fun install(): Int = installDockHelper() + installDockOverlay() + installHotseatBody() + installHotseatEdge() +
         installFolderBackground() + installUnionOff() + installFolderEdge() + installFolderPanel() +
@@ -223,33 +220,18 @@ object LauncherGlass {
         }
     }
 
-    // The opened folder (the panel, not the home-screen tile) keeps the underlay attachment. The same hooks note
-    // when a panel is on screen so the shade dim can stay away from it.
+    // The opened folder (the panel, not the home-screen tile) keeps the underlay attachment.
     private fun installFolderPanel(): Int {
-        var hooks = 0
         val attached = try {
             View::class.java.getDeclaredMethod("onAttachedToWindow").apply { isAccessible = true }
         } catch (_: Throwable) {
             null
-        }
-        hooks += hook(attached) { chain ->
+        } ?: return 0
+        return hook(attached) { chain ->
             val view = chain.thisObject as? View
-            if (view != null && view.javaClass.name == FOLDER) {
-                openFolders.add(view)
-                attachFolderPanel(view)
-            }
+            if (view != null && view.javaClass.name == FOLDER) attachFolderPanel(view)
             chain.proceed()
         }
-        val detached = try {
-            View::class.java.getDeclaredMethod("onDetachedFromWindow").apply { isAccessible = true }
-        } catch (_: Throwable) {
-            null
-        }
-        hooks += hook(detached) { chain ->
-            (chain.thisObject as? View)?.let { openFolders.remove(it) }
-            chain.proceed()
-        }
-        return hooks
     }
 
     private fun attachFolderPanel(view: View) {
@@ -275,24 +257,20 @@ object LauncherGlass {
 
     // ----- notification shade dim --------------------------------------------------------------------------
 
-    // Dims the wallpaper behind the notification shade / QS. It is drawn under the launcher content, so icons,
-    // dock and an opened folder stay bright, and it stays off while a folder is open (XOS reuses the same scrim
-    // to dim behind a folder). The lockscreen is a SystemUI window stream, so this never reaches it.
+    // The launcher draws its own scrim under the notification shade, but it is a colour wash over the
+    // workspace; a plain black layer on top of the launcher content dims everything, including white icons and
+    // text, so the home screen stays readable behind the shade. The lockscreen is a SystemUI window stream, so
+    // this never reaches it.
     private fun installShadeDim(): Int =
         hook(HookEnv.findClass(ROOT_VIEW)?.declaredIn("dispatchDraw", 1)) { chain ->
+            val result = chain.proceed()
             val view = chain.thisObject as? View
             val canvas = chain.args.firstOrNull() as? Canvas
-            // Drawn before the launcher's children, so only the wallpaper behind the notification shade / QS is
-            // darkened. Drawing it after them dimmed the icons and whatever folder panel was open as well.
-            if (view != null && canvas != null && GlassConfig.enabled && !folderOpen()) {
+            if (view != null && canvas != null && GlassConfig.enabled) {
                 Guard.run(TAG_SHADE, Unit) { drawShadeDim(view, canvas) }
             }
-            chain.proceed()
+            result
         }
-
-    private fun folderOpen(): Boolean = openFolders.any {
-        it.isAttachedToWindow && it.isShown && it.width > 0 && it.height > 0
-    }
 
     private val shadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
