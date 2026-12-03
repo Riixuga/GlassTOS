@@ -50,6 +50,11 @@ object ShadeGlass {
     private var panelDepth = 0
     private var panelScrimSeen = false
     private val panelScopes = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
+    // Scrim gate. Independent of ComposeLiquidGlass / BackdropCapture (GlassConfig.isActive), which can be false
+    // on builds without the screen-capture bridge and silently disabled the scrim tint.
+    private val dimActive: Boolean
+        get() = GlassConfig.enabled && GlassConfig.shadeBackground
+
     private val loggedOnce = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
     private fun noteOnce(key: String, message: String) {
@@ -61,7 +66,7 @@ object ShadeGlass {
         hooks += HookEnv.findClass(SCRIM_CONTROLLER).hookAll("updateScrimColor") { chain ->
             chain.proceedWithArgs { args ->
                 remember(chain.thisObject, chain.executable as? Method, args)
-                if (!GlassConfig.shadeBackgroundActive || usesStockScrim()) return@proceedWithArgs
+                if (!dimActive || usesStockScrim()) return@proceedWithArgs
                 val colorIndex = args.indexOfFirst { it is Int }
                 val alphaIndex = args.indexOfFirst { it is Float }
                 if (colorIndex < 0 || alphaIndex < 0) return@proceedWithArgs
@@ -106,7 +111,7 @@ object ShadeGlass {
                         fallback = { ComposeToolkit.invokeFunction(alpha) ?: 1f }
                     ) {
                         val value = ComposeToolkit.invokeFunction(alpha) as? Float ?: 1f
-                        if (GlassConfig.shadeBackgroundActive && !usesStockScrim()) notificationAlpha(alpha, value) else value
+                        if (dimActive && !usesStockScrim()) notificationAlpha(alpha, value) else value
                     } ?: return@proceedWithArgs
                 }
             }
@@ -126,7 +131,7 @@ object ShadeGlass {
 
         hooks += HookEnv.findClass(BACKGROUND_KT).hookMatching(Regex("background-.*")) { chain ->
             if (panelDepth <= 0 || chain.args.size < 2 || chain.args[1] !is Long) return@hookMatching chain.proceed()
-            if (!GlassConfig.shadeBackgroundActive || usesStockScrim()) return@hookMatching chain.proceed()
+            if (!dimActive || usesStockScrim()) return@hookMatching chain.proceed()
             chain.proceedWithArgs { args -> args[1] = panelColor(args[1] as Long) }
         }
 
@@ -136,7 +141,7 @@ object ShadeGlass {
                 val title = (args[0].field("mWindowAttributes") as? WindowManager.LayoutParams)?.title?.toString()
                 if (title != SHADE_WINDOW_TITLE) return@proceedWithArgs
                 Guard.run("ShadeGlass.zoom", Unit) { trackZoom(args[0], args.getOrNull(2) as? Float) }
-                if (!GlassConfig.shadeBackgroundActive) return@proceedWithArgs
+                if (!dimActive) return@proceedWithArgs
                 val radius = args[1] as? Int ?: return@proceedWithArgs
                 if (radius <= 0) return@proceedWithArgs
                 args[1] = (radius * GlassConfig.backgroundBlur).roundToInt()
