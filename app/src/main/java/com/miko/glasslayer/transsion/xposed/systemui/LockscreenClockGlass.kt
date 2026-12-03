@@ -59,6 +59,12 @@ object LockscreenClockGlass {
     private var generation = 0
     private var trackedGeneration = 0
 
+    @Volatile
+    private var loggedNoWallpaper = false
+
+    @Volatile
+    private var loggedApplied = false
+
     private val maxZoom by lazy {
         val system = Resources.getSystem()
         val id = system.getIdentifier(MAX_SCALE_RES, "dimen", "android")
@@ -175,6 +181,7 @@ object LockscreenClockGlass {
         faces[view] = face
         view.addOnAttachStateChangeListener(face)
         if (view.isAttachedToWindow) attach(face, view)
+        HookEnv.log("LockscreenClockGlass: watch ${view.javaClass.simpleName} (faces=${faces.size})")
     }
 
     private fun ensureServices(context: Context) {
@@ -213,7 +220,15 @@ object LockscreenClockGlass {
         val root = view.rootView
         if (root.width <= 0 || root.height <= 0) return
         requestWallpaper(ClockWallpaperRequest(root.width, root.height, current.blurPx, LockWallpaperTracker.generation))
-        val image = wallpaper ?: return
+        val image = wallpaper
+        if (image == null) {
+            if (!loggedNoWallpaper) {
+                loggedNoWallpaper = true
+                HookEnv.log("LockscreenClockGlass: no lock wallpaper bitmap yet (source=${LockWallpaperTracker.source != null})")
+            }
+            face.clear(view)
+            return
+        }
 
         face.localToScreen.reset()
         view.transformMatrixToGlobal(face.localToScreen)
@@ -254,6 +269,10 @@ object LockscreenClockGlass {
         view.setRenderEffect(
             ClockGlassShader.effect(shader, backdrop, mask, short, density, current.refraction, current.reflection, current.rim, current.tint)
         )
+        if (!loggedApplied) {
+            loggedApplied = true
+            HookEnv.log("LockscreenClockGlass: glass applied on ${view.javaClass.name}")
+        }
 
         face.shader = shader
         face.backdrop = backdrop

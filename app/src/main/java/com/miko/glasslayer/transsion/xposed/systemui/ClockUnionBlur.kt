@@ -52,6 +52,9 @@ object ClockUnionBlur {
     @Volatile
     private var loggedBackdrop = false
 
+    @Volatile
+    private var loggedNotClock = false
+
     /**
      * Module switch plus the Lockscreen clock page. This also drives the stock XOS blur when our own glass cannot
      * draw (no capture bridge), where a Glass Layer sized radius is still the intended look.
@@ -140,6 +143,10 @@ object ClockUnionBlur {
         // identified from the stack. Do this only once per proxy instance.
         val clock = Throwable().stackTrace.any { it.className.contains(CLOCK_CALLER) }
         state.isClock = clock
+        if (!clock && !loggedNotClock) {
+            loggedNotClock = true
+            HookEnv.log("ClockUnionBlur: proxy not recognised as clock (no $CLOCK_CALLER on stack)")
+        }
         return clock
     }
 

@@ -34,6 +34,9 @@ internal object LockWallpaperTracker {
     private var listener: (() -> Unit)? = null
 
     @Volatile
+    private var loggedCapture = false
+
+    @Volatile
     var source: Bitmap? = null
         private set
 
@@ -79,6 +82,10 @@ internal object LockWallpaperTracker {
         } ?: return
         source = copy
         placement = next
+        if (!loggedCapture) {
+            loggedCapture = true
+            HookEnv.log("LockWallpaperTracker: captured lock wallpaper ${bitmap.width}x${bitmap.height} -> ${copy.width}x${copy.height}")
+        }
         generation++
         updateScale(engine)
         mainHandler.post { Guard.run(TAG_CHANGED, Unit) { listener?.invoke() } }
