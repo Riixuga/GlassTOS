@@ -60,8 +60,8 @@ object LauncherShapes {
 
     // Short side (dp) at which the folder rim reaches its full width. Smaller tiles fade the rim band down so a
     // 1x1 folder does not end up with a border as thick as an expanded one.
-    private const val RIM_REFERENCE_DP = 140f
-    private const val MIN_RIM_SCALE = 0.2f
+    internal const val RIM_REFERENCE_DP = 140f
+    internal const val MIN_RIM_SCALE = 0.2f
 
     internal fun rimScale(minSide: Float, density: Float): Float =
         (minSide / (RIM_REFERENCE_DP * density)).coerceIn(MIN_RIM_SCALE, 1f)
