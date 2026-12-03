@@ -83,6 +83,9 @@ object LockscreenClockGlass {
             (chain.thisObject as? View)?.let(::watch)
         }
         hooks += LockWallpaperTracker.install(::onWallpaperChanged)
+        // The clock's own XOS blur (TimeTextView -> TranUnionRenderEffectProxy) is a different pipeline from our
+        // render effect; it gets the Glass Layer clock radius instead of the 80f/240f constants.
+        hooks += ClockUnionBlur.install()
         hooks += HookEnv.findClass(CLOCK_STYLE).hookAllAfter("updateClockView") { chain, _ ->
             val clock = chain.thisObject ?: return@hookAllAfter
             if (clock !in customClocks) return@hookAllAfter
@@ -98,6 +101,22 @@ object LockscreenClockGlass {
                 val previous = settings
                 settings = next
                 if (previous != null && previous.blurPx != next.blurPx) resetWallpaper() else invalidateFaces()
+                ClockUnionBlur.refresh()
+            }
+        }
+    }
+
+    /**
+     * Re-applies our render effect after XOS wrote its own on a clock view (`TimeTextView.initRenderEffect`). Only
+     * the tracked faces are touched, and only while the clock glass is on: the forced apply is what makes the Glass
+     * Layer glass win over the XOS union effect on the same view.
+     */
+    internal fun reapply() {
+        if (!GlassConfig.lockscreenClockActive) return
+        mainHandler.post {
+            Guard.run(TAG_REFRESH, Unit) {
+                faces.values.forEach { face -> face.applied = null }
+                invalidateFaces()
             }
         }
     }

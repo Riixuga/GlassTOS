@@ -125,6 +125,29 @@ stock surfaces are switched off by the hooks in `LauncherGlass.kt`.
   capture includes the launcher's own window (the glass would then sample itself). Filter the LSPosed log for
   `LauncherGlass` and `BackdropCapture`.
 
+## `1.3.0-transsion.13`
+
+Lockscreen clock blur now follows Glass Layer instead of the XOS constants.
+
+- Where the stock blur really lives: `TimeTextView.initRenderEffect()` in TranSystemUI (classes3.dex) creates a
+  `TranUnionRenderEffectProxy`, calls `setApiMode(1)` and then `enableBackdropBlur()` + `enableLocalBlurRadius(240f)`
+  in the `EDIT` environment or `enableCrossWindowBlur()` + `enableGlobalBlurRadius(80f)` otherwise (0x43700000 = 240.0,
+  0x42A00000 = 80.0). `setBlurRadius` on the blur helpers (keyboard, installer) never reaches this view, so the earlier
+  guess could not work for the clock.
+- New `ClockUnionBlur` hooks `enableGlobalBlurRadius(F)` / `enableLocalBlurRadius(F)` on the proxy and passes the
+  "Lockscreen clock" surface blur radius (`GlassConfig.surface(PrefKeys.LOCKSCREEN_CLOCK)`) instead of 80f/240f. The
+  clock proxy is recognised by the `TimeTextView` frame on the stack, because its package is not stable enough to hook a
+  class name. Blend colours are left untouched: the clock text is drawn with them.
+- Radius changes apply live: `LockscreenClockGlass.refresh()` re-sets the radius on still-live clock proxies, and puts
+  the recorded XOS values back when the clock page is switched off. Log (once each):
+  `ClockUnionBlur: clock cross-window blur radius 80.0 -> ..` / `clock backdrop blur radius 240.0 -> ..`.
+- When the clock glass is on, each radius call also asks `LockscreenClockGlass` to redraw its tracked views. The XOS
+  effect landed on the same clock view, and the forced apply (clearing `applied` first) puts the Glass Layer shader
+  back on top, so the clock is drawn with our glass rather than only with a matching-radius XOS blur.
+- Not verified on a device. If the stock blur itself (not just its radius) has to go, the same hook can drop the
+  `enableCrossWindowBlur`/`enableBackdropBlur` calls; that needs a device log first, because the clock text colour
+  comes from the same proxy.
+
 ## Known conflicts / next work
 
 - Launcher status after `1.3.0-transsion.8` (hooks written from the dex, not yet seen on a device). The dex shows
