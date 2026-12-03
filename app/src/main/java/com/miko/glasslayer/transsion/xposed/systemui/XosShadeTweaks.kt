@@ -11,22 +11,24 @@ import com.miko.glasslayer.transsion.xposed.hook.hookAll
 import com.miko.glasslayer.transsion.xposed.hook.proceedWithArgs
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
 /**
- * XOS (Transsion) shade tweaks:
- *  - Blur: the panel blur, union (GPU) blur and RenderScript blur are scaled by the "Background blur" slider only
- *    (1.0 = stock XOS). The NotificationShade window blur is scaled by [ShadeGlass] with the same slider, so no path is
- *    reduced twice any more (it used to be cut by 0.4 here and by the slider again, i.e. 0.16 of stock at the default).
- *  - Mirror scale off: the screen no longer shrinks when the blur appears while the shade opens.
- *  - Grey tints off (dark theme): panel blend shader and panel tint colour removed, union tint colours made transparent.
+ * XOS (Transsion) shade tweaks, split in two parts:
+ *
+ *  BLUR  ([installBlur]): panel blur, union (GPU) blur, RenderScript blur and mirror scale.
+ *        Scaled by the "Background blur" slider only (1.0 = stock XOS).
+ *
+ *  DIM   ([installDim]): every layer that darkens the shade background. Driven only by the "Scrim tint" slider
+ *        ([GlassConfig.backgroundDim]). The stock grey tint colours of the panel and union layers are replaced by
+ *        black at the Scrim tint alpha. With Scrim tint at 0 nothing is dimmed.
  *
  * Union blend argument order (read from DepthUtil.updateEffectBlurColor / enableDynamicBlendColor in TranSystemUI):
  *  - enableBlendColorDark/Light(mode1, color1, mode2, color2, mode3, color3)  -> colours at 1, 3, 5
  *  - enableDynamicBlendColorDark/Light(mode1, start1, end1, mode2, start2, end2, mode3, start3, end3) -> colours at 1, 2, 4, 5, 7, 8
- * Modes are BlendMode ordinals and are never touched: a layer with a transparent colour is a no-op in the stock code
- * too (it is what the panel passes at fraction 0).
+ * Modes are BlendMode ordinals and are never touched.
  *
- * Dim is not used. updateBlurRadius and enableEffectBlur are not touched: their float argument is the expansion fraction
+ * updateBlurRadius and enableEffectBlur are not touched: their float argument is the expansion fraction
  * used for the open animation, so scaling it would break the animation.
  */
 object XosShadeTweaks {
@@ -42,7 +44,7 @@ object XosShadeTweaks {
 
     // SysUIBlendColor.MODE_PANEL = LUMINOSITY #616161 @~0.55, SRC_OVER #aaaaaa @0.10, COLOR_BURN #d9d9d9 @0.90.
     // Rows, the keyguard clock and liquid containers use the same proxy calls with other mode sets (and need their
-    // colours, the clock text is drawn with them), so only this exact set is neutralised.
+    // colours, the clock text is drawn with them), so only this exact set is changed.
     private val MODE_LUMINOSITY = BlendMode.LUMINOSITY.ordinal
     private val MODE_SRC_OVER = BlendMode.SRC_OVER.ordinal
     private val MODE_COLOR_BURN = BlendMode.COLOR_BURN.ordinal
@@ -53,10 +55,16 @@ object XosShadeTweaks {
         if (seen.add(key)) HookEnv.log("XosShadeTweaks: $message")
     }
 
+    fun install(): Int = installBlur() + installDim()
+
+    // ---------------------------------------------------------------------------------------------
+    // BLUR. Scaled by the "Background blur" slider only. No colours are touched here.
+    // ---------------------------------------------------------------------------------------------
+
     // 1.0 = stock XOS blur. The slider is the only multiplier.
     private fun blurScale(): Float = if (GlassConfig.shadeBackgroundActive) GlassConfig.backgroundBlur else 1f
 
-    fun install(): Int {
+    private fun installBlur(): Int {
         var hooks = 0
 
         // 1. Panel blur radius (non-texture path, radius constant 200f).
@@ -95,60 +103,10 @@ object XosShadeTweaks {
         }
 
         // The NotificationShade window blur (BlurUtils.applyBlur) is scaled by ShadeGlass with the same slider.
-        // It is not hooked here any more: doing both multiplied the radius twice.
 
-        // 4. Panel blend shader (grey tint on the blurred texture). Removed in dark theme.
-        val panel = HookEnv.findClass(PANEL_BLUR_VIEW)
-        hooks += panel.hookAll("panelXfermode") { chain ->
-            val context = chain.args.getOrNull(0) as? Context
-            if (!GlassConfig.isActive || context == null || !isDark(context)) return@hookAll chain.proceed()
-            noteOnce("xfermode", "panel blend shader removed (dark theme)")
-            null
-        }
-
-        // 5. Panel tint colour. Set to transparent in dark theme.
-        hooks += panel.hookAll("setBlurColor") { chain ->
-            val view = chain.thisObject as? View
-            if (!GlassConfig.isActive || view == null || !isDark(view.context)) return@hookAll chain.proceed()
-            noteOnce("tint", "panel tint set to transparent")
-            chain.proceed(arrayOf<Any?>(Color.TRANSPARENT))
-        }
-
-        // 6. Union (GPU) tint colours. Set to transparent in dark theme, static and dynamic, light and dark paths.
-        val union = HookEnv.findClass(UNION_PROXY)
-
-        // Static: enableBlendColorDark / Light (mode1, color1, mode2, color2, mode3, color3). Only the shade panel set
-        // is touched, and only its colours (1, 3, 5). Making the modes 0 (BlendMode.CLEAR) as an earlier build did
-        // left the COLOR_BURN layer alone and cleared the rest, which crushed dark colours to pitch black.
-        for (name in arrayOf("enableBlendColorDark", "enableBlendColorLight")) {
-            hooks += union.hookAll(name) { chain ->
-                if (!GlassConfig.shadeBackgroundActive || !systemIsDark() || chain.args.size != 6) {
-                    return@hookAll chain.proceed()
-                }
-                chain.proceedWithArgs { args ->
-                    if (!isPanelBlend(args)) return@proceedWithArgs
-                    noteOnce("static-in-$name", "$name in: ${args.joinToString { hexOf(it) }}")
-                    for (i in intArrayOf(1, 3, 5)) args[i] = Color.TRANSPARENT
-                    noteOnce("static-$name", "$name panel tint set to transparent")
-                }
-            }
-        }
-
-        // Dynamic: enableDynamicBlendColorDark / Light (m1, s1, e1, m2, s2, e2, m3, s3, e3). Colours are args 1, 2, 4, 5, 7, 8.
-        for (name in arrayOf("enableDynamicBlendColorDark", "enableDynamicBlendColorLight")) {
-            hooks += union.hookAll(name) { chain ->
-                if (!GlassConfig.isActive || !systemIsDark() || chain.args.size != 9) return@hookAll chain.proceed()
-                chain.proceedWithArgs { args ->
-                    noteOnce("dynamic-in-$name", "$name in: ${args.joinToString { hexOf(it) }}")
-                    for (i in intArrayOf(1, 2, 4, 5, 7, 8)) args[i] = Color.TRANSPARENT
-                    noteOnce("dynamic-$name", "$name union tint set to transparent")
-                }
-            }
-        }
-
-        // 7. Mirror scale: the effect that makes the screen shrink while the blur appears. Switched off by calling
+        // 4. Mirror scale: the effect that makes the screen shrink while the blur appears. Switched off by calling
         //    disableMirrorScale on the same proxy.
-        hooks += union.hookAll("enableMirrorScale") { chain ->
+        hooks += HookEnv.findClass(UNION_PROXY).hookAll("enableMirrorScale") { chain ->
             if (!GlassConfig.isActive) return@hookAll chain.proceed()
             noteOnce("mirror", "mirror scale suppressed (requested ${chain.args.getOrNull(0)})")
             runCatching { chain.thisObject?.javaClass?.getMethod("disableMirrorScale")?.invoke(chain.thisObject) }
@@ -157,6 +115,87 @@ object XosShadeTweaks {
 
         return hooks
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // DIM. Driven only by the "Scrim tint" slider. No blur is touched here.
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * The one dim value for the shade background: black at the Scrim tint alpha. Returns [Color.TRANSPARENT] when the
+     * shade background feature is off, so stock XOS colours are kept in that case.
+     */
+    private fun dimColor(): Int {
+        if (!GlassConfig.shadeBackgroundActive) return Color.TRANSPARENT
+        val alpha = (GlassConfig.backgroundDim.coerceIn(0f, 1f) * 255f).roundToInt()
+        return Color.argb(alpha, 0, 0, 0)
+    }
+
+    private fun installDim(): Int {
+        var hooks = 0
+
+        // 1. Panel tint colour. Dark theme: black at the Scrim tint alpha.
+        val panel = HookEnv.findClass(PANEL_BLUR_VIEW)
+        hooks += panel.hookAll("setBlurColor") { chain ->
+            val view = chain.thisObject as? View
+            if (!GlassConfig.isActive || view == null || !isDark(view.context)) return@hookAll chain.proceed()
+            val color = dimColor()
+            noteOnce("tint-$color", "panel tint set to ${hexOf(color)}")
+            chain.proceed(arrayOf<Any?>(color))
+        }
+
+        // 2. Panel blend shader (grey tint on the blurred texture). Removed in dark theme, as before.
+        hooks += panel.hookAll("panelXfermode") { chain ->
+            val context = chain.args.getOrNull(0) as? Context
+            if (!GlassConfig.isActive || context == null || !isDark(context)) return@hookAll chain.proceed()
+            noteOnce("xfermode", "panel blend shader removed (dark theme)")
+            null
+        }
+
+        val union = HookEnv.findClass(UNION_PROXY)
+
+        // 3. Union static tint: enableBlendColorDark / Light (mode1, color1, mode2, color2, mode3, color3).
+        //    Only the shade panel set is touched. SRC_OVER layer (colour at 3) carries the dim, the others are cleared.
+        for (name in arrayOf("enableBlendColorDark", "enableBlendColorLight")) {
+            hooks += union.hookAll(name) { chain ->
+                if (!GlassConfig.shadeBackgroundActive || !systemIsDark() || chain.args.size != 6) {
+                    return@hookAll chain.proceed()
+                }
+                chain.proceedWithArgs { args ->
+                    if (!isPanelBlend(args)) return@proceedWithArgs
+                    noteOnce("static-in-$name", "$name in: ${args.joinToString { hexOf(it) }}")
+                    args[1] = Color.TRANSPARENT
+                    args[3] = dimColor()
+                    args[5] = Color.TRANSPARENT
+                    noteOnce("static-$name", "$name panel dim set to ${hexOf(args[3])}")
+                }
+            }
+        }
+
+        // 4. Union dynamic tint: enableDynamicBlendColorDark / Light (m1, s1, e1, m2, s2, e2, m3, s3, e3).
+        //    Each layer is a (mode, start, end) triple. A SRC_OVER layer gets the dim, the other layers are cleared.
+        for (name in arrayOf("enableDynamicBlendColorDark", "enableDynamicBlendColorLight")) {
+            hooks += union.hookAll(name) { chain ->
+                if (!GlassConfig.shadeBackgroundActive || !systemIsDark() || chain.args.size != 9) {
+                    return@hookAll chain.proceed()
+                }
+                chain.proceedWithArgs { args ->
+                    noteOnce("dynamic-in-$name", "$name in: ${args.joinToString { hexOf(it) }}")
+                    for (layer in 0..2) {
+                        val color = if (args[layer * 3] == MODE_SRC_OVER) dimColor() else Color.TRANSPARENT
+                        args[layer * 3 + 1] = color
+                        args[layer * 3 + 2] = color
+                    }
+                    noteOnce("dynamic-$name", "$name union dim set to ${hexOf(dimColor())}")
+                }
+            }
+        }
+
+        return hooks
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------------------------------
 
     private fun isPanelBlend(args: Array<Any?>): Boolean =
         args.size == 6 &&
