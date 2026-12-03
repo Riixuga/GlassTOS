@@ -78,6 +78,9 @@ object ComposeLiquidGlass : BackdropClient {
     private var ambientCapture = false
 
     @Volatile
+    private var launcherCovered = false
+
+    @Volatile
     private var pendingRoot: WeakReference<View>? = null
 
     @Volatile
@@ -126,7 +129,7 @@ object ComposeLiquidGlass : BackdropClient {
     private var displayRefreshRate = DEFAULT_REFRESH_RATE
 
     override val refreshRate: Float
-        get() = if (ambientCapture) minOf(AMBIENT_REFRESH_RATE, displayRefreshRate) else displayRefreshRate
+        get() = if (launcherCovered) 1f else if (ambientCapture) minOf(AMBIENT_REFRESH_RATE, displayRefreshRate) else displayRefreshRate
 
     val isAvailable: Boolean
         get() = BackdropCapture.isAvailable && localToScreen != null
@@ -609,10 +612,12 @@ object ComposeLiquidGlass : BackdropClient {
             when (val verdict = admitLauncherFrame(key, frame)) {
                 GateVerdict.Reject -> {
                     rejected = true
+                    launcherCovered = true
                 }
                 // The shade just came over the launcher: back to a wallpaper frame from before it, frozen so the
                 // blur ring cannot overwrite it with the shade while it is covered.
                 is GateVerdict.Cover -> {
+                    launcherCovered = true
                     val rollback = verdict.rollback
                     if (rollback != null) {
                         frames[key] = rollback
@@ -621,6 +626,9 @@ object ComposeLiquidGlass : BackdropClient {
                     }
                 }
                 GateVerdict.Accept -> {
+                    val wasCovered = launcherCovered
+                    launcherCovered = false
+                    if (wasCovered) BackdropCapture.captureNow()
                     // Freezing the previous frame is what keeps a root transition from sampling a capture buffer that
                     // has since been overwritten, but doing it every frame (a hardware bitmap copy) is expensive. A copy
                     // no older than FREEZE_INTERVAL_MS is safe: the shade can only appear after the launcher loses focus,
