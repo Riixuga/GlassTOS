@@ -64,8 +64,8 @@ internal object FolderRimTrace {
     // Tile geometry as resolved from the folder background (mBackground preview fields, bounds or the view box).
     fun geometry(view: View, rect: RectF, source: String, radius: Float, shaped: Boolean, background: Any?) {
         val density = view.resources.displayMetrics.density
-        emit("geom $id(view) ${rect.width().roundToInt()}x${rect.height().roundToInt()} $source $shaped") {
-            "folder geometry $id(view) tile=${dp(rect.width(), density)}x${dp(rect.height(), density)} " +
+        emit("geom ${id(view)} ${rect.width().roundToInt()}x${rect.height().roundToInt()} $source $shaped") {
+            "folder geometry ${id(view)} tile=${dp(rect.width(), density)}x${dp(rect.height(), density)} " +
                 "rect=[${n(rect.left / density)},${n(rect.top / density)},${n(rect.right / density)}," +
                 "${n(rect.bottom / density)}]dp radius=${dp(radius, density)} clipShape=$shaped " +
                 "background=${background?.javaClass?.name} source=$source"
@@ -90,8 +90,8 @@ internal object FolderRimTrace {
         val rimBandDensityPx = rimBandPx * density
         val edgeBandPx = (minSide * SHADER_REFRACTION_RATIO).coerceAtMost(SHADER_MAX_EDGE_DP * density) / density
         val edgeBandDensityPx = edgeBandPx * density
-        emit("body $id(view) ${rect.width().roundToInt()}x${rect.height().roundToInt()} ${scaled.rimWidth} $live") {
-            "folder body $id(view) tile=${dp(rect.width(), density)}x${dp(rect.height(), density)} " +
+        emit("body ${id(view)} ${rect.width().roundToInt()}x${rect.height().roundToInt()} ${scaled.rimWidth} $live") {
+            "folder body ${id(view)} tile=${dp(rect.width(), density)}x${dp(rect.height(), density)} " +
                 "minSide=${dp(minSide, density)} radius=${dp(radius, density)} clipShape=$shaped " +
                 "liveGlass=$live fallback=${if (live) "none" else "GlassSheet.drawBody"} " +
                 "rim=${surface.rim} reflection=${surface.reflection} shadow=${surface.shadow} " +
@@ -103,16 +103,16 @@ internal object FolderRimTrace {
 
     // What the launcher's own folder background was allowed to paint on top of (or under) the glass.
     fun stock(view: View, handled: Boolean) {
-        emit("stock $id(view) ${view.width}x${view.height} $handled ${LauncherShapes.stock}") {
-            "folder stock $id(view) tile=${view.width}x${view.height}px glassBodyDrawn=$handled " +
+        emit("stock ${id(view)} ${view.width}x${view.height} $handled ${LauncherShapes.stock}") {
+            "folder stock ${id(view)} tile=${view.width}x${view.height}px glassBodyDrawn=$handled " +
                 "stockKept=${LauncherShapes.stock} stockSkip=${handled && !LauncherShapes.stock}"
         }
     }
 
     // A folder background call that was handed back to the launcher untouched.
     fun skip(view: View, reason: String) {
-        emit("skip $id(view) ${view.width}x${view.height} $reason") {
-            "folder skip $id(view) tile=${view.width}x${view.height}px reason=$reason"
+        emit("skip ${id(view)} ${view.width}x${view.height} $reason") {
+            "folder skip ${id(view)} tile=${view.width}x${view.height}px reason=$reason"
         }
     }
 }
