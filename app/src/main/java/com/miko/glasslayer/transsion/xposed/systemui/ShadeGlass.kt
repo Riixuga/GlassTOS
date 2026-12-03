@@ -18,6 +18,7 @@ import com.miko.glasslayer.transsion.xposed.hook.proceedWithArgs
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
@@ -49,6 +50,11 @@ object ShadeGlass {
     private var panelDepth = 0
     private var panelScrimSeen = false
     private val panelScopes = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
+    private val loggedOnce = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+    private fun noteOnce(key: String, message: String) {
+        if (loggedOnce.add(key)) HookEnv.log("ShadeGlass: $message")
+    }
 
     fun install(): Int {
         var hooks = 0
@@ -67,6 +73,8 @@ object ShadeGlass {
 
                 val behind = scrim === chain.thisObject.field("mScrimBehind")
                 val notifications = scrim === chain.thisObject.field("mNotificationsScrim")
+                noteOnce("controller-$state-$behind-$notifications",
+                    "ScrimController state=$state behind=$behind notifications=$notifications alpha=$alpha")
                 if (behind || notifications) {
                     args[colorIndex] = ColorUtils.setAlphaComponent(color, OPAQUE)
                     var applied = scrimAlpha(scrim, alpha)
@@ -75,6 +83,8 @@ object ShadeGlass {
                         applied = alphaOver(expansionOf(scrim, alpha) * SEMI_TRANSPARENT_PANEL_ALPHA, behindAlpha)
                     }
                     args[alphaIndex] = applied
+                    noteOnce("controller-applied-$behind-$notifications",
+                        "scrim tint applied, alpha $alpha -> $applied (blur=${WindowBlurState.enabled})")
                 }
             }
         }
@@ -86,7 +96,9 @@ object ShadeGlass {
                 if (alpha in scrimAlphas.values) return@proceedWithArgs
                 // ShadePanelScrim (tracked via panelDepth) draws the shade scrim on XOS; the immediate caller is not
                 // always NotificationsKt, so accept it too. Without this the scrim tint never reached the Compose path.
+                noteOnce("anim-panelDepth-$panelDepth", "animatedBackground seen, panelDepth=$panelDepth")
                 if (panelDepth <= 0 && !isCalledFromNotificationPanel()) return@proceedWithArgs
+                noteOnce("anim-hooked", "animatedBackground scrim tint hooked")
 
                 args[2] = scrimAlphas.getOrPut(alpha) {
                     ComposeToolkit.function0(
@@ -103,6 +115,7 @@ object ShadeGlass {
         hooks += HookEnv.findClass(PANEL_SCRIM_KT).hookAll("ShadePanelScrim") { chain ->
             captureScope(chain.executable as Method, chain.args, panelScopes)
             panelScrimSeen = true
+            noteOnce("panel-scrim", "ShadePanelScrim composable called")
             panelDepth++
             try {
                 chain.proceed()
