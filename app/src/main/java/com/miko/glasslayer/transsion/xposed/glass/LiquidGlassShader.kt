@@ -67,13 +67,17 @@ object LiquidGlassShader {
             float band = clamp(1.0 + d / max(edge, 1.0), 0.0, 1.0);
             float bend = band * band * band;
             float2 offset = -normal * refraction * bend;
-            float rimBand = smoothstep(-rimWidth, 0.0, d);
+            // Rim and bevel belong to the inside of the shape only. Pixels the clip path still paints beyond the
+            // rounded box (d > 0) must not get the full-strength highlight, or they read as a thick outer border.
+            float within = 1.0 - smoothstep(0.0, 1.0, d);
+            float rimBand = smoothstep(-rimWidth, 0.0, d) * within;
+            float lift = bend * within;
             float light = clamp(dot(normal, lightDir), 0.0, 1.0);
             float shade = clamp(dot(normal, normalize(float2(0.5, 0.85))), 0.0, 1.0);
 
             if (overlay > 0.5) {
-                half highlight = half(clamp(rim * rimBand * (0.18 + 0.5 * light) + reflection * bend * 0.12 * light, 0.0, 1.0));
-                half darken = half(clamp(shadow * bend * 0.06 * shade, 0.0, 1.0));
+                half highlight = half(clamp(rim * rimBand * (0.18 + 0.5 * light) + reflection * lift * 0.12 * light, 0.0, 1.0));
+                half darken = half(clamp(shadow * lift * 0.06 * shade, 0.0, 1.0));
                 return half4(highlight, highlight, highlight, clamp(highlight + darken, 0.0, 1.0));
             }
 
@@ -86,8 +90,8 @@ object LiquidGlassShader {
             color.rgb = clamp(mix(half3(luma), color.rgb, half(saturation)), 0.0, 1.0);
             color.rgb = mix(color.rgb, half3(dim.rgb), half(dim.a));
 
-            half lit = half(clamp(rim * rimBand * (0.18 + 0.5 * light) + reflection * bend * 0.12 * light, 0.0, 1.0));
-            half dark = half(clamp(shadow * bend * 0.06 * shade, 0.0, 1.0));
+            half lit = half(clamp(rim * rimBand * (0.18 + 0.5 * light) + reflection * lift * 0.12 * light, 0.0, 1.0));
+            half dark = half(clamp(shadow * lift * 0.06 * shade, 0.0, 1.0));
             color.rgb += half3(lit);
             color.rgb -= half3(dark * color.a);
             color.a = clamp(max(color.a, lit + dark), 0.0, 1.0);
@@ -130,10 +134,7 @@ object LiquidGlassShader {
         lightY: Float = GlassLight.defaultY
     ) {
         shader.setFloatUniform("lightDir", lightX, lightY)
-        // style.edgeWidth narrows the bend/reflection band (and the refraction it drives). Small folder tiles set
-        // it below 1 so the band that is a fraction of a large tile does not cover a 1x1 tile edge to edge.
-        val base = (minOf(width, height) * REFRACTION_RATIO).coerceAtMost(MAX_EDGE_PX * resolution) *
-            style.edgeWidth.coerceAtLeast(0f)
+        val base = (minOf(width, height) * REFRACTION_RATIO).coerceAtMost(MAX_EDGE_PX * resolution)
         shader.setFloatUniform("origin", originX, originY)
         shader.setFloatUniform("size", width, height)
         val topLeft = radii[0].coerceAtLeast(0f)
