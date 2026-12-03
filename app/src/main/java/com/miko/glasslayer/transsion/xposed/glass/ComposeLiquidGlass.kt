@@ -64,6 +64,8 @@ object ComposeLiquidGlass : BackdropClient {
     private val ownSurfaces = WeakHashMap<View, SurfaceControl>()
     private val frames = WeakHashMap<View, BackdropFrame>()
     private val previousFrames = WeakHashMap<View, BackdropFrame>()
+    // Launcher only: keeps the notification shade / quick settings out of the glass backdrop (see the class).
+    private val launcherGate = LauncherBackdropGate { source -> frozen(source) }
     private val glassRoots = ArrayList<View>()
     private var topRoot: WeakReference<View>? = null
     private val holders = WeakHashMap<View, Boolean>()
@@ -595,9 +597,25 @@ object ComposeLiquidGlass : BackdropClient {
             (previousFrames[previous] ?: frames[previous])?.let { frames[previous] = frozen(it) }
         }
         topRoot = root?.let { WeakReference(it) }
-        root?.takeUnless { heldRoots.containsKey(it) || settling(it, frame) || isUnfocusedLauncher(it) }?.let { key ->
-            previousFrames[key] = (previousFrames[key] ?: frames[key])?.let { frozen(it) }
-            frames[key] = frame
+        val key = root?.takeUnless { heldRoots.containsKey(it) || settling(it, frame) }
+        if (key != null) {
+            when (val verdict = admitLauncherFrame(key, frame)) {
+                GateVerdict.Reject -> Unit
+                // The shade just came over the launcher: back to a wallpaper frame from before it, frozen so the
+                // blur ring cannot overwrite it with the shade while it is covered.
+                is GateVerdict.Cover -> {
+                    val rollback = verdict.rollback
+                    if (rollback != null) {
+                        frames[key] = rollback
+                    } else {
+                        frames.remove(key)
+                    }
+                }
+                GateVerdict.Accept -> {
+                    previousFrames[key] = (previousFrames[key] ?: frames[key])?.let { frozen(it) }
+                    frames[key] = frame
+                }
+            }
         }
         frameCount++
         frameState?.call("setIntValue", frameCount)
@@ -700,11 +718,13 @@ object ComposeLiquidGlass : BackdropClient {
         if (on) keepAliveViews[view] = true else keepAliveViews.remove(view)
     }
 
-    // Launcher glass only accepts frames captured while the launcher window has focus. While the notification
-    // shade or another app is up, the screen holds their content, so those frames are skipped and the last clean
-    // frame (wallpaper behind the launcher) stays in use.
-    private fun isUnfocusedLauncher(root: View): Boolean =
-        keepAliveViews.keys.any { it.rootView === root } && !root.hasWindowFocus()
+    private fun isLauncherRoot(root: View): Boolean = keepAliveViews.keys.any { it.rootView === root }
+
+    // Launcher glass only accepts frames that hold the wallpaper. While the notification shade / quick settings or
+    // another app is up, the screen holds their content, so those frames are skipped and a frozen frame from before
+    // the cover (wallpaper behind the launcher) stays in use. Other roots are not gated.
+    private fun admitLauncherFrame(root: View, frame: BackdropFrame): GateVerdict =
+        if (isLauncherRoot(root)) launcherGate.admit(root, frame, SystemClock.uptimeMillis()) else GateVerdict.Accept
 
     fun ensureExcluded(root: View) {
         val known = synchronized(excluded) { excluded.any { it.root.get() === root } }
