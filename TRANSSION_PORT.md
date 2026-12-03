@@ -144,9 +144,10 @@ Lockscreen clock blur now follows Glass Layer instead of the XOS constants.
 - When the clock glass is on, each radius call also asks `LockscreenClockGlass` to redraw its tracked views. The XOS
   effect landed on the same clock view, and the forced apply (clearing `applied` first) puts the Glass Layer shader
   back on top, so the clock is drawn with our glass rather than only with a matching-radius XOS blur.
-- Not verified on a device. If the stock blur itself (not just its radius) has to go, the same hook can drop the
-  `enableCrossWindowBlur`/`enableBackdropBlur` calls; that needs a device log first, because the clock text colour
-  comes from the same proxy.
+- The stock XOS union blur itself is now dropped too: `ClockUnionBlur` also hooks `enableCrossWindowBlur` /
+  `enableBackdropBlur` on clock proxies and skips them while the clock glass is active, so the clock is not blurred
+  twice. If our glass fails to build its mask, the XOS blur (and stock radius) is restored for fallback. Recognising
+  a proxy as a clock proxy now happens only once per proxy instance instead of taking a stack trace on every call.
 
 ## Known conflicts / next work
 

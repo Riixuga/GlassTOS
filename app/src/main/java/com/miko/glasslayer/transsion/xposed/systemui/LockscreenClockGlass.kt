@@ -112,7 +112,7 @@ object LockscreenClockGlass {
      * Layer glass win over the XOS union effect on the same view.
      */
     internal fun reapply() {
-        if (!GlassConfig.lockscreenClockActive) return
+        if (!GlassConfig.lockscreenClockActive || glassFailed) return
         mainHandler.post {
             Guard.run(TAG_REFRESH, Unit) {
                 faces.values.forEach { face -> face.applied = null }
@@ -120,6 +120,10 @@ object LockscreenClockGlass {
             }
         }
     }
+
+    /** True once any tracked clock face has given up on the glass mask; XOS blur is then kept as fallback. */
+    internal val glassFailed: Boolean
+        get() = faces.values.any { it.unsupported }
 
     private fun onWallpaperChanged() {
         if (LockWallpaperTracker.generation != trackedGeneration) {
@@ -239,6 +243,8 @@ object LockscreenClockGlass {
             if (++face.failures >= MAX_MASK_FAILURES) {
                 face.unsupported = true
                 HookEnv.log("LockscreenClockGlass: ${view.javaClass.name} cannot be drawn into a mask, left stock")
+                // Restore XOS union blur (and its stock radius) now that our glass cannot draw.
+                ClockUnionBlur.refresh()
             }
             face.clear(view)
             return

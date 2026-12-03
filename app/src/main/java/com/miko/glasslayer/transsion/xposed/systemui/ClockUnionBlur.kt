@@ -34,6 +34,8 @@ object ClockUnionBlur {
     private const val CLOCK_CALLER = "TimeTextView"
     private const val GLOBAL = 1
     private const val LOCAL = 2
+    private const val CROSS = 4
+    private const val BACKDROP = 8
     private const val TAG_REFRESH = "ClockUnionBlur.refresh"
 
     /** Clock proxies still alive, with the kinds they use and the XOS values they were created with. */
@@ -44,6 +46,12 @@ object ClockUnionBlur {
 
     @Volatile
     private var loggedLocal = false
+
+    @Volatile
+    private var loggedCross = false
+
+    @Volatile
+    private var loggedBackdrop = false
 
     /**
      * Module switch plus the Lockscreen clock page. This also drives the stock XOS blur when our own glass cannot
@@ -59,6 +67,10 @@ object ClockUnionBlur {
         val proxy = HookEnv.findClass(UNION_PROXY) ?: return 0
         var hooks = proxy.hookAll("enableGlobalBlurRadius") { chain -> onRadius(chain, GLOBAL) }
         hooks += proxy.hookAll("enableLocalBlurRadius") { chain -> onRadius(chain, LOCAL) }
+        // Drop XOS's own union blur on clock proxies when our glass is active; the radius hook alone leaves a
+        // second blur behind the glass.
+        hooks += proxy.hookAll("enableCrossWindowBlur") { chain -> onUnionBlur(chain, CROSS) }
+        hooks += proxy.hookAll("enableBackdropBlur") { chain -> onUnionBlur(chain, BACKDROP) }
         return hooks
     }
 
@@ -69,15 +81,28 @@ object ClockUnionBlur {
      */
     fun refresh() {
         if (proxies.isEmpty()) return
-        val target = radiusPx.takeIf { active && it > 0f }
+        // When our glass is active the XOS union blur is disabled; otherwise the stock blur is restored (including
+        // after a glass failure).
+        val glassOn = active && !LockscreenClockGlass.glassFailed
         proxies.entries.toList().forEach { (proxy, state) ->
             Guard.run(TAG_REFRESH, Unit) {
+                if (state.isClock != true) return@run
+                val useCross = state.crossRequested || (state.kinds and GLOBAL != 0)
+                val useBackdrop = state.backdropRequested || (state.kinds and LOCAL != 0)
+                if (useCross) {
+                    if (glassOn) disableBlur(proxy, "disableCrossWindowBlur")
+                    else enableBlur(proxy, "enableCrossWindowBlur")
+                }
+                if (useBackdrop) {
+                    if (glassOn) disableBlur(proxy, "disableBackdropBlur")
+                    else enableBlur(proxy, "enableBackdropBlur")
+                }
                 if (state.kinds and GLOBAL != 0) {
-                    val value = target ?: state.globalStock
+                    val value = if (glassOn) radiusPx.takeIf { it > 0f } ?: state.globalStock else state.globalStock
                     if (value > 0f) setRadius(proxy, "enableGlobalBlurRadius", value)
                 }
                 if (state.kinds and LOCAL != 0) {
-                    val value = target ?: state.localStock
+                    val value = if (glassOn) radiusPx.takeIf { it > 0f } ?: state.localStock else state.localStock
                     if (value > 0f) setRadius(proxy, "enableLocalBlurRadius", value)
                 }
             }
@@ -85,21 +110,22 @@ object ClockUnionBlur {
     }
 
     private fun onRadius(chain: Chain, kind: Int): Any? {
-        if (!active || !fromClock()) return chain.proceed()
-        val stock = chain.args.getOrNull(0) as? Float ?: return chain.proceed()
+        // Fallback to stock (radius and blur) when our glass is off or has failed.
+        if (!active || LockscreenClockGlass.glassFailed) return chain.proceed()
         val proxy = chain.thisObject
-        if (proxy != null) {
-            val state = proxies.getOrPut(proxy) { ProxyState() }
-            state.kinds = state.kinds or kind
-            if (kind == GLOBAL) state.globalStock = stock else state.localStock = stock
-        }
+        if (proxy == null || !isClockProxy(proxy)) return chain.proceed()
+        val stock = chain.args.getOrNull(0) as? Float ?: return chain.proceed()
+        val state = proxies.getOrPut(proxy) { ProxyState() }
+        state.isClock = true
+        state.kinds = state.kinds or kind
+        if (kind == GLOBAL) state.globalStock = stock else state.localStock = stock
         val radius = radiusPx
         if (radius <= 0f) return chain.proceed()
         if (kind == GLOBAL) logGlobal(stock, radius) else logLocal(stock, radius)
         val result = chain.proceedWithArgs { args -> args[0] = radius }
         // initRenderEffect writes the XOS effect on the clock view; if the same view also carries our shader, this
         // redraws it and our glass is what stays under the text.
-        LockscreenClockGlass.reapply()
+        if (!LockscreenClockGlass.glassFailed) LockscreenClockGlass.reapply()
         return result
     }
 
@@ -107,7 +133,47 @@ object ClockUnionBlur {
         proxy.javaClass.getMethod(method, Float::class.javaPrimitiveType).invoke(proxy, radius)
     }
 
-    private fun fromClock(): Boolean = Throwable().stackTrace.any { it.className.contains(CLOCK_CALLER) }
+    private fun isClockProxy(proxy: Any?): Boolean {
+        if (proxy == null) return false
+        val state = proxies.getOrPut(proxy) { ProxyState() }
+        state.isClock?.let { return it }
+        // The proxy class is shared by every XOS view that uses a union render effect, so the caller has to be
+        // identified from the stack. Do this only once per proxy instance.
+        val clock = Throwable().stackTrace.any { it.className.contains(CLOCK_CALLER) }
+        state.isClock = clock
+        return clock
+    }
+
+    private fun onUnionBlur(chain: Chain, kind: Int): Any? {
+        val proxy = chain.thisObject
+        if (proxy == null || !isClockProxy(proxy)) return chain.proceed()
+        val state = proxies.getOrPut(proxy) { ProxyState() }
+        if (kind == CROSS) state.crossRequested = true else state.backdropRequested = true
+        // Glass active: do not let XOS enable its own union blur on the clock. Glass failed/off: keep stock blur.
+        if (!active || LockscreenClockGlass.glassFailed) return chain.proceed()
+        if (kind == CROSS) logCross() else logBackdrop()
+        return null
+    }
+
+    private fun enableBlur(proxy: Any, method: String) {
+        runCatching { proxy.javaClass.getMethod(method).invoke(proxy) }
+    }
+
+    private fun disableBlur(proxy: Any, method: String) {
+        runCatching { proxy.javaClass.getMethod(method).invoke(proxy) }
+    }
+
+    private fun logCross() {
+        if (loggedCross) return
+        loggedCross = true
+        HookEnv.log("ClockUnionBlur: clock cross-window blur disabled for glass")
+    }
+
+    private fun logBackdrop() {
+        if (loggedBackdrop) return
+        loggedBackdrop = true
+        HookEnv.log("ClockUnionBlur: clock backdrop blur disabled for glass")
+    }
 
     private fun logGlobal(stock: Float, radius: Float) {
         if (loggedGlobal) return
@@ -122,8 +188,11 @@ object ClockUnionBlur {
     }
 
     private class ProxyState {
+        var isClock: Boolean? = null
         var kinds = 0
         var globalStock = 0f
         var localStock = 0f
+        var crossRequested = false
+        var backdropRequested = false
     }
 }
