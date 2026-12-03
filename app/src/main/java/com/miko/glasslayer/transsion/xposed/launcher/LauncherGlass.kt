@@ -164,14 +164,24 @@ object LauncherGlass {
         val methods = listOfNotNull(HookEnv.findClass(FOLDER_ICON_XOS), HookEnv.findClass(FOLDER_ICON))
             .mapNotNull { it.declaredIn("drawBackground", 1) }
             .distinct()
+        note("folder: drawBackground hooks=${methods.size} classes=${methods.map { it.declaringClass.name }}")
         return methods.sumOf { hook(it) { chain -> folderBackground(chain) } }
     }
 
     private fun folderBackground(chain: Chain): Any? {
         val view = chain.thisObject as? View ?: return chain.proceed()
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
-        if (!LauncherShapes.active || !view.javaClass.name.contains("FolderIcon")) return chain.proceed()
+        if (!LauncherShapes.active || !view.javaClass.name.contains("FolderIcon")) {
+            FolderRimTrace.skip(
+                view,
+                "active=${LauncherShapes.active} live=${GlassConfig.liveGlass} " +
+                    "folderIcon=${view.javaClass.name.contains("FolderIcon")} class=${view.javaClass.name}"
+            )
+            return chain.proceed()
+        }
+        FolderRimTrace.config(view)
         val handled = Guard.run(TAG_FOLDER_BODY, false) { FolderGlassShape.body(view, canvas) }
+        FolderRimTrace.stock(view, handled)
         if (!handled) return chain.proceed()
         disableStockBlur(view)
         note("folder: glass drawn on the folder tile")

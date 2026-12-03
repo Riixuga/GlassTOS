@@ -58,8 +58,8 @@ object LauncherShapes {
 
     // Short side (dp) at which the folder rim reaches its full width. Smaller tiles fade the rim band down so a
     // 1x1 folder does not end up with a border as thick as an expanded one.
-    private const val RIM_REFERENCE_DP = 140f
-    private const val MIN_RIM_SCALE = 0.2f
+    internal const val RIM_REFERENCE_DP = 140f
+    internal const val MIN_RIM_SCALE = 0.2f
 
     internal fun rimScale(minSide: Float, density: Float): Float =
         (minSide / (RIM_REFERENCE_DP * density)).coerceIn(MIN_RIM_SCALE, 1f)
@@ -113,6 +113,9 @@ object LauncherShapes {
             )
         }
         if (!live) state.sheet.drawBody(canvas, rect, radius, shape)
+        if (surfaceKey == FOLDER_SURFACE) {
+            FolderRimTrace.body(view, rect, radius, shape != null, surface.style, style, live)
+        }
         return live
     }
 }
@@ -287,20 +290,31 @@ internal object FolderGlassShape {
         val baseX = background.number("basePreviewOffsetX")
         val baseY = background.number("basePreviewOffsetY")
 
+        val source: String
         if (offsetX != null && offsetY != null && previewWidth != null && previewHeight != null &&
             previewWidth >= 4f && previewHeight >= 4f
         ) {
             rect.set(offsetX, offsetY, offsetX + previewWidth, offsetY + previewHeight)
+            source = "preview offset=$offsetX,$offsetY size=${previewWidth}x$previewHeight"
         } else {
             bounds.setEmpty()
             if (background != null) background.call("getBounds", bounds)
             val size = background.number("previewSize")
             when {
-                bounds.width() >= 4 && bounds.height() >= 4 -> rect.set(bounds)
-                baseX != null && baseY != null && size != null && size >= 4f ->
-                    rect.set(baseX, baseY, baseX + size, baseY + size)
+                bounds.width() >= 4 && bounds.height() >= 4 -> {
+                    rect.set(bounds)
+                    source = "bounds $bounds"
+                }
 
-                else -> rect.set(0f, 0f, width.toFloat(), height.toFloat())
+                baseX != null && baseY != null && size != null && size >= 4f -> {
+                    rect.set(baseX, baseY, baseX + size, baseY + size)
+                    source = "base offset=$baseX,$baseY size=$size"
+                }
+
+                else -> {
+                    rect.set(0f, 0f, width.toFloat(), height.toFloat())
+                    source = "view box"
+                }
             }
         }
         if (rect.width() < 4f || rect.height() < 4f) return null
@@ -316,6 +330,7 @@ internal object FolderGlassShape {
         val clip = background.call("getClipPath") as? Path
         if (clip != null && !clip.isEmpty) state.hasShape = fitShape(state, clip, baseX, baseY)
         state.valid = true
+        FolderRimTrace.geometry(view, rect, source, state.radius, state.hasShape, background)
         return state
     }
 
