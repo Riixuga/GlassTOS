@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -23,6 +24,7 @@ import com.miko.glasslayer.transsion.xposed.systemui.GlassConfig
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -58,19 +60,11 @@ object LauncherShapes {
 
     // Short side (dp) at which the folder rim reaches its full width. Smaller tiles fade the rim band down so a
     // 1x1 folder does not end up with a border as thick as an expanded one.
-    internal const val RIM_REFERENCE_DP = 140f
-    internal const val MIN_RIM_SCALE = 0.2f
+    private const val RIM_REFERENCE_DP = 140f
+    private const val MIN_RIM_SCALE = 0.2f
 
     internal fun rimScale(minSide: Float, density: Float): Float =
         (minSide / (RIM_REFERENCE_DP * density)).coerceIn(MIN_RIM_SCALE, 1f)
-
-    // The wide bend/reflection band is 18% of the short side in the shader, which is ~11dp on a 61dp tile and
-    // covers its whole face (the trace showed 32.9px of bright wash against a 1.1px rim line). It fades faster than
-    // the rim line, so a small tile keeps a hairline edge while anything at RIM_REFERENCE_DP or wider is unchanged.
-    internal fun folderEdgeScale(minSide: Float, density: Float): Float {
-        val scale = rimScale(minSide, density)
-        return scale * scale
-    }
 
     // The module being off (or live glass disabled) hands the stock dock and folders back.
     // Not GlassConfig.glassAvailable: that also needs ComposeLiquidGlass.isAvailable, which looks up a Compose class
@@ -92,15 +86,12 @@ object LauncherShapes {
         val surface = GlassConfig.surface(surfaceKey)
         val tintFraction = if (surfaceKey == DOCK_SURFACE) GlassConfig.dockTint else GlassConfig.folderTint
         val tint = Color.argb((tintFraction * TINT_SCALE * 255f).roundToInt().coerceIn(0, 255), 0, 0, 0)
-        // Both rim widths of a folder tile follow its short side: the rim line (rimWidth) and the wide edge wash
-        // (edgeWidth). Without the second one a 1x1 tile keeps a thick bright border even when the rim line is thin.
+        // The rim band is a fixed dp width, which reads as a thick border on a 1x1 tile and looks right on an
+        // expanded folder. Folder tiles scale it with their short side instead. `rect` is already the glass box
+        // that matches `shape` (see FolderGlassShape.conform), so the shader's rounded box and the clip agree.
         val style = if (surfaceKey == FOLDER_SURFACE) {
             val minSide = min(rect.width(), rect.height())
-            val density = view.resources.displayMetrics.density
-            surface.style.copy(
-                rimWidth = rimScale(minSide, density),
-                edgeWidth = folderEdgeScale(minSide, density)
-            )
+            surface.style.copy(rimWidth = rimScale(minSide, view.resources.displayMetrics.density))
         } else {
             surface.style
         }
@@ -125,9 +116,6 @@ object LauncherShapes {
             )
         }
         if (!live) state.sheet.drawBody(canvas, rect, radius, shape)
-        if (surfaceKey == FOLDER_SURFACE) {
-            FolderRimTrace.body(view, rect, radius, shape != null, surface.style, style, live)
-        }
         return live
     }
 }
@@ -142,6 +130,11 @@ internal class ShapeState {
     var radius = 0f
     var radiusSize = 0f
     var valid = false
+
+    // Corner radius fitted to the clip path (shape), cached for the path size it was measured at.
+    var shapeRadius = 0f
+    var shapeRadiusWidth = -1f
+    var shapeRadiusHeight = -1f
 
     // View.getDrawingTime() of the frame in which each pass last ran, so two hooks never paint one frame twice.
     var bodyFrame = Long.MIN_VALUE
@@ -282,6 +275,13 @@ internal object FolderGlassShape {
     private val states = WeakHashMap<View, ShapeState>()
     private val bounds = Rect()
     private val box = RectF()
+    private val measure = PathMeasure()
+    private val point = FloatArray(2)
+
+    private const val RADIUS_SAMPLES = 96
+
+    // |x| + |y| reach of a circular corner arc at 45 degrees: half-width + half-height - r * (2 - sqrt(2)).
+    private const val CORNER_REACH = 2f - 1.4142135f
 
     private fun Any?.number(name: String): Float? = (field(name) as? Number)?.toFloat()
 
@@ -302,31 +302,20 @@ internal object FolderGlassShape {
         val baseX = background.number("basePreviewOffsetX")
         val baseY = background.number("basePreviewOffsetY")
 
-        val source: String
         if (offsetX != null && offsetY != null && previewWidth != null && previewHeight != null &&
             previewWidth >= 4f && previewHeight >= 4f
         ) {
             rect.set(offsetX, offsetY, offsetX + previewWidth, offsetY + previewHeight)
-            source = "preview offset=$offsetX,$offsetY size=${previewWidth}x$previewHeight"
         } else {
             bounds.setEmpty()
             if (background != null) background.call("getBounds", bounds)
             val size = background.number("previewSize")
             when {
-                bounds.width() >= 4 && bounds.height() >= 4 -> {
-                    rect.set(bounds)
-                    source = "bounds $bounds"
-                }
-
-                baseX != null && baseY != null && size != null && size >= 4f -> {
+                bounds.width() >= 4 && bounds.height() >= 4 -> rect.set(bounds)
+                baseX != null && baseY != null && size != null && size >= 4f ->
                     rect.set(baseX, baseY, baseX + size, baseY + size)
-                    source = "base offset=$baseX,$baseY size=$size"
-                }
 
-                else -> {
-                    rect.set(0f, 0f, width.toFloat(), height.toFloat())
-                    source = "view box"
-                }
+                else -> rect.set(0f, 0f, width.toFloat(), height.toFloat())
             }
         }
         if (rect.width() < 4f || rect.height() < 4f) return null
@@ -341,9 +330,55 @@ internal object FolderGlassShape {
         state.hasShape = false
         val clip = background.call("getClipPath") as? Path
         if (clip != null && !clip.isEmpty) state.hasShape = fitShape(state, clip, baseX, baseY)
+        if (state.hasShape) conform(state)
         state.valid = true
-        FolderRimTrace.geometry(view, rect, source, state.radius, state.hasShape, background)
         return state
+    }
+
+    // The shader measures refraction and the rim band against a rounded box, while the clip path only decides
+    // which pixels get painted. When the two disagree (the IconShape outline is not the same size as the
+    // preview rect, or its corners are rounder or boxier than the stock radius) the pixels between them are
+    // treated as "outside the glass" by the shader and get a full-strength rim highlight, which reads as a
+    // thick border around a 1x1 tile. So the glass box becomes the path's own bounds and the corner radius is
+    // fitted to the path, which makes box and clip the same shape, like the 2x1 and 2x2 folders.
+    private fun conform(state: ShapeState) {
+        val shape = state.shape
+        shape.computeBounds(box, true)
+        val width = box.width()
+        val height = box.height()
+        if (width < 4f || height < 4f) {
+            state.hasShape = false
+            return
+        }
+        if (abs(state.shapeRadiusWidth - width) > 0.5f || abs(state.shapeRadiusHeight - height) > 0.5f) {
+            state.shapeRadius = fitRadius(shape, box)
+            state.shapeRadiusWidth = width
+            state.shapeRadiusHeight = height
+        }
+        val left = state.rect.left + box.left
+        val top = state.rect.top + box.top
+        state.rect.set(left, top, left + width, top + height)
+        shape.offset(-box.left, -box.top)
+    }
+
+    // Corner radius of the rounded box that best matches the path: the farthest |x| + |y| of the outline sits on
+    // the 45 degree point of the corner arc, which gives the radius in closed form.
+    private fun fitRadius(path: Path, area: RectF): Float {
+        val halfWidth = area.width() / 2f
+        val halfHeight = area.height() / 2f
+        val limit = min(halfWidth, halfHeight)
+        measure.setPath(path, true)
+        val length = measure.length
+        if (length <= 0f) return limit
+        val centerX = area.centerX()
+        val centerY = area.centerY()
+        var reach = 0f
+        for (i in 0 until RADIUS_SAMPLES) {
+            if (!measure.getPosTan(length * i / RADIUS_SAMPLES, point, null)) continue
+            reach = max(reach, abs(point[0] - centerX) + abs(point[1] - centerY))
+        }
+        if (reach <= 0f) return limit
+        return ((halfWidth + halfHeight - reach) / CORNER_REACH).coerceIn(0f, limit)
     }
 
     // Corner radius of the stock tile: the drawable's outline when it has one, then the IconShape radius field
@@ -403,7 +438,7 @@ internal object FolderGlassShape {
                 view,
                 canvas,
                 state.rect,
-                state.radius,
+                if (state.hasShape) state.shapeRadius else state.radius,
                 if (state.hasShape) state.shape else null,
                 state,
                 TAG,
