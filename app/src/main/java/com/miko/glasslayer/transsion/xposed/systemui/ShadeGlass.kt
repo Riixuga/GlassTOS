@@ -84,7 +84,9 @@ object ShadeGlass {
                 if (args.size < 3) return@proceedWithArgs
                 val alpha = args[2] ?: return@proceedWithArgs
                 if (alpha in scrimAlphas.values) return@proceedWithArgs
-                if (!isCalledFromNotificationPanel()) return@proceedWithArgs
+                // ShadePanelScrim (tracked via panelDepth) draws the shade scrim on XOS; the immediate caller is not
+                // always NotificationsKt, so accept it too. Without this the scrim tint never reached the Compose path.
+                if (panelDepth <= 0 && !isCalledFromNotificationPanel()) return@proceedWithArgs
 
                 args[2] = scrimAlphas.getOrPut(alpha) {
                     ComposeToolkit.function0(
@@ -176,7 +178,8 @@ object ShadeGlass {
 
     private fun scrimAlpha(scrim: Any, alpha: Float): Float {
         if (WindowBlurState.enabled || GlassConfig.batterySaverBackground == BatterySaverBackground.KEEP_TINT) {
-            return alpha * GlassConfig.backgroundDim
+            // Scrim tint is the darkness reached when the shade is fully open, independent of the stock scrim alpha.
+            return expansionOf(scrim, alpha) * GlassConfig.backgroundDim
         }
         return expansionOf(scrim, alpha) * SEMI_TRANSPARENT_ALPHA
     }
