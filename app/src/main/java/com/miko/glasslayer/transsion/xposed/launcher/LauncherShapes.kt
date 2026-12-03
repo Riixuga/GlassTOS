@@ -64,6 +64,14 @@ object LauncherShapes {
     internal fun rimScale(minSide: Float, density: Float): Float =
         (minSide / (RIM_REFERENCE_DP * density)).coerceIn(MIN_RIM_SCALE, 1f)
 
+    // The wide bend/reflection band is 18% of the short side in the shader, which is ~11dp on a 61dp tile and
+    // covers its whole face (the trace showed 32.9px of bright wash against a 1.1px rim line). It fades faster than
+    // the rim line, so a small tile keeps a hairline edge while anything at RIM_REFERENCE_DP or wider is unchanged.
+    internal fun folderEdgeScale(minSide: Float, density: Float): Float {
+        val scale = rimScale(minSide, density)
+        return scale * scale
+    }
+
     // The module being off (or live glass disabled) hands the stock dock and folders back.
     // Not GlassConfig.glassAvailable: that also needs ComposeLiquidGlass.isAvailable, which looks up a Compose class
     // and stays false in a launcher that does not ship Compose. drawView itself only needs the backdrop capture and
@@ -84,11 +92,15 @@ object LauncherShapes {
         val surface = GlassConfig.surface(surfaceKey)
         val tintFraction = if (surfaceKey == DOCK_SURFACE) GlassConfig.dockTint else GlassConfig.folderTint
         val tint = Color.argb((tintFraction * TINT_SCALE * 255f).roundToInt().coerceIn(0, 255), 0, 0, 0)
-        // The rim band is a fixed dp width, which reads as a thick border on a 1x1 tile and looks right on an
-        // expanded folder. Folder tiles scale it with their short side instead.
+        // Both rim widths of a folder tile follow its short side: the rim line (rimWidth) and the wide edge wash
+        // (edgeWidth). Without the second one a 1x1 tile keeps a thick bright border even when the rim line is thin.
         val style = if (surfaceKey == FOLDER_SURFACE) {
             val minSide = min(rect.width(), rect.height())
-            surface.style.copy(rimWidth = rimScale(minSide, view.resources.displayMetrics.density))
+            val density = view.resources.displayMetrics.density
+            surface.style.copy(
+                rimWidth = rimScale(minSide, density),
+                edgeWidth = folderEdgeScale(minSide, density)
+            )
         } else {
             surface.style
         }

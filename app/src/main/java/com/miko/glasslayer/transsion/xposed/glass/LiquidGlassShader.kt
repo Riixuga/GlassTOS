@@ -130,7 +130,10 @@ object LiquidGlassShader {
         lightY: Float = GlassLight.defaultY
     ) {
         shader.setFloatUniform("lightDir", lightX, lightY)
-        val base = (minOf(width, height) * REFRACTION_RATIO).coerceAtMost(MAX_EDGE_PX * resolution)
+        // style.edgeWidth narrows the bend/reflection band (and the refraction it drives). Small folder tiles set
+        // it below 1 so the band that is a fraction of a large tile does not cover a 1x1 tile edge to edge.
+        val base = (minOf(width, height) * REFRACTION_RATIO).coerceAtMost(MAX_EDGE_PX * resolution) *
+            style.edgeWidth.coerceAtLeast(0f)
         shader.setFloatUniform("origin", originX, originY)
         shader.setFloatUniform("size", width, height)
         val topLeft = radii[0].coerceAtLeast(0f)

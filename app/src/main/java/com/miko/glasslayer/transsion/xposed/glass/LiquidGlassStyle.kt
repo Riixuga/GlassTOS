@@ -8,5 +8,9 @@ data class LiquidGlassStyle(
     val overlay: Boolean = false,
     // Multiplier for the rim band width. Small tiles (1x1 folders) use < 1 so the highlight does not read as a
     // thick border on a tile that is only a few dozen dp wide.
-    val rimWidth: Float = 1f
+    val rimWidth: Float = 1f,
+    // Multiplier for the refraction band: the wide wash near the edge (min(side) * 0.18, capped at 40px) that the
+    // shader uses for the bend/reflection highlight. It is a fraction of the tile size, so on a small tile the
+    // same band covers most of the face and reads as a thick border next to the thin rim line.
+    val edgeWidth: Float = 1f
 )

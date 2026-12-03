@@ -2,6 +2,7 @@ package com.miko.glasslayer.transsion.xposed.launcher
 
 import android.graphics.RectF
 import android.view.View
+import com.miko.glasslayer.transsion.xposed.glass.GLASS_RESOLUTION
 import com.miko.glasslayer.transsion.xposed.glass.LiquidGlassStyle
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.systemui.GlassConfig
@@ -14,9 +15,9 @@ import kotlin.math.roundToInt
 //
 // The rim of a folder tile is produced by three different things, and only the trace tells them apart:
 //   1. LiquidGlassShader rim band : RIM_WIDTH_DP * density * style.rimWidth, i.e. the thin highlight ring.
-//   2. LiquidGlassShader edge band: min(side) * 0.18 capped at 40dp, the wide bright wash near the edge. It is
-//      derived from the tile size, so a small 1x1 tile gets the same pixel band as a large tile in absolute
-//      terms and it reads as a thick border.
+//   2. LiquidGlassShader edge band: min(side) * 0.18 capped at 40px, the wide bright wash near the edge. It is
+//      derived from the tile size, so on a 61dp tile it covers most of the face and reads as a thick border.
+//      Folders narrow it through style.edgeWidth (see LauncherShapes.folderEdgeScale).
 //   3. GlassSheet.drawEdge        : bevel/depth strokes (skipped for folders, thin = true) and the contact shadow.
 //
 // Each line is logged once per view and per geometry, so a 1x1 tile and a 2x2 tile both report their own values,
@@ -28,7 +29,7 @@ internal object FolderRimTrace {
     // Mirrors of the shader/renderer constants, logged so the trace shows the real pixel bands.
     private const val SHADER_RIM_WIDTH_DP = 2.5f
     private const val SHADER_REFRACTION_RATIO = 0.18f
-    private const val SHADER_MAX_EDGE_DP = 40f
+    private const val SHADER_MAX_EDGE_PX = 40f
 
     private val seen = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
@@ -84,19 +85,19 @@ internal object FolderRimTrace {
     ) {
         val density = view.resources.displayMetrics.density
         val minSide = min(rect.width(), rect.height())
-        // The renderer passes its own resolution (1 for the bitmap path, density for the padded node path), so both
-        // candidates are logged.
-        val rimBandPx = SHADER_RIM_WIDTH_DP * scaled.rimWidth
-        val rimBandDensityPx = rimBandPx * density
-        val edgeBandPx = (minSide * SHADER_REFRACTION_RATIO).coerceAtMost(SHADER_MAX_EDGE_DP * density) / density
-        val edgeBandDensityPx = edgeBandPx * density
-        emit("body ${id(view)} ${rect.width().roundToInt()}x${rect.height().roundToInt()} ${scaled.rimWidth} $live") {
+        // The renderer runs the shader at GLASS_RESOLUTION and scales the node back up, so the shader-space widths
+        // are divided by it to report screen pixels. MAX_EDGE_PX caps the band on screen and edgeWidth narrows it
+        // for small folder tiles, exactly as LiquidGlassShader.update does.
+        val rimBandPx = (SHADER_RIM_WIDTH_DP * GLASS_RESOLUTION * scaled.rimWidth).coerceAtLeast(0.5f) / GLASS_RESOLUTION
+        val edgeBandPx = (minSide * SHADER_REFRACTION_RATIO).coerceAtMost(SHADER_MAX_EDGE_PX) * scaled.edgeWidth
+        emit("body ${id(view)} ${rect.width().roundToInt()}x${rect.height().roundToInt()} ${scaled.rimWidth} ${scaled.edgeWidth} $live") {
             "folder body ${id(view)} tile=${dp(rect.width(), density)}x${dp(rect.height(), density)} " +
                 "minSide=${dp(minSide, density)} radius=${dp(radius, density)} clipShape=$shaped " +
                 "liveGlass=$live fallback=${if (live) "none" else "GlassSheet.drawBody"} " +
                 "rim=${surface.rim} reflection=${surface.reflection} shadow=${surface.shadow} " +
-                "rimScale=${n(scaled.rimWidth)} rimBand≈${n(rimBandPx)}-${n(rimBandDensityPx)}px " +
-                "edgeBand≈${n(edgeBandPx)}-${n(edgeBandDensityPx)}px " +
+                "rimScale=${n(scaled.rimWidth)} edgeScale=${n(scaled.edgeWidth)} " +
+                "rimBand≈${n(rimBandPx)}px(${dp(rimBandPx, density)}) " +
+                "edgeBand≈${n(edgeBandPx)}px(${dp(edgeBandPx, density)}) " +
                 "edgePass=thin(bevel/depth off) contactShadow=${dp(minSide * 0.03f, density)}"
         }
     }
