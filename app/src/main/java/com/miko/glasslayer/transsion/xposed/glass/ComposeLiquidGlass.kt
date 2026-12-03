@@ -598,9 +598,16 @@ object ComposeLiquidGlass : BackdropClient {
         }
         topRoot = root?.let { WeakReference(it) }
         val key = root?.takeUnless { heldRoots.containsKey(it) || settling(it, frame) }
+        // A rejected frame means the launcher is covered (notification shade / quick settings): its backdrop is a
+        // frozen wallpaper frame and nothing on the launcher needs to redraw against a new capture. Skipping the
+        // forced recomposition and the kept-alive invalidation here is what keeps the homescreen from churning
+        // every frame while the shade is open.
+        var rejected = false
         if (key != null) {
             when (val verdict = admitLauncherFrame(key, frame)) {
-                GateVerdict.Reject -> Unit
+                GateVerdict.Reject -> {
+                    rejected = true
+                }
                 // The shade just came over the launcher: back to a wallpaper frame from before it, frozen so the
                 // blur ring cannot overwrite it with the shade while it is covered.
                 is GateVerdict.Cover -> {
@@ -617,8 +624,10 @@ object ComposeLiquidGlass : BackdropClient {
                 }
             }
         }
-        frameCount++
-        frameState?.call("setIntValue", frameCount)
+        if (!rejected) {
+            frameCount++
+            frameState?.call("setIntValue", frameCount)
+        }
 
         val now = SystemClock.uptimeMillis()
         if (lastFrameAt > 0L) frameInterval = now - lastFrameAt
@@ -628,7 +637,9 @@ object ComposeLiquidGlass : BackdropClient {
         // launcher must not keep repainting, otherwise its surfaces flicker back into the capture while it animates.
         val top = topRoot?.get()
         views.entries.toList().forEach { (view, lastDrawn) ->
-            val keptAlive = keepAliveViews.containsKey(view) && (top == null || view.rootView === top)
+            // While the launcher is covered the kept-alive (dock/folder) glass must not keep repainting against the
+            // frozen backdrop; that per-frame redraw is what made the homescreen (and opening the shade) feel heavy.
+            val keptAlive = keepAliveViews.containsKey(view) && (top == null || view.rootView === top) && !rejected
             if (now - lastDrawn <= stale || pendingViews.containsKey(view) || keptAlive) view.invalidate() else views.remove(view)
         }
         pendingViews.clear()
