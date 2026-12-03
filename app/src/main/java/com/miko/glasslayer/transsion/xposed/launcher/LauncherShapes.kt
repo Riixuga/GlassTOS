@@ -3,6 +3,7 @@ package com.miko.glasslayer.transsion.xposed.launcher
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
@@ -276,6 +277,7 @@ internal object FolderGlassShape {
     private val bounds = Rect()
     private val box = RectF()
     private val measure = PathMeasure()
+    private val fitMatrix = Matrix()
     private val point = FloatArray(2)
 
     private const val RADIUS_SAMPLES = 96
@@ -336,29 +338,29 @@ internal object FolderGlassShape {
     }
 
     // The shader measures refraction and the rim band against a rounded box, while the clip path only decides
-    // which pixels get painted. When the two disagree (the IconShape outline is not the same size as the
-    // preview rect, or its corners are rounder or boxier than the stock radius) the pixels between them are
-    // treated as "outside the glass" by the shader and get a full-strength rim highlight, which reads as a
-    // thick border around a 1x1 tile. So the glass box becomes the path's own bounds and the corner radius is
-    // fitted to the path, which makes box and clip the same shape, like the 2x1 and 2x2 folders.
+    // which pixels get painted. When the two disagree the pixels between them are treated as "outside the
+    // glass" by the shader and get a full-strength rim highlight, which reads as a thick border around a 1x1
+    // tile. The IconShape outline from getClipPath() is also a little larger than the preview rect the other
+    // folders are measured on, so the path is scaled to fill the preview rect exactly: box, clip and the
+    // fitted corner radius agree (no ring) and a 1x1 tile has the same footprint as its neighbours.
     private fun conform(state: ShapeState) {
         val shape = state.shape
+        val width = state.rect.width()
+        val height = state.rect.height()
         shape.computeBounds(box, true)
-        val width = box.width()
-        val height = box.height()
-        if (width < 4f || height < 4f) {
+        if (box.width() < 4f || box.height() < 4f || width < 4f || height < 4f) {
             state.hasShape = false
             return
         }
+        fitMatrix.setTranslate(-box.left, -box.top)
+        fitMatrix.postScale(width / box.width(), height / box.height())
+        shape.transform(fitMatrix)
         if (abs(state.shapeRadiusWidth - width) > 0.5f || abs(state.shapeRadiusHeight - height) > 0.5f) {
+            box.set(0f, 0f, width, height)
             state.shapeRadius = fitRadius(shape, box)
             state.shapeRadiusWidth = width
             state.shapeRadiusHeight = height
         }
-        val left = state.rect.left + box.left
-        val top = state.rect.top + box.top
-        state.rect.set(left, top, left + width, top + height)
-        shape.offset(-box.left, -box.top)
     }
 
     // Corner radius of the rounded box that best matches the path: the farthest |x| + |y| of the outline sits on
