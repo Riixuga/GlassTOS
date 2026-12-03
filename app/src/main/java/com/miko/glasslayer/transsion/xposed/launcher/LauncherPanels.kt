@@ -167,6 +167,7 @@ object LauncherPanels {
             retry(view) { probe(view) }
             return
         }
+        attempts.remove(view)
         Guard.run("$TAG.${kind.name}", Unit) { apply(kind, view) }
     }
 
@@ -339,6 +340,7 @@ object LauncherPanels {
             tintInGlass = true,
             source = if (pill) ::pillFor else null
         )
+        attempts.remove(target)
         note("$surfaceKey glass attached to ${target.javaClass.name}${if (pill) " (capsule)" else ""}")
         return true
     }
