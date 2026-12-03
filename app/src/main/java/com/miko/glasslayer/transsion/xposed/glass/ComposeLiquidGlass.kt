@@ -44,6 +44,7 @@ object ComposeLiquidGlass : BackdropClient {
     private const val LAYOUT_COORDINATES_CLASS = "androidx.compose.ui.layout.LayoutCoordinates"
     private const val INT_STATE_CLASS = "androidx.compose.runtime.ParcelableSnapshotMutableIntState"
     private const val AMBIENT_REFRESH_RATE = 30f
+    private const val FREEZE_INTERVAL_MS = 350L
 
     private val surfaces = WeakHashMap<Any, GlassSurface>()
     private val views = WeakHashMap<View, Long>()
@@ -64,6 +65,7 @@ object ComposeLiquidGlass : BackdropClient {
     private val ownSurfaces = WeakHashMap<View, SurfaceControl>()
     private val frames = WeakHashMap<View, BackdropFrame>()
     private val previousFrames = WeakHashMap<View, BackdropFrame>()
+    private val previousFrameFrozenAt = WeakHashMap<View, Long>()
     // Launcher only: keeps the notification shade / quick settings out of the glass backdrop (see the class).
     private val launcherGate = LauncherBackdropGate { source -> frozen(source) }
     private val glassRoots = ArrayList<View>()
@@ -619,7 +621,16 @@ object ComposeLiquidGlass : BackdropClient {
                     }
                 }
                 GateVerdict.Accept -> {
-                    previousFrames[key] = (previousFrames[key] ?: frames[key])?.let { frozen(it) }
+                    // Freezing the previous frame is what keeps a root transition from sampling a capture buffer that
+                    // has since been overwritten, but doing it every frame (a hardware bitmap copy) is expensive. A copy
+                    // no older than FREEZE_INTERVAL_MS is safe: the shade can only appear after the launcher loses focus,
+                    // which already lags by a few frames, so anything within that window is still wallpaper.
+                    val freezeNow = SystemClock.uptimeMillis()
+                    val lastFreeze = previousFrameFrozenAt[key] ?: 0L
+                    if (previousFrames[key] == null || freezeNow - lastFreeze >= FREEZE_INTERVAL_MS) {
+                        previousFrames[key] = (previousFrames[key] ?: frames[key])?.let { frozen(it) }
+                        previousFrameFrozenAt[key] = freezeNow
+                    }
                     frames[key] = frame
                 }
             }
@@ -637,10 +648,15 @@ object ComposeLiquidGlass : BackdropClient {
         // launcher must not keep repainting, otherwise its surfaces flicker back into the capture while it animates.
         val top = topRoot?.get()
         views.entries.toList().forEach { (view, lastDrawn) ->
-            // While the launcher is covered the kept-alive (dock/folder) glass must not keep repainting against the
-            // frozen backdrop; that per-frame redraw is what made the homescreen (and opening the shade) feel heavy.
-            val keptAlive = keepAliveViews.containsKey(view) && (top == null || view.rootView === top) && !rejected
-            if (now - lastDrawn <= stale || pendingViews.containsKey(view) || keptAlive) view.invalidate() else views.remove(view)
+            if (rejected) {
+                // The backdrop is frozen and nothing on the launcher needs to repaint against it. Only surfaces that have
+                // never drawn yet get one pass; everything else waits for the next accepted frame, which avoids invalidating
+                // the whole dock/folder/search set every frame while the shade is open.
+                if (pendingViews.containsKey(view)) view.invalidate()
+            } else {
+                val keptAlive = keepAliveViews.containsKey(view) && (top == null || view.rootView === top)
+                if (now - lastDrawn <= stale || pendingViews.containsKey(view) || keptAlive) view.invalidate() else views.remove(view)
+            }
         }
         pendingViews.clear()
     }
