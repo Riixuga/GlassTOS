@@ -1,6 +1,5 @@
 package com.miko.glasslayer.transsion.xposed.systemui
 
-import com.miko.glasslayer.transsion.data.source.PrefKeys
 import com.miko.glasslayer.transsion.xposed.hook.Guard
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.hook.hookAll
@@ -60,9 +59,6 @@ object ClockUnionBlur {
     private val active: Boolean
         get() = GlassConfig.enabled && GlassConfig.lockscreenClock
 
-    private val radiusPx: Float
-        get() = GlassConfig.surface(PrefKeys.LOCKSCREEN_CLOCK).blurRadiusPx
-
     fun install(): Int {
         val proxy = HookEnv.findClass(UNION_PROXY) ?: return 0
         var hooks = proxy.hookAll("enableGlobalBlurRadius") { chain -> onRadius(chain, GLOBAL) }
@@ -98,12 +94,14 @@ object ClockUnionBlur {
                     else enableBlur(proxy, "enableBackdropBlur")
                 }
                 if (state.kinds and GLOBAL != 0) {
-                    val value = if (glassOn) radiusPx.takeIf { it > 0f } ?: state.globalStock else state.globalStock
-                    if (value > 0f) setRadius(proxy, "enableGlobalBlurRadius", value)
+                    // Glass is on: keep the stock XOS blur radius at 0 so no stock blur remains behind the glass.
+                    // Glass is off/failed: restore the XOS value recorded at init.
+                    val value = if (glassOn) 0f else state.globalStock
+                    if (value >= 0f) setRadius(proxy, "enableGlobalBlurRadius", value)
                 }
                 if (state.kinds and LOCAL != 0) {
-                    val value = if (glassOn) radiusPx.takeIf { it > 0f } ?: state.localStock else state.localStock
-                    if (value > 0f) setRadius(proxy, "enableLocalBlurRadius", value)
+                    val value = if (glassOn) 0f else state.localStock
+                    if (value >= 0f) setRadius(proxy, "enableLocalBlurRadius", value)
                 }
             }
         }
@@ -119,8 +117,9 @@ object ClockUnionBlur {
         state.isClock = true
         state.kinds = state.kinds or kind
         if (kind == GLOBAL) state.globalStock = stock else state.localStock = stock
-        val radius = radiusPx
-        if (radius <= 0f) return chain.proceed()
+        // Glass is on: write a zero radius so the stock XOS blur is off; the Glass Layer blur comes from the
+        // clock surface shader, not from this proxy.
+        val radius = 0f
         if (kind == GLOBAL) logGlobal(stock, radius) else logLocal(stock, radius)
         val result = chain.proceedWithArgs { args -> args[0] = radius }
         // initRenderEffect writes the XOS effect on the clock view; if the same view also carries our shader, this
