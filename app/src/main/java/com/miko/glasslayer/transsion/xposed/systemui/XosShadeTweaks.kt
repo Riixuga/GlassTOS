@@ -124,8 +124,16 @@ object XosShadeTweaks {
      * The one dim value for the shade background: black at the Scrim tint alpha. Returns [Color.TRANSPARENT] when the
      * shade background feature is off, so stock XOS colours are kept in that case.
      */
+    /**
+     * Dim gate. Does NOT depend on ComposeLiquidGlass / BackdropCapture (GlassConfig.isActive), which is false on
+     * builds without the screen-capture bridge and silently disabled every dim. Only the module switch and the
+     * Shade background toggle are required.
+     */
+    private val dimActive: Boolean
+        get() = GlassConfig.enabled && GlassConfig.shadeBackground
+
     private fun dimColor(): Int {
-        if (!GlassConfig.shadeBackgroundActive) return Color.TRANSPARENT
+        if (!dimActive) return Color.TRANSPARENT
         val alpha = (GlassConfig.backgroundDim.coerceIn(0f, 1f) * 255f).roundToInt()
         return Color.argb(alpha, 0, 0, 0)
     }
@@ -133,11 +141,14 @@ object XosShadeTweaks {
     private fun installDim(): Int {
         var hooks = 0
 
+        noteOnce("dim-gate", "dim gate enabled=${GlassConfig.enabled} shadeBackground=${GlassConfig.shadeBackground} " +
+            "liquidGlass=${GlassConfig.isActive} scrimTint=${GlassConfig.backgroundDim}")
+
         // 1. Panel tint colour. Dark theme: black at the Scrim tint alpha.
         val panel = HookEnv.findClass(PANEL_BLUR_VIEW)
         hooks += panel.hookAll("setBlurColor") { chain ->
             val view = chain.thisObject as? View
-            if (!GlassConfig.isActive || view == null || !isDark(view.context)) return@hookAll chain.proceed()
+            if (!dimActive || view == null || !isDark(view.context)) return@hookAll chain.proceed()
             val color = dimColor()
             noteOnce("tint-$color", "panel tint set to ${hexOf(color)}")
             chain.proceed(arrayOf<Any?>(color))
@@ -146,7 +157,7 @@ object XosShadeTweaks {
         // 2. Panel blend shader (grey tint on the blurred texture). Removed in dark theme, as before.
         hooks += panel.hookAll("panelXfermode") { chain ->
             val context = chain.args.getOrNull(0) as? Context
-            if (!GlassConfig.isActive || context == null || !isDark(context)) return@hookAll chain.proceed()
+            if (!dimActive || context == null || !isDark(context)) return@hookAll chain.proceed()
             noteOnce("xfermode", "panel blend shader removed (dark theme)")
             null
         }
@@ -157,7 +168,7 @@ object XosShadeTweaks {
         //    Only the shade panel set is touched. SRC_OVER layer (colour at 3) carries the dim, the others are cleared.
         for (name in arrayOf("enableBlendColorDark", "enableBlendColorLight")) {
             hooks += union.hookAll(name) { chain ->
-                if (!GlassConfig.shadeBackgroundActive || !systemIsDark() || chain.args.size != 6) {
+                if (!dimActive || !systemIsDark() || chain.args.size != 6) {
                     return@hookAll chain.proceed()
                 }
                 chain.proceedWithArgs { args ->
@@ -175,7 +186,7 @@ object XosShadeTweaks {
         //    Each layer is a (mode, start, end) triple. A SRC_OVER layer gets the dim, the other layers are cleared.
         for (name in arrayOf("enableDynamicBlendColorDark", "enableDynamicBlendColorLight")) {
             hooks += union.hookAll(name) { chain ->
-                if (!GlassConfig.shadeBackgroundActive || !systemIsDark() || chain.args.size != 9) {
+                if (!dimActive || !systemIsDark() || chain.args.size != 9) {
                     return@hookAll chain.proceed()
                 }
                 chain.proceedWithArgs { args ->
