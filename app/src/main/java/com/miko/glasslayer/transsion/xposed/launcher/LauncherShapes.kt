@@ -1,5 +1,7 @@
 package com.miko.glasslayer.transsion.xposed.launcher
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -19,6 +21,7 @@ import com.miko.glasslayer.transsion.xposed.glass.GlassLight
 import com.miko.glasslayer.transsion.xposed.glass.LiquidGlassStyle
 import com.miko.glasslayer.transsion.xposed.glass.OutlineRadius
 import com.miko.glasslayer.transsion.xposed.hook.Guard
+import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.hook.call
 import com.miko.glasslayer.transsion.xposed.hook.field
 import com.miko.glasslayer.transsion.xposed.systemui.GlassConfig
@@ -136,6 +139,10 @@ internal class ShapeState {
     var shapeRadius = 0f
     var shapeRadiusWidth = -1f
     var shapeRadiusHeight = -1f
+
+    // Factor (<= 1) that shrinks a 1x1 folder tile from the launcher's folder preview size to the app icon
+    // size. 0 = not measured yet.
+    var tileScale = 0f
 
     // View.getDrawingTime() of the frame in which each pass last ran, so two hooks never paint one frame twice.
     var bodyFrame = Long.MIN_VALUE
@@ -282,6 +289,11 @@ internal object FolderGlassShape {
 
     private const val RADIUS_SAMPLES = 96
 
+    // Used only when the launcher's icon size cannot be read: icon size / folder preview size on XOS (60dp
+    // icon, 68dp folder preview).
+    private const val FALLBACK_TILE_SCALE = 0.88f
+    private const val MIN_TILE_SCALE = 0.5f
+
     // |x| + |y| reach of a circular corner arc at 45 degrees: half-width + half-height - r * (2 - sqrt(2)).
     private const val CORNER_REACH = 2f - 1.4142135f
 
@@ -332,7 +344,7 @@ internal object FolderGlassShape {
         state.hasShape = false
         val clip = background.call("getClipPath") as? Path
         if (clip != null && !clip.isEmpty) state.hasShape = fitShape(state, clip, baseX, baseY)
-        if (state.hasShape) conform(state)
+        if (state.hasShape) conform(state, view, background)
         state.valid = true
         return state
     }
@@ -340,13 +352,27 @@ internal object FolderGlassShape {
     // The shader measures refraction and the rim band against a rounded box, while the clip path only decides
     // which pixels get painted. When the two disagree the pixels between them are treated as "outside the
     // glass" by the shader and get a full-strength rim highlight, which reads as a thick border around a 1x1
-    // tile. The IconShape outline from getClipPath() is also a little larger than the preview rect the other
-    // folders are measured on, so the path is scaled to fill the preview rect exactly: box, clip and the
-    // fitted corner radius agree (no ring) and a 1x1 tile has the same footprint as its neighbours.
-    private fun conform(state: ShapeState) {
+    // tile. So the path is scaled to fill the glass box exactly: box, clip and the fitted corner radius agree.
+    //
+    // A 1x1 folder is also drawn at the launcher's folder preview size, which is larger than an app icon and
+    // taller than the row its 2x1 / 2x2 neighbours sit in. The box is shrunk around its own centre to the app
+    // icon size so the tile lines up with the icons and the other folders.
+    private fun conform(state: ShapeState, view: View, background: Any?) {
         val shape = state.shape
-        val width = state.rect.width()
-        val height = state.rect.height()
+        val rect = state.rect
+        if (state.tileScale <= 0f) {
+            state.tileScale = tileScale(view, background, min(rect.width(), rect.height()))
+        }
+        val scale = state.tileScale
+        if (scale < 0.999f) {
+            val halfWidth = rect.width() * scale / 2f
+            val halfHeight = rect.height() * scale / 2f
+            val centerX = rect.centerX()
+            val centerY = rect.centerY()
+            rect.set(centerX - halfWidth, centerY - halfHeight, centerX + halfWidth, centerY + halfHeight)
+        }
+        val width = rect.width()
+        val height = rect.height()
         shape.computeBounds(box, true)
         if (box.width() < 4f || box.height() < 4f || width < 4f || height < 4f) {
             state.hasShape = false
@@ -361,6 +387,27 @@ internal object FolderGlassShape {
             state.shapeRadiusWidth = width
             state.shapeRadiusHeight = height
         }
+    }
+
+    // icon size / current preview size, from DeviceProfile.iconSizePx when the launcher exposes it.
+    private fun tileScale(view: View, background: Any?, minSide: Float): Float {
+        val declared = background.number("previewSize")?.takeIf { it >= 16f }
+        val base = declared?.takeIf { it >= minSide * 0.8f && it <= minSide * 1.25f } ?: minSide
+        val icon = (deviceProfile(view).field("iconSizePx") as? Number)?.toFloat()?.takeIf { it >= 16f }
+        val scale = (if (icon != null) icon / base else FALLBACK_TILE_SCALE).coerceIn(MIN_TILE_SCALE, 1f)
+        HookEnv.log("LauncherShapes folder tile scale=$scale icon=$icon base=$base rect=$minSide")
+        return scale
+    }
+
+    private fun deviceProfile(view: View): Any? {
+        var context: Context? = view.context
+        var depth = 0
+        while (context != null && depth < 6) {
+            (context.call("getDeviceProfile") ?: context.field("mDeviceProfile"))?.let { return it }
+            context = (context as? ContextWrapper)?.baseContext
+            depth++
+        }
+        return null
     }
 
     // Corner radius of the rounded box that best matches the path: the farthest |x| + |y| of the outline sits on
