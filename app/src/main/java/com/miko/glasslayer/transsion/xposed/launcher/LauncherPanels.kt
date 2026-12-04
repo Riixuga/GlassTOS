@@ -73,7 +73,7 @@ object LauncherPanels {
     private const val TREE_DEPTH = 4
     private const val MAX_ATTEMPTS = 6
 
-    private enum class Kind { SEARCH_PILL, LIBRARY_BAR, LIBRARY_CARD, LIBRARY_PANEL, MOD_TOP, SUGGESTIONS }
+    private enum class Kind { SEARCH_PILL, PAGE_INDICATOR, LIBRARY_BAR, LIBRARY_CARD, LIBRARY_PANEL, MOD_TOP, SUGGESTIONS }
 
     private val SUGGESTIONS = arrayOf(
         "AiSuggestion",
@@ -244,6 +244,9 @@ object LauncherPanels {
             QSB_HOSTS.any { name -> type.isOrExtends(name) } ||
                 type.simpleName.contains("Qsb", ignoreCase = true) ||
                 type.simpleName.contains("SearchPill", ignoreCase = true) -> Kind.SEARCH_PILL
+            type.simpleName.contains("PageIndicator", ignoreCase = true) ||
+                type.simpleName.contains("WorkspaceIndicator", ignoreCase = true) ||
+                type.simpleName.contains("DotsIndicator", ignoreCase = true) -> Kind.PAGE_INDICATOR
             type.isOrExtends(CATEGORY_CARD) -> Kind.LIBRARY_CARD
             type.isOrExtends(CATEGORY_FOLDER) -> Kind.LIBRARY_PANEL
             type.isOrExtends(LIQUID_SEARCH_BAR) && azBarOf(view) != null -> Kind.LIBRARY_BAR
@@ -278,6 +281,7 @@ object LauncherPanels {
     private fun apply(kind: Kind, view: View) {
         when (kind) {
             Kind.SEARCH_PILL -> applySearchPill(view)
+            Kind.PAGE_INDICATOR -> applyPageIndicator(view)
             Kind.LIBRARY_BAR -> applyLibraryBar(view)
             Kind.LIBRARY_CARD -> applyLibraryCard(view)
             Kind.LIBRARY_PANEL -> applyLibraryPanel(view)
@@ -285,20 +289,12 @@ object LauncherPanels {
             Kind.SUGGESTIONS -> {
                 // The AI Suggestions widget paints on a child that is smaller than its host; resolve the real
                 // surface instead of glassing the whole host (which made the shape too big).
-                // Lock the stock blur off on the host (and its ancestors) so the original background blur can no
-                // longer pop in behind the glass; the content blur is gated by the user toggle below.
-                stockBlurOff(view)
-                var parent = view.parent
-                repeat(3) {
-                    (parent as? View)?.let { stockBlurOff(it) }
-                    parent = (parent as? View)?.parent
-                }
+                // Keep the stock blur on both the content surface and the background (stock mode); glass sits
+                // on top without locking or gating anything.
                 val root = if (view is ViewGroup && view.childCount > 0) view.getChildAt(0) else null
                 val surface = root?.let { surfaceIn(it) }
                     ?: (view.takeIf { it.background != null } ?: backgroundChild(view, 3))
                     ?: return
-                stockBlurOff(surface)
-                if (!GlassConfig.launcherSuggestionsContentBlur) stockBlurOff(surface)
                 glassOn(surface, PrefKeys.LAUNCHER_SUGGESTIONS, { GlassConfig.launcherSuggestionsTint }, false, true)
             }
         }
@@ -322,6 +318,15 @@ object LauncherPanels {
         stockBlurOff(root)
         stockBlurOff(surface)
         glassOn(surface, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
+    }
+
+    private fun applyPageIndicator(view: View) {
+        if (view.width <= 0 || view.height <= 0) {
+            retry(view) { probe(view) }
+            return
+        }
+        stockBlurOff(view)
+        glassOn(view, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
     }
 
     private fun surfaceIn(root: View): View? {
@@ -364,15 +369,7 @@ object LauncherPanels {
     // The pill is OSLiquidSearchBar.getEditTextContainer(); the mod resizes it (AppLibPill) between the full width
     // bar and the short pill with the Cancel button, the glass follows because it is drawn from the view's size.
     private fun applyLibraryBar(bar: View) {
-        stockBlurOff(bar)
-        val container = bar.call("getEditTextContainer") as? View ?: bar
-        if (container.width <= 0 || container.height <= 0) {
-            retry(bar) { probe(bar) }
-            return
-        }
-        azBarOf(bar)?.let { ownedBars.add(it) }
-        hideLiquidFill(container)
-        glassOn(container, PrefKeys.LAUNCHER_APP_LIBRARY, { GlassConfig.launcherAppLibraryTint }, true)
+        // App Library search pill stays stock (no glass).
     }
 
     // Child 0 of the container is the stock liquid layer (a plain View with its own default fill and union blur).
