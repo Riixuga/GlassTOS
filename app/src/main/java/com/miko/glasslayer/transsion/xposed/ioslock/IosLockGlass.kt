@@ -29,8 +29,8 @@ object IosLockGlass {
         view.setRenderEffect(null)
         ViewGlassUnderlay.attach(
             view,
-            PrefKeys.NOTIFICATIONS,
-            { GlassConfig.lockscreenPill },
+            PrefKeys.LOCKSCREEN_PILL,
+            { GlassConfig.lockscreenPillActive },
             { GlassConfig.lockscreenPillTint },
             tintInGlass = true,
             source = { pillShape(it) }
