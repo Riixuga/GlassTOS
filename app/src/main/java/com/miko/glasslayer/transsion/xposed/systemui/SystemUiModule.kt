@@ -4,6 +4,7 @@ import android.content.pm.ApplicationInfo
 import com.miko.glasslayer.transsion.data.source.PrefKeys
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.hook.RestartGuard
+import com.miko.glasslayer.transsion.xposed.ioslock.IosLockGlass
 import com.miko.glasslayer.transsion.xposed.prefs.ModulePrefs
 import com.miko.glasslayer.transsion.xposed.report.HookReporter
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,7 +43,8 @@ object SystemUiModule {
         "TransitionGlass" to TransitionGlass::install,
         "SwitchGlass" to SwitchGlass::install,
         "SliderGlass" to SliderGlass::install,
-        "ButtonGlass" to ButtonGlass::install
+        "ButtonGlass" to ButtonGlass::install,
+        "IosLockGlass" to IosLockGlass::install
     )
 
     private val refreshers: List<() -> Unit> = listOf(
