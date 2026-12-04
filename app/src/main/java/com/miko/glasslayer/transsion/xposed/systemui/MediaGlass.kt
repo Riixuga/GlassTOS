@@ -3,6 +3,7 @@ package com.miko.glasslayer.transsion.xposed.systemui
 import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.DrawableWrapper
 import android.graphics.drawable.GradientDrawable
@@ -39,6 +40,9 @@ object MediaGlass {
     private const val FULL_ALPHA = 1f
     private const val MEDIA_OVERLAY_FIELD = "glassLayerMediaOverlay"
     private const val MEDIA_ART_FIELD = "glassLayerMediaHasArt"
+    private const val MEDIA_STOCK_FIELD = "glassLayerMediaStockBackground"
+
+    private val noBackground = ColorDrawable(Color.TRANSPARENT)
 
     private val mediaPanels = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -65,9 +69,9 @@ object MediaGlass {
 
     fun refresh() = refreshLegacyMedia()
 
-    // The player card's stock background is black. It is kept at this opacity so it does not stack with the glass.
-    private const val MEDIA_STOCK_OPACITY = 0.3f
-
+    // The player card's stock background is black. It is swapped for a transparent stand-in while the glass
+    // draws, because keeping it under the glass (even at 30%) is what still read as a black tint. The stock
+    // drawable is put back when the media page is off or the glass cannot draw.
     private fun applyLegacyMediaGlass(panel: Any) {
         val holder = panel.field("mMediaViewHolder") ?: return
         val player = (holder.field("player") ?: holder.call("getPlayer")) as? View
@@ -75,19 +79,27 @@ object MediaGlass {
         val album = (holder.field("albumView") ?: holder.call("getAlbumView")) as? View
         val hasArt = panel.extra(MEDIA_ART_FIELD) == true
         val current = player.background
-        current?.alpha = if (GlassConfig.mediaActive) (255f * MEDIA_STOCK_OPACITY).toInt() else 255
+        val stock = current?.takeIf { it !== noBackground }
+            ?: (player.extra(MEDIA_STOCK_FIELD) as? Drawable)
+        if (stock != null && player.extra(MEDIA_STOCK_FIELD) == null) player.setExtra(MEDIA_STOCK_FIELD, stock)
+        if (GlassConfig.mediaActive) {
+            if (current !== noBackground) player.background = noBackground
+        } else if (stock != null && current !== stock) {
+            player.background = stock
+        }
         ViewGlassUnderlay.attach(player, PrefKeys.MEDIA, { GlassConfig.mediaActive }, { FULL_ALPHA })
 
         if (!GlassConfig.mediaActive) {
             player.setExtra(MEDIA_OVERLAY_FIELD, null)
             album?.alpha = 1f
+            player.invalidate()
             return
         }
 
         album?.alpha = mediaContentAlpha(hasArt)
         player.setExtra(
             MEDIA_OVERLAY_FIELD,
-            if (hasArt) mediaCornerRadius(album?.background, current) else null
+            if (hasArt) mediaCornerRadius(album?.background, stock) else null
         )
         player.invalidate()
     }

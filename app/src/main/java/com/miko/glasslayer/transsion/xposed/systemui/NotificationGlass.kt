@@ -251,11 +251,15 @@ object NotificationGlass {
                 canvas.clipRect(left, clipTop, right, actualHeight - clipBottom)
                 // The tint belongs inside the glass shader: painting it as an opaque path on top washed the
                 // blur out completely on light notification surfaces, which is what made those rows look flat.
-                // It only replaces the colour layer; rows without one keep their stock tint through the alpha
-                // below, and tinting those here too was what turned them grey.
-                val tint = colorLayer?.let {
-                    rowTint(view)?.let { color -> withOpacity(color, tintLevel * drawableAlpha / 255f * blackTintFactor(color)) }
-                }
+                // It carries the row colour where there is one. Rows without a colour layer (system
+                // notifications such as the flashlight or the recorder, stacked children) get the light black
+                // wash instead, because their own fill is hidden below; keeping that fill was what made them
+                // read as a stock black card.
+                val tintColor = rowTint(view)
+                val tint = withOpacity(
+                    tintColor ?: Color.BLACK,
+                    tintLevel * drawableAlpha / 255f * blackTintFactor(tintColor ?: Color.BLACK)
+                )
                 ComposeLiquidGlass.drawView(
                     view,
                     canvas,
@@ -288,7 +292,9 @@ object NotificationGlass {
             if (colorLayer.color?.defaultColor != Color.TRANSPARENT) colorLayer.setColor(Color.TRANSPARENT)
             background.alpha = drawableAlpha
         } else {
-            background.alpha = (drawableAlpha * tintLevel).roundToInt().coerceIn(0, 255)
+            // No colour layer to clear, so the whole stock fill is hidden: fading it instead kept a dark
+            // card under the glass, which is the black tint on system notifications and stacked rows.
+            background.alpha = 0
         }
         view.setExtra(NOTIFICATION_GLASS_FIELD, true)
         glassDrawnFlag.set(true)

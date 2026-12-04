@@ -97,7 +97,16 @@ Hook positions taken from the launcher-glass module that was hand-written for th
 
 - Folder icon: both the AOSP `FolderIcon` and the XOS `TrFolderIcon` are hooked now (the previous build only hooked the first class that existed, which was the base class, so an overridden `drawBackground` in `TrFolderIcon` never ran). Stock blur helper calls are each wrapped so a missing method cannot abort the others.
 - Dock: `underHotseat` now matches the ROM's own check (direct parent class name, walking its superclass chain for `Hotseat`) before falling back to the parent chain, and logs the overlay's parent when it is not a hotseat so a missing dock can be traced.
-- (still pending device log) system notifications (flashlight/timer/recorder), stacked hide-content rows and lockscreen media remain stock; notification centre / QS blur reduction and dimming remain via ShadeGlass defaults.
+- System notifications (flashlight/timer/recorder) and stacked rows no longer keep their stock fill: `NotificationGlass`
+  hides the whole background when there is no colour layer to clear (it used to be faded to the tint level, which read
+  as a black card), and the tint now always goes into the glass shader.
+- The media player's stock black background is swapped for a transparent stand-in while the glass draws (`MediaGlass`),
+  instead of being kept at 30% under the glass. The stock drawable comes back when the media page is off.
+- `NotificationUnionBlur` sets the XOS row union blur radius (the same `TranUnionRenderEffectProxy` the clock uses) to
+  0 while the notification glass is on, so the stock blur behind a collapsed stack is gone and comes back when the page
+  is off. Only the radius calls are hooked, the shade panel blur is untouched.
+- (still pending device log) lockscreen media remains stock; notification centre / QS blur reduction and dimming remain
+  via ShadeGlass defaults.
 
 ## `1.3.0-transsion.12`
 
