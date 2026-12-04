@@ -100,6 +100,7 @@ object LauncherGlass {
         if (DockGlassShape.hasOverlay(hotseat)) {
             // The overlay draws the body; the helper only supplies geometry for the edge pass.
             DockGlassShape.record(hotseat, rect.left, rect.top, rect.right, rect.bottom, radius)
+            disableStockBlur(hotseat)
         } else {
             val drawn = Guard.run(TAG_DOCK_BODY, false) {
                 DockGlassShape.bodyOnHelper(hotseat, canvas, rect, stockRadius)
@@ -131,6 +132,7 @@ object LauncherGlass {
         }
         if (!drawn) return chain.proceed()
         disableStockBlur(view)
+        disableStockBlur(hotseat)
         Guard.run(TAG_DOCK_EDGE, Unit) { DockGlassShape.edgeOnOverlay(view, hotseat, canvas, stockRadius) }
         note("dock: glass drawn on the hotseat overlay")
         // The stock draw is the blur + liquid effect + mDefaultBgColor fill, nothing else.
@@ -229,6 +231,8 @@ object LauncherGlass {
             helper.callStatic("disableCrossWindowBlur", view)
             helper.callStatic("disableUnionBlur", view)
             helper.callStatic("clearUnionRenderEffect", view)
+            // Hide the stock (round) background drawable so it cannot show through the glass corners.
+            view.background?.let { if (it.alpha != 0) it.alpha = 0 }
             note("stock blur switched off on ${view.javaClass.simpleName}")
         }
     }

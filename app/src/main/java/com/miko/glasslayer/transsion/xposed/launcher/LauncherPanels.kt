@@ -1,5 +1,6 @@
 package com.miko.glasslayer.transsion.xposed.launcher
 
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
@@ -86,6 +87,7 @@ object LauncherPanels {
     private val attempts = WeakHashMap<View, Int>()
     private val blurOff = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val ownedBars = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+    private val pageIndicatorTextColors = WeakHashMap<TextView, ColorStateList>()
     private val dumped = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val logged = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
@@ -403,6 +405,18 @@ object LauncherPanels {
         glassOn(surface, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
     }
 
+    private fun brightenPageIndicatorText(view: View) {
+        fun walk(v: View) {
+            if (v is TextView) {
+                if (!pageIndicatorTextColors.containsKey(v)) pageIndicatorTextColors[v] = v.textColors
+                v.setTextColor(Color.WHITE)
+            } else if (v is ViewGroup) {
+                for (index in 0 until v.childCount) v.getChildAt(index)?.let(::walk)
+            }
+        }
+        walk(view)
+    }
+
     private fun applyPageIndicator(view: View) {
         stockBlurOff(view)
         var parent = view.parent
@@ -418,7 +432,9 @@ object LauncherPanels {
             if (pillBg != null) {
                 stockBlurOff(pillBg)
                 glassOn(pillBg, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
+                if (GlassConfig.enabled) brightenPageIndicatorText(pillBg)
             }
+            if (GlassConfig.enabled) brightenPageIndicatorText(view)
             return
         }
         // Only the large main pill gets glass. Small indicator pills that appear while swiping are left stock.
@@ -426,6 +442,7 @@ object LauncherPanels {
         // Page indicator is a small pill; always draw the glass as a capsule so it shows even when the
         // view carries its own (opaque) stock background.
         glassOn(view, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
+        if (GlassConfig.enabled) brightenPageIndicatorText(view)
     }
 
     private fun surfaceIn(root: View): View? {

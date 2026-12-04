@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.LinearGradient
 import android.graphics.Matrix
-import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
 import android.graphics.RadialGradient
@@ -264,18 +266,29 @@ internal object DockGlassShape {
         if (state.bodyFrame == hotseat.drawingTime) return
         val helper = hotseat.field("mHotseatBackgroundHelper")
         val supported = hotseat.field("mIsSuportBackground") as? Boolean
-        val rect = (helper.field("rectF") as? RectF)?.takeUnless { it.isEmpty }
+        val rect = (helper?.field("rectF") as? RectF)?.takeUnless { it.isEmpty }
+        var drew = false
         when {
             rect != null && supported != false -> {
                 helperRect.set(rect)
-                bodyOnHelper(hotseat, canvas, helperRect, (helper.call("getThirdRadius") as? Number)?.toFloat())
+                // Erase the stock (round) background the view already painted so it cannot show through
+                // the less-rounded glass corners at rest.
+                val clear = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+                canvas.drawRect(helperRect, clear)
+                bodyOnHelper(hotseat, canvas, helperRect, (helper?.call("getThirdRadius") as? Number)?.toFloat())
+                drew = true
             }
 
             helper == null && supported == true -> {
                 helperRect.set(0f, 0f, hotseat.width.toFloat(), hotseat.height.toFloat())
+                val clear = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+                canvas.drawRect(helperRect, clear)
                 bodyOnHelper(hotseat, canvas, helperRect, null)
+                drew = true
             }
         }
+        // The stock (round) blur on the hotseat would otherwise stay visible behind / over the glass at rest.
+        if (drew) LauncherGlass.disableStockBlur(hotseat)
     }
 
     fun edge(hotseat: View, canvas: Canvas) {
