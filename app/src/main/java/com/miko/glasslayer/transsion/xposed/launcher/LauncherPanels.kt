@@ -59,6 +59,7 @@ object LauncherPanels {
     private const val CATEGORY_FOLDER = "com.transsion.launcher3.allapps.newarch.folder.TrNewAZCategoryFolder"
     private const val BLUR_HELPER = "com.transsion.launcher3.gaussian.TrUnionGaussianBlurHelper"
     private const val FOLDER_CONTENT_ROOT = "az_category_folder_content_root"
+    private const val PAGE_INDICATOR_WRAPPER = "com.transsion.launcher3.pageindicators.PageIndicatorWrapper"
 
     // The App Library mod (com.transsion.launcher3.applib)
     private const val MOD_CAT = "com.transsion.launcher3.applib.AppLibCat"
@@ -93,7 +94,8 @@ object LauncherPanels {
             installUnionGate() +
             installBarSetup() +
             installLibraryTiles() +
-            installModBlurOff()
+            installModBlurOff() +
+            installPageIndicator()
 
     fun refresh() = GlassPills.refresh()
 
@@ -224,6 +226,67 @@ object LauncherPanels {
         return count
     }
 
+    // The home-screen page indicator (PageIndicatorWrapper, a FrameLayout) paints its own stock blur bitmap
+    // (pillRebuildBlur / blurBitmap) behind the pill. Disable that rebuild while glass is on and apply the
+    // GlassTOS glass to the real pill background (mPillBg) instead of the whole wrapper.
+    private fun installPageIndicator(): Int {
+        val cls = HookEnv.findClass(PAGE_INDICATOR_WRAPPER) ?: return 0
+        var count = 0
+
+        // makePillBg(ctx) creates the pill background view that is later stored in mPillBg.
+        cls.declaredMethods.firstOrNull { it.name == "makePillBg" && it.parameterTypes.size == 1 }
+            ?.let { method ->
+                if (method.intercept { chain ->
+                        val result = chain.proceed()
+                        (result as? View)?.let { view ->
+                            Guard.run("$TAG.pageIndicator", Unit) {
+                                stockBlurOff(view)
+                                glassOn(view, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
+                            }
+                        }
+                        result
+                    } != null
+                ) count++
+            }
+
+        // initGlassPill() is the launcher's own glass setup; run our glass right after it so mPillBg exists.
+        cls.declaredMethods.firstOrNull { it.name == "initGlassPill" && it.parameterTypes.isEmpty() }
+            ?.let { method ->
+                if (method.intercept { chain ->
+                        val result = chain.proceed()
+                        val wrapper = chain.thisObject as? View
+                        wrapper?.let { w ->
+                            Guard.run("$TAG.pageIndicator", Unit) {
+                                stockBlurOff(w)
+                                val pillBg = try { w.field("mPillBg") as? View } catch (_: Throwable) { null }
+                                if (pillBg != null) {
+                                    stockBlurOff(pillBg)
+                                    glassOn(pillBg, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
+                                }
+                            }
+                        }
+                        result
+                    } != null
+                ) count++
+            }
+
+        // pillRebuildBlur() rebuilds the stock blur bitmap; skip it while glass is on so the stock blur never
+        // shows behind / over the glass.
+        cls.declaredMethods.firstOrNull { it.name == "pillRebuildBlur" && it.parameterTypes.isEmpty() }
+            ?.let { method ->
+                if (method.intercept { chain ->
+                        if (GlassConfig.enabled) {
+                            // skip stock blur rebuild entirely
+                        } else {
+                            chain.proceed()
+                        }
+                    } != null
+                ) count++
+            }
+
+        return count
+    }
+
     // ----- probing ----------------------------------------------------------------------------------------------
 
     private fun probe(view: View) {
@@ -342,6 +405,22 @@ object LauncherPanels {
 
     private fun applyPageIndicator(view: View) {
         stockBlurOff(view)
+        var parent = view.parent
+        repeat(3) {
+            (parent as? View)?.let { stockBlurOff(it) }
+            parent = (parent as? View)?.parent
+        }
+        // PageIndicatorWrapper carries its own stock blur bitmap (pillRebuildBlur) and a separate pill
+        // background view (mPillBg). Glass goes on the pill background, not the whole wrapper; the stock
+        // blur rebuild is disabled by installPageIndicator() above.
+        if (view.javaClass.name == PAGE_INDICATOR_WRAPPER) {
+            val pillBg = try { view.field("mPillBg") as? View } catch (_: Throwable) { null }
+            if (pillBg != null) {
+                stockBlurOff(pillBg)
+                glassOn(pillBg, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
+            }
+            return
+        }
         // Page indicator is a small pill; always draw the glass as a capsule so it shows even when the
         // view carries its own (opaque) stock background.
         glassOn(view, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
