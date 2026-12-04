@@ -237,6 +237,18 @@ internal object DockGlassShape {
         body(overlay, hotseat, canvas, local, radius)
     }
 
+    fun edgeOnOverlay(overlay: View, hotseat: View, canvas: Canvas, stockRadius: Float?) {
+        val width = overlay.width.toFloat()
+        val height = overlay.height.toFloat()
+        if (width < 8f || height < 8f) return
+        local.set(0f, 0f, width, height)
+        val radius = radius(overlay, local, stockRadius)
+        val surface = GlassConfig.surface(LauncherShapes.DOCK_SURFACE)
+        Guard.run(TAG_EDGE, Unit) {
+            state(hotseat).sheet.drawEdge(overlay, canvas, local, radius, null, surface.style)
+        }
+    }
+
     fun bodyOnHelper(hotseat: View, canvas: Canvas, rect: RectF, stockRadius: Float?) {
         val radius = radius(hotseat, rect, stockRadius)
         record(hotseat, rect.left, rect.top, rect.right, rect.bottom, radius)

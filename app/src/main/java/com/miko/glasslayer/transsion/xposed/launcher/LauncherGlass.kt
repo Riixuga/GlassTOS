@@ -50,6 +50,7 @@ object LauncherGlass {
     // Outer guards of the body passes. The inner drawView guards use the tags in DockGlassShape / FolderGlassShape.
     // When an outer guard trips, the stock drawing is handed back instead of leaving the dock or tile empty.
     private const val TAG_DOCK_BODY = "LauncherGlass.dock.body"
+    private const val TAG_DOCK_EDGE = "LauncherGlass.dock.edge"
     private const val TAG_FOLDER_BODY = "LauncherGlass.folder.body"
     private const val TAG_HOTSEAT = "LauncherGlass.hotseat"
     private const val TAG_BLUR = "LauncherGlass.blur"
@@ -130,6 +131,7 @@ object LauncherGlass {
         }
         if (!drawn) return chain.proceed()
         disableStockBlur(view)
+        Guard.run(TAG_DOCK_EDGE, Unit) { DockGlassShape.edgeOnOverlay(view, hotseat, canvas, stockRadius) }
         note("dock: glass drawn on the hotseat overlay")
         // The stock draw is the blur + liquid effect + mDefaultBgColor fill, nothing else.
         return if (LauncherShapes.stock) chain.proceed() else null
@@ -151,7 +153,7 @@ object LauncherGlass {
             val result = chain.proceed()
             val view = chain.thisObject as? View
             val canvas = chain.args.firstOrNull() as? Canvas
-            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
+            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat") && !DockGlassShape.hasOverlay(view)) {
                 DockGlassShape.edge(view, canvas)
             }
             result
