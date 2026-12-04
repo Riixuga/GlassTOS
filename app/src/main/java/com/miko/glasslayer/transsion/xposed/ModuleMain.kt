@@ -2,6 +2,7 @@ package com.miko.glasslayer.transsion.xposed
 
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.apps.AppModule
+import com.miko.glasslayer.transsion.xposed.ioslock.IOSLockModule
 import com.miko.glasslayer.transsion.xposed.launcher.LauncherModule
 import com.miko.glasslayer.transsion.xposed.systemui.SystemUiModule
 import io.github.libxposed.api.XposedModule
@@ -38,6 +39,13 @@ class ModuleMain : XposedModule() {
                 if (!LauncherModule.claim()) return
                 HookEnv.init(this, param.classLoader)
                 LauncherModule.start(param.applicationInfo)
+            }
+
+            in IOSLockModule.PACKAGES -> {
+                if (processName != null && processName != param.packageName) return
+                if (!IOSLockModule.claim()) return
+                HookEnv.init(this, param.classLoader)
+                IOSLockModule.start(param.applicationInfo)
             }
         }
     }
