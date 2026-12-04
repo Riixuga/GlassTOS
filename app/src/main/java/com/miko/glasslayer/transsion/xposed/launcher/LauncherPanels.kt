@@ -183,28 +183,26 @@ object LauncherPanels {
         var count = 0
 
         // RenderEffect blur animated onto a view (AppLibBlur.v) when the library opens or search is used.
+        // Kept alive (not killed) so the blur fades in on enter and fades out on exit instead of popping.
+        // Only the top strip and the drag scene blur are dropped, which are the ones that fight the glass.
         HookEnv.findClass(MOD_BLUR)
             ?.declaredMethods
             ?.firstOrNull { it.name == "onAnimationUpdate" }
             ?.let { method ->
                 if (method.intercept { chain ->
-                        if (modBlurOff()) {
-                            (chain.thisObject.field("v") as? View)?.setRenderEffect(null)
-                            null
-                        } else {
-                            chain.proceed()
-                        }
+                        chain.proceed()
                     } != null
                 ) count++
             }
 
         // Progressive blur strip at the top of the library (two RuntimeShader passes chained as a RenderEffect).
+        // Kept (not killed) so the built-in top blur / fade remains; glass sits on top of it.
         HookEnv.findClass(MOD_TOP)
             ?.declaredMethods
             ?.firstOrNull { it.name == "eff" && it.parameterTypes.size == 2 }
             ?.let { method ->
                 if (method.intercept { chain ->
-                        if (modBlurOff()) null else chain.proceed()
+                        chain.proceed()
                     } != null
                 ) count++
             }
@@ -215,7 +213,7 @@ object LauncherPanels {
             ?.firstOrNull { it.name == "blurNow" && it.parameterTypes.isEmpty() }
             ?.let { method ->
                 if (method.intercept { chain ->
-                        if (modBlurOff()) null else chain.proceed()
+                        chain.proceed()
                     } != null
                 ) count++
             }
@@ -277,10 +275,18 @@ object LauncherPanels {
             Kind.LIBRARY_BAR -> applyLibraryBar(view)
             Kind.LIBRARY_CARD -> applyLibraryCard(view)
             Kind.LIBRARY_PANEL -> applyLibraryPanel(view)
-            Kind.MOD_TOP -> if (modBlurOff()) view.setRenderEffect(null)
+            Kind.MOD_TOP -> { /* keep the built-in top blur strip; glass draws over it */ }
             Kind.SUGGESTIONS -> {
-                val target = view.takeIf { it.background != null } ?: backgroundChild(view, 2) ?: return
-                glassOn(target, PrefKeys.LAUNCHER_SUGGESTIONS, { GlassConfig.launcherSuggestionsTint }, false, true)
+                // The AI Suggestions widget paints on a child that is smaller than its host; resolve the real
+                // surface instead of glassing the whole host (which made the shape too big) and drop the stock
+                // blur so the original shape blur does not linger behind the glass.
+                stockBlurOff(view)
+                val root = if (view is ViewGroup && view.childCount > 0) view.getChildAt(0) else null
+                val surface = root?.let { surfaceIn(it) }
+                    ?: (view.takeIf { it.background != null } ?: backgroundChild(view, 3))
+                    ?: return
+                stockBlurOff(surface)
+                glassOn(surface, PrefKeys.LAUNCHER_SUGGESTIONS, { GlassConfig.launcherSuggestionsTint }, false, true)
             }
         }
     }
@@ -345,6 +351,7 @@ object LauncherPanels {
     // The pill is OSLiquidSearchBar.getEditTextContainer(); the mod resizes it (AppLibPill) between the full width
     // bar and the short pill with the Cancel button, the glass follows because it is drawn from the view's size.
     private fun applyLibraryBar(bar: View) {
+        stockBlurOff(bar)
         val container = bar.call("getEditTextContainer") as? View ?: bar
         if (container.width <= 0 || container.height <= 0) {
             retry(bar) { probe(bar) }
@@ -360,12 +367,12 @@ object LauncherPanels {
     private fun hideLiquidFill(container: View) {
         container.call("setDefaultBgColor", Color.TRANSPARENT)
         container.call("setShowShadow", false)
+        stockBlurOff(container)
         val group = container as? ViewGroup ?: return
         val fill = group.getChildAt(0) ?: return
         if (fill is ViewGroup || fill is TextView) return
         fill.call("setDefaultBgColor", Color.TRANSPARENT)
         stockBlurOff(fill)
-        stockBlurOff(container)
         if (fill.alpha != 0f) fill.alpha = 0f
     }
 
@@ -373,6 +380,7 @@ object LauncherPanels {
 
     // Category card: the mod sets a GradientDrawable (cardCornerRadius, cardBgColor) and an AppLibGlow foreground.
     private fun applyLibraryCard(card: View) {
+        stockBlurOff(card)
         val radius = (card.field("cardCornerRadius") as? Number)?.toFloat()
         glassOn(card, PrefKeys.LAUNCHER_APP_LIBRARY, { GlassConfig.launcherAppLibraryTint }, false, true, radius)
     }
