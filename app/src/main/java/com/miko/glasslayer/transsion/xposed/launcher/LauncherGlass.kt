@@ -104,6 +104,7 @@ object LauncherGlass {
                 DockGlassShape.bodyOnHelper(hotseat, canvas, rect, stockRadius)
                 true
             }
+            if (drawn) disableStockBlur(hotseat)
             if (!drawn) return chain.proceed()
             note("dock: glass body drawn from the helper")
         }
@@ -219,7 +220,7 @@ object LauncherGlass {
 
     // XOS's union blur is a RenderEffect / cross-window blur on the view itself, not something the skipped draw
     // call paints, so it has to be switched off explicitly for each replaced view (once per view).
-    private fun disableStockBlur(view: View) {
+    internal fun disableStockBlur(view: View) {
         if (LauncherShapes.stock || !stockBlurOff.add(view)) return
         Guard.run(TAG_BLUR, Unit) {
             val helper = HookEnv.findClass(BLUR_HELPER) ?: return@run
