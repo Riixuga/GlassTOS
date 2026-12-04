@@ -65,6 +65,7 @@ object LauncherModule {
     private fun refresh() {
         try {
             ViewGlassUnderlay.refresh()
+            LauncherPanels.refresh()
             ButtonGlass.refresh()
             SliderGlass.refresh()
             SwitchGlass.refresh()
