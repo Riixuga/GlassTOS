@@ -409,7 +409,8 @@ object LauncherPanels {
         fun walk(v: View) {
             if (v is TextView) {
                 if (!pageIndicatorTextColors.containsKey(v)) pageIndicatorTextColors[v] = v.textColors
-                v.setTextColor(Color.WHITE)
+                // Slightly dimmed white so the search label matches the (still dark) magnifier icon beside it.
+                v.setTextColor(Color.argb(200, 255, 255, 255))
             } else if (v is ViewGroup) {
                 for (index in 0 until v.childCount) v.getChildAt(index)?.let(::walk)
             }

@@ -275,7 +275,11 @@ internal object DockGlassShape {
                 // the less-rounded glass corners at rest.
                 val clear = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
                 canvas.drawRect(helperRect, clear)
-                bodyOnHelper(hotseat, canvas, helperRect, (helper?.call("getThirdRadius") as? Number)?.toFloat())
+                // Reuse the radius recorded by the overlay/moving path when the corner slider is at 0, so the
+                // pill does not snap back to the stock capsule while it is at rest.
+                val cachedRadius = state.radius.takeIf { it > 0f }
+                val stockRadius = cachedRadius ?: (helper?.call("getThirdRadius") as? Number)?.toFloat()
+                bodyOnHelper(hotseat, canvas, helperRect, stockRadius)
                 drew = true
             }
 
@@ -283,7 +287,8 @@ internal object DockGlassShape {
                 helperRect.set(0f, 0f, hotseat.width.toFloat(), hotseat.height.toFloat())
                 val clear = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
                 canvas.drawRect(helperRect, clear)
-                bodyOnHelper(hotseat, canvas, helperRect, null)
+                val cachedRadius = state.radius.takeIf { it > 0f }
+                bodyOnHelper(hotseat, canvas, helperRect, cachedRadius)
                 drew = true
             }
         }
