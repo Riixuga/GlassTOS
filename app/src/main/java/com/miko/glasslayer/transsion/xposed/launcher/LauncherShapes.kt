@@ -244,8 +244,10 @@ internal object DockGlassShape {
         local.set(0f, 0f, width, height)
         val radius = radius(overlay, local, stockRadius)
         val surface = GlassConfig.surface(LauncherShapes.DOCK_SURFACE)
+        val st = state(hotseat)
+        st.edgeFrame = hotseat.drawingTime
         Guard.run(TAG_EDGE, Unit) {
-            state(hotseat).sheet.drawEdge(overlay, canvas, local, radius, null, surface.style)
+            st.sheet.drawEdge(overlay, canvas, local, radius, null, surface.style)
         }
     }
 
@@ -258,7 +260,6 @@ internal object DockGlassShape {
     // TrHotseat.onDraw, after the stock draw: only for builds where neither the helper nor the overlay painted
     // the pill. The serial check keeps it from drawing twice, and it does nothing when an overlay exists.
     fun fallbackBody(hotseat: View, canvas: Canvas) {
-        if (hasOverlay(hotseat)) return
         val state = state(hotseat)
         if (state.bodyFrame == hotseat.drawingTime) return
         val helper = hotseat.field("mHotseatBackgroundHelper")

@@ -153,7 +153,7 @@ object LauncherGlass {
             val result = chain.proceed()
             val view = chain.thisObject as? View
             val canvas = chain.args.firstOrNull() as? Canvas
-            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat") && !DockGlassShape.hasOverlay(view)) {
+            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
                 DockGlassShape.edge(view, canvas)
             }
             result
