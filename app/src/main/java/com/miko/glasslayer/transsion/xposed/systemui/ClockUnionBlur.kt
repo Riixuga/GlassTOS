@@ -141,11 +141,13 @@ object ClockUnionBlur {
         state.isClock?.let { return it }
         // The proxy class is shared by every XOS view that uses a union render effect, so the caller has to be
         // identified from the stack. Do this only once per proxy instance.
-        val clock = Throwable().stackTrace.any { it.className.contains(CLOCK_CALLER) }
+        val stack = Throwable().stackTrace
+        val clock = stack.any { it.className.contains(CLOCK_CALLER) }
         state.isClock = clock
         if (!clock && !loggedNotClock) {
             loggedNotClock = true
-            HookEnv.log("ClockUnionBlur: proxy not recognised as clock (no $CLOCK_CALLER on stack)")
+            val frames = stack.take(30).joinToString(" <- ") { "${it.className.substringAfterLast('.')}.${it.methodName}(${it.lineNumber})" }
+            HookEnv.log("ClockUnionBlur: proxy not recognised as clock (no $CLOCK_CALLER on stack). Stack: $frames")
         }
         return clock
     }
