@@ -200,8 +200,10 @@ internal object DockGlassShape {
     fun radius(view: View, rect: RectF, stockRadius: Float?): Float {
         val half = min(rect.width(), rect.height()) * 0.5f
         val squareness = LauncherShapes.dockCornerPercent
+        // The slider's full range maps to 42% squareness: 100% on the slider is only 42% of the
+        // original maximum, so the dock never becomes fully square.
         val value = when {
-            squareness > 0f -> half * (1f - (squareness / 100f).coerceIn(0f, 1f))
+            squareness > 0f -> half * (1f - ((squareness / 100f) * 0.42f).coerceIn(0f, 0.42f))
             stockRadius != null && stockRadius > 0f -> stockRadius
             else -> half
         }
