@@ -13,17 +13,18 @@ object IosLockGlass {
     private const val PILL_VIEW = "com.miko.ioslock.ui.PillView"
 
     fun install(): Int {
-        val cls = HookEnv.findClass(PILL_VIEW) ?: return 0
         val method = try {
-            cls.getDeclaredMethod("onAttachedToWindow").apply { isAccessible = true }
+            View::class.java.getDeclaredMethod("onAttachedToWindow").apply { isAccessible = true }
         } catch (_: Throwable) {
             null
         } ?: return 0
         return if (method.intercept { chain ->
             val result = chain.proceed()
             val view = chain.thisObject as? View
-            if (view != null && GlassConfig.enabled) {
+            if (view != null && view.javaClass.name == PILL_VIEW && GlassConfig.enabled) {
                 Guard.run("IosLockGlass.pill", Unit) {
+                    // Drop the stock blur so it cannot show through / over the glass.
+                    view.setRenderEffect(null)
                     ViewGlassUnderlay.attach(
                         view,
                         PrefKeys.NOTIFICATIONS,
