@@ -342,8 +342,9 @@ object LauncherPanels {
 
     private fun applyPageIndicator(view: View) {
         stockBlurOff(view)
-        val pill = view.background == null
-        glassOn(view, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, pill)
+        // Page indicator is a small pill; always draw the glass as a capsule so it shows even when the
+        // view carries its own (opaque) stock background.
+        glassOn(view, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
     }
 
     private fun surfaceIn(root: View): View? {
