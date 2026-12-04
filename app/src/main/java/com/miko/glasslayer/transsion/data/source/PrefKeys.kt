@@ -38,6 +38,7 @@ object PrefKeys {
     const val LAUNCHER_SEARCH_TINT = "launcher_search_tint"
     const val LAUNCHER_SUGGESTIONS = "launcher_suggestions"
     const val LAUNCHER_SUGGESTIONS_TINT = "launcher_suggestions_tint"
+    const val LAUNCHER_SUGGESTIONS_CONTENT_BLUR = "launcher_suggestions_content_blur"
     const val LAUNCHER_APP_LIBRARY = "launcher_app_library"
     const val LAUNCHER_APP_LIBRARY_TINT = "launcher_app_library_tint"
     const val LAUNCHER_SHADE_DIM = "launcher_shade_dim"
@@ -174,6 +175,7 @@ object PrefKeys {
     const val DEFAULT_LAUNCHER_SHADOW = 100f
     const val DEFAULT_LAUNCHER_SEARCH_TINT = 30f
     const val DEFAULT_LAUNCHER_SUGGESTIONS_TINT = 30f
+    const val DEFAULT_LAUNCHER_SUGGESTIONS_CONTENT_BLUR = true
     const val DEFAULT_LAUNCHER_APP_LIBRARY_TINT = 30f
     // Off by default: the launcher already draws its own scrim under the shade, this only makes it darker.
     const val DEFAULT_LAUNCHER_SHADE_DIM = 0f

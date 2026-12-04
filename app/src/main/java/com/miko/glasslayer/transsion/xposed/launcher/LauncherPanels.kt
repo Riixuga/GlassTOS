@@ -278,14 +278,21 @@ object LauncherPanels {
             Kind.MOD_TOP -> { /* keep the built-in top blur strip; glass draws over it */ }
             Kind.SUGGESTIONS -> {
                 // The AI Suggestions widget paints on a child that is smaller than its host; resolve the real
-                // surface instead of glassing the whole host (which made the shape too big) and drop the stock
-                // blur so the original shape blur does not linger behind the glass.
+                // surface instead of glassing the whole host (which made the shape too big).
+                // Lock the stock blur off on the host (and its ancestors) so the original background blur can no
+                // longer pop in behind the glass; the content blur is gated by the user toggle below.
                 stockBlurOff(view)
+                var parent = view.parent
+                repeat(3) {
+                    (parent as? View)?.let { stockBlurOff(it) }
+                    parent = (parent as? View)?.parent
+                }
                 val root = if (view is ViewGroup && view.childCount > 0) view.getChildAt(0) else null
                 val surface = root?.let { surfaceIn(it) }
                     ?: (view.takeIf { it.background != null } ?: backgroundChild(view, 3))
                     ?: return
                 stockBlurOff(surface)
+                if (!GlassConfig.launcherSuggestionsContentBlur) stockBlurOff(surface)
                 glassOn(surface, PrefKeys.LAUNCHER_SUGGESTIONS, { GlassConfig.launcherSuggestionsTint }, false, true)
             }
         }

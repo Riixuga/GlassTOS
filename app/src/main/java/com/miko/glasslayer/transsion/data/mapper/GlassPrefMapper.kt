@@ -40,6 +40,7 @@ object GlassPrefMapper {
         GlassToggle.CHARGING_RIPPLE -> PrefKeys.CHARGING_RIPPLE
         GlassToggle.SWITCH_PRESS -> PrefKeys.SWITCH_PRESS
         GlassToggle.BUTTON_PRESS -> PrefKeys.BUTTON_PRESS
+        GlassToggle.LAUNCHER_SUGGESTIONS_CONTENT_BLUR -> PrefKeys.LAUNCHER_SUGGESTIONS_CONTENT_BLUR
     }
 
     fun default(toggle: GlassToggle): Boolean = when (toggle) {

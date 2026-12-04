@@ -260,6 +260,13 @@ object ButtonGlass {
 
     private fun discover(view: View) {
         if (view !is Button && view !is ImageButton) return
+        // The App Library search pill is glassed by LauncherPanels; its inner search button must stay stock.
+        var parent: Any? = view.parent
+        while (parent is View) {
+            val name = parent.javaClass.name
+            if (name.contains("AZSearchBar") || name.contains("OSLiquidSearchBar") || name.contains("AppLibrary")) return
+            parent = parent.parent
+        }
         if (view is CompoundButton || !checked.add(view)) return
         trackView(view)
     }

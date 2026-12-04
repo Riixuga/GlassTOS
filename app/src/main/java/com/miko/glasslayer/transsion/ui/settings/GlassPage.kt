@@ -301,7 +301,7 @@ enum class GlassPage(
         true,
         listOf(GlassLevel.FOLDER_TINT),
         // Folder tiles draw no border, so only blur, refraction, reflection and shadow do anything.
-        listOf(StyleParam.BLUR_RADIUS, StyleParam.REFRACTION, StyleParam.REFLECTION, StyleParam.SHADOW)
+        listOf(StyleParam.BLUR_RADIUS, StyleParam.REFRACTION, StyleParam.REFLECTION, StyleParam.RIM, StyleParam.SHADOW)
     ),
     LAUNCHER_SEARCH(
         R.string.mod_launcher_search,
@@ -319,7 +319,8 @@ enum class GlassPage(
         null,
         GlassSurface.LAUNCHER_SUGGESTIONS,
         true,
-        listOf(GlassLevel.LAUNCHER_SUGGESTIONS_TINT)
+        listOf(GlassLevel.LAUNCHER_SUGGESTIONS_TINT),
+        options = listOf(GlassToggle.LAUNCHER_SUGGESTIONS_CONTENT_BLUR)
     ),
     LAUNCHER_APP_LIBRARY(
         R.string.mod_launcher_app_library,

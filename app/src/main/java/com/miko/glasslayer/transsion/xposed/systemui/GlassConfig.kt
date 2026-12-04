@@ -61,6 +61,8 @@ object GlassConfig {
         private set
     var launcherSuggestionsTint = PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT / 100f
         private set
+    var launcherSuggestionsContentBlur = PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_CONTENT_BLUR
+        private set
     var launcherAppLibraryTint = PrefKeys.DEFAULT_LAUNCHER_APP_LIBRARY_TINT / 100f
         private set
     var launcherShadeDim = PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM / 100f
@@ -358,6 +360,8 @@ object GlassConfig {
         launcherSearchTint = percent(PrefKeys.LAUNCHER_SEARCH_TINT, PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT)
         launcherSuggestionsTint =
             percent(PrefKeys.LAUNCHER_SUGGESTIONS_TINT, PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT)
+        launcherSuggestionsContentBlur =
+            ModulePrefs.boolean(PrefKeys.LAUNCHER_SUGGESTIONS_CONTENT_BLUR, PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_CONTENT_BLUR)
         launcherAppLibraryTint =
             percent(PrefKeys.LAUNCHER_APP_LIBRARY_TINT, PrefKeys.DEFAULT_LAUNCHER_APP_LIBRARY_TINT)
         launcherShadeDim = percent(PrefKeys.LAUNCHER_SHADE_DIM, PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM)
