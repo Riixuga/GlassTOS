@@ -18,6 +18,7 @@ internal fun levelLabel(level: GlassLevel): Int = when (level) {
     GlassLevel.BACKGROUND_BLUR -> R.string.level_background_blur
     GlassLevel.NOTIFICATION_TINT -> R.string.level_notification_tint
     GlassLevel.DOCK_TINT -> R.string.level_dock_tint
+    GlassLevel.DOCK_CORNER -> R.string.level_dock_corner
     GlassLevel.FOLDER_TINT -> R.string.level_folder_tint
     GlassLevel.LAUNCHER_SEARCH_TINT -> R.string.level_launcher_search_tint
     GlassLevel.LAUNCHER_SUGGESTIONS_TINT -> R.string.level_launcher_suggestions_tint

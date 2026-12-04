@@ -66,6 +66,7 @@ object GlassPrefMapper {
         GlassLevel.BACKGROUND_BLUR -> PrefKeys.BACKGROUND_BLUR
         GlassLevel.NOTIFICATION_TINT -> PrefKeys.NOTIFICATION_TINT
         GlassLevel.DOCK_TINT -> PrefKeys.DOCK_TINT
+        GlassLevel.DOCK_CORNER -> PrefKeys.DOCK_CORNER
         GlassLevel.FOLDER_TINT -> PrefKeys.FOLDER_TINT
         GlassLevel.LAUNCHER_SEARCH_TINT -> PrefKeys.LAUNCHER_SEARCH_TINT
         GlassLevel.LAUNCHER_SUGGESTIONS_TINT -> PrefKeys.LAUNCHER_SUGGESTIONS_TINT
@@ -126,6 +127,7 @@ object GlassPrefMapper {
         GlassLevel.BACKGROUND_BLUR -> PrefKeys.DEFAULT_BACKGROUND_BLUR
         GlassLevel.NOTIFICATION_TINT -> PrefKeys.DEFAULT_NOTIFICATION_TINT
         GlassLevel.DOCK_TINT -> PrefKeys.DEFAULT_DOCK_TINT
+        GlassLevel.DOCK_CORNER -> PrefKeys.DEFAULT_DOCK_CORNER
         GlassLevel.FOLDER_TINT -> PrefKeys.DEFAULT_FOLDER_TINT
         GlassLevel.LAUNCHER_SEARCH_TINT -> PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT
         GlassLevel.LAUNCHER_SUGGESTIONS_TINT -> PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT

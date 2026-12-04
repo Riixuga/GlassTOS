@@ -46,8 +46,10 @@ object LauncherModule {
         // glass blurs only what is behind the launcher (wallpaper), not its own drawing.
         ComposeLiquidGlass.excludeOwnWindows = true
         GlassConfig.reload()
+        LauncherShapes.dockCornerPercent = GlassConfig.launcherDockCorner
         ModulePrefs.addListener {
             GlassConfig.reload()
+            LauncherShapes.dockCornerPercent = GlassConfig.launcherDockCorner
             refresh()
         }
         installers.forEach { (name, install) ->

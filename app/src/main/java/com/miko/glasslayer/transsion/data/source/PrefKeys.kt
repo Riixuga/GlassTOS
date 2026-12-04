@@ -32,6 +32,7 @@ object PrefKeys {
     const val LAUNCHER = "launcher"
     const val DOCK = "dock"
     const val DOCK_TINT = "dock_tint"
+    const val DOCK_CORNER = "dock_corner"
     const val FOLDER = "folder"
     const val FOLDER_TINT = "folder_tint"
     const val LAUNCHER_SEARCH = "launcher_search"
@@ -164,6 +165,7 @@ object PrefKeys {
     const val DEFAULT_BACKGROUND_BLUR = 40f
     const val DEFAULT_NOTIFICATION_TINT = 55f
     const val DEFAULT_DOCK_TINT = 30f
+    const val DEFAULT_DOCK_CORNER = 0f
     const val DEFAULT_FOLDER_TINT = 0f
     // 0 keeps the dim only on notification center and quick tiles, not on folders.
     // The launcher has its own base style, so the global sliders never move the dock or the folders.

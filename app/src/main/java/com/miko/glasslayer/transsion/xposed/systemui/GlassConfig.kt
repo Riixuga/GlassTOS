@@ -55,6 +55,8 @@ object GlassConfig {
         private set
     var dockTint = PrefKeys.DEFAULT_DOCK_TINT / 100f
         private set
+    var launcherDockCorner = PrefKeys.DEFAULT_DOCK_CORNER
+        private set
     var folderTint = PrefKeys.DEFAULT_FOLDER_TINT / 100f
         private set
     var launcherSearchTint = PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT / 100f
@@ -366,6 +368,7 @@ object GlassConfig {
         notificationFooterTint =
             percent(PrefKeys.NOTIFICATION_FOOTER_TINT, PrefKeys.DEFAULT_NOTIFICATION_FOOTER_TINT)
         dockTint = percent(PrefKeys.DOCK_TINT, PrefKeys.DEFAULT_DOCK_TINT)
+        launcherDockCorner = ModulePrefs.float(PrefKeys.DOCK_CORNER, PrefKeys.DEFAULT_DOCK_CORNER)
         folderTint = percent(PrefKeys.FOLDER_TINT, PrefKeys.DEFAULT_FOLDER_TINT)
         launcherSearchTint = percent(PrefKeys.LAUNCHER_SEARCH_TINT, PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT)
         launcherSuggestionsTint =

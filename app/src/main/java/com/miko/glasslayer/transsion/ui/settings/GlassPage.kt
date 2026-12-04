@@ -290,7 +290,7 @@ enum class GlassPage(
         GlassToggle.LAUNCHER_DOCK,
         GlassSurface.DOCK,
         true,
-        listOf(GlassLevel.DOCK_TINT)
+        listOf(GlassLevel.DOCK_TINT, GlassLevel.DOCK_CORNER)
     ),
     FOLDER(
         R.string.mod_folder,

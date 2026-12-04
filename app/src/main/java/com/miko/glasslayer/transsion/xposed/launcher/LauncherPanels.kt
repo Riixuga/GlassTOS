@@ -421,6 +421,8 @@ object LauncherPanels {
             }
             return
         }
+        // Only the large main pill gets glass. Small indicator pills that appear while swiping are left stock.
+        if (view.width < 120 || view.height < 24) return
         // Page indicator is a small pill; always draw the glass as a capsule so it shows even when the
         // view carries its own (opaque) stock background.
         glassOn(view, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)

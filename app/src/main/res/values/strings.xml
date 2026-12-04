@@ -346,6 +346,7 @@
     <string name="mod_folder_summary">Glass home screen folders</string>
     <string name="page_folder_title">Folders</string>
     <string name="level_dock_tint">Dock tint</string>
+    <string name="level_dock_corner">Corner shape</string>
     <string name="level_folder_tint">Folder tint</string>
     <string name="mod_launcher_search">Home search</string>
     <string name="mod_launcher_search_summary">Glass behind the search button on the home screen</string>

@@ -52,6 +52,9 @@ object LauncherShapes {
     var dockCornerDp = 0f
 
     @Volatile
+    var dockCornerPercent = 0f
+
+    @Volatile
     var folderCornerDp = 0f
 
     // Own style surfaces, separate from the notification glass.
@@ -196,9 +199,9 @@ internal object DockGlassShape {
 
     fun radius(view: View, rect: RectF, stockRadius: Float?): Float {
         val half = min(rect.width(), rect.height()) * 0.5f
-        val configured = LauncherShapes.dockCornerDp * view.resources.displayMetrics.density
+        val squareness = LauncherShapes.dockCornerPercent
         val value = when {
-            configured > 0f -> configured
+            squareness > 0f -> half * (1f - (squareness / 100f).coerceIn(0f, 1f))
             stockRadius != null && stockRadius > 0f -> stockRadius
             else -> half
         }
@@ -632,16 +635,18 @@ internal class GlassSheet {
                 canvas.drawRect(0f, 0f, width, height, fill)
                 fill.shader = null
             }
+            if (style.rim > 0f) {
+                line.alpha = 255
+                line.shader = bevel
+                line.strokeWidth = 2f * BEVEL_DP * density
+                canvas.drawPath(outline, line)
+                line.shader = null
+            }
             if (!thin) {
                 line.alpha = 255
                 line.shader = depth
                 line.strokeWidth = 2f * DEPTH_DP * density
                 canvas.drawPath(outline, line)
-                if (style.rim > 0f) {
-                    line.shader = bevel
-                    line.strokeWidth = 2f * BEVEL_DP * density
-                    canvas.drawPath(outline, line)
-                }
                 line.shader = null
             }
         } finally {
