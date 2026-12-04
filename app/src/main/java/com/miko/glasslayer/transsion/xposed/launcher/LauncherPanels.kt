@@ -1,8 +1,6 @@
 package com.miko.glasslayer.transsion.xposed.launcher
 
 import android.graphics.Color
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -11,9 +9,9 @@ import com.miko.glasslayer.transsion.xposed.hook.Guard
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.hook.call
 import com.miko.glasslayer.transsion.xposed.hook.callStatic
+import com.miko.glasslayer.transsion.xposed.hook.field
 import com.miko.glasslayer.transsion.xposed.hook.intercept
 import com.miko.glasslayer.transsion.xposed.systemui.GlassConfig
-import com.miko.glasslayer.transsion.xposed.systemui.ViewGlassUnderlay
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -21,34 +19,33 @@ import java.util.concurrent.ConcurrentHashMap
 // Glass for the launcher surfaces that are not the dock or the home-screen folder tiles:
 //
 //   1. the home screen "Search" pill        (QsbWidgetHostView, the hotseat QSB widget)
-//   2. the App Library search bar           (OSLiquidSearchBar inside AZSearchBar)
+//   2. the App Library search pill          (OSLiquidSearchBar inside AZSearchBar)
 //   3. the App Library category folders     (TrCategoryFolderIconContainer cards, and the opened
 //                                            TrNewAZCategoryFolder panel)
 //   4. the AI Suggestions folder            (kept from the earlier version, name based)
 //
-// The class names below were read from the launcher dex (XOS Launcher 17.3.0.505, the build that ships the
-// `com.transsion.launcher3.applib` package). Nothing here hooks a draw method: the views are picked up when they
-// are attached to the window (a framework method, so obfuscation cannot hide it) and ViewGlassUnderlay draws
-// the glass under their stock background, replacing the stock fill.
+// Each one gets a GlassPills shape (LauncherPills.kt): liquid glass body as the view's background plus the
+// GlassSheet edge as its foreground, the same two passes the dock and the folder tiles use.
 //
-// Facts taken from the dex:
-//   - TrCategoryFolderIconContainer.<init> calls setBackground(GradientDrawable(cardCornerRadius, cardBgColor))
-//     and setForeground(AppLibGlow). The background is exactly what ViewGlassUnderlay needs. AppLibGlow is a
-//     faux rim from the App Library patch (setAlpha is a no-op and nothing reads it back), so it is removed
-//     while glass is on, otherwise the card would get two rims.
-//   - AZSearchBar inflates liquid_search_bar_layout when the liquid flag is on: an OSLiquidSearchBar whose pill is
-//     getEditTextContainer() (OSLiquidContainerRootLayout). Child 0 of that container is the stock liquid layer
-//     (class v02, a plain View with getUnionEffect()). It is hidden and its union blur is switched off.
-//     AZSearchBar.enableOSLiquidSearchBarUnionBlur(true) is forced to false while glass owns the bar.
-//   - The home Search pill is an AppWidgetHostView (QsbWidgetHostView). The pill itself is part of the remote
-//     views, which arrive after the host is attached, so QsbWidgetHostView.updateAppWidget is hooked and the
-//     host is probed again after every update.
+// The blur and the faux glass on the App Library are NOT stock XOS, they come from the `applib` mod that is
+// patched into this launcher build. Switched off here (KILL_MOD_BLUR):
+//   - AppLibBlur.onAnimationUpdate   RenderEffect blur animated onto the library content
+//   - AppLibTop.eff                  the progressive blur strip at the top of the library (RuntimeShader)
+//   - AppLibDrag.blurNow             the gaussian scene blur started while the library is dragged open
+// and the mod's own pill styling is replaced: AppLibCat.bar2 sets a GradientDrawable background and an
+// AppLibGlow foreground on the search pill container, and TrCategoryFolderIconContainer.<init> does the same on
+// every category card. GlassPills keeps those drawables as the "stock" look and swaps them for the glass.
 //
+// Class names were read from the launcher dex (XOS Launcher 17.3.0.505). Nothing here hooks a draw method; the
+// views are picked up when they attach to the window (a framework method) and after the mod's own setup calls.
 // Every attach is logged ("LauncherPanels: ...") and the view tree of the Search pill is logged once, so a miss
 // can be traced in the LSPosed log (filter "LauncherPanels").
 object LauncherPanels {
 
     private const val TAG = "LauncherPanels"
+
+    // Set to false to leave the mod's blur alone (glass then sits on top of it).
+    private const val KILL_MOD_BLUR = true
 
     private const val QSB_HOST = "com.android.launcher3.qsb.QsbWidgetHostView"
     private const val LIQUID_SEARCH_BAR = "com.transsion.widgetsliquid.view.OSLiquidSearchBar"
@@ -56,14 +53,15 @@ object LauncherPanels {
     private const val CATEGORY_CARD =
         "com.transsion.launcher3.allapps.newarch.category.TrCategoryFolderIconContainer"
     private const val CATEGORY_FOLDER = "com.transsion.launcher3.allapps.newarch.folder.TrNewAZCategoryFolder"
-    private const val APP_LIBRARY_VIEW = "com.transsion.launcher3.applib.AppLibraryView"
-    private const val APP_LIB_GLOW = "com.transsion.launcher3.applib.AppLibGlow"
     private const val BLUR_HELPER = "com.transsion.launcher3.gaussian.TrUnionGaussianBlurHelper"
     private const val FOLDER_CONTENT_ROOT = "az_category_folder_content_root"
 
-    // The pill is drawn with a radius far above half its height; ViewGlassDrawable clamps it to half the short
-    // side, which gives a full capsule for any size.
-    private const val PILL_RADIUS = 10_000f
+    // The App Library mod (com.transsion.launcher3.applib)
+    private const val MOD_CAT = "com.transsion.launcher3.applib.AppLibCat"
+    private const val MOD_BLUR = "com.transsion.launcher3.applib.AppLibBlur"
+    private const val MOD_TOP = "com.transsion.launcher3.applib.AppLibTop"
+    private const val MOD_DRAG = "com.transsion.launcher3.applib.AppLibDrag"
+    private const val MOD_LIBRARY_VIEW = "com.transsion.launcher3.applib.AppLibraryView"
 
     // A view only counts as "the pill" when it covers at least this share of the remote root.
     private const val SURFACE_COVERAGE = 0.5f
@@ -71,7 +69,7 @@ object LauncherPanels {
     private const val TREE_DEPTH = 4
     private const val MAX_ATTEMPTS = 6
 
-    private enum class Kind { SEARCH_PILL, LIBRARY_BAR, LIBRARY_CARD, LIBRARY_PANEL, SUGGESTIONS }
+    private enum class Kind { SEARCH_PILL, LIBRARY_BAR, LIBRARY_CARD, LIBRARY_PANEL, MOD_TOP, SUGGESTIONS }
 
     private val SUGGESTIONS = arrayOf(
         "AiSuggestion",
@@ -81,13 +79,21 @@ object LauncherPanels {
     )
 
     private val attempts = WeakHashMap<View, Int>()
-    private val pills = WeakHashMap<View, GradientDrawable>()
     private val blurOff = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val ownedBars = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val dumped = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val logged = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
-    fun install(): Int = installAttach() + installWidgetUpdate() + installUnionGate() + installLibraryTiles()
+    fun install(): Int = installAttach() +
+            installWidgetUpdate() +
+            installUnionGate() +
+            installBarSetup() +
+            installLibraryTiles() +
+            installModBlurOff()
+
+    fun refresh() = GlassPills.refresh()
+
+    private fun modBlurOff(): Boolean = KILL_MOD_BLUR && GlassConfig.enabled
 
     // ----- hooks ------------------------------------------------------------------------------------------------
 
@@ -138,23 +144,82 @@ object LauncherPanels {
         ) 1 else 0
     }
 
-    // The standalone App Library view (AppLibraryView, the patch's own screen) builds its category tiles in code.
-    // Each tile gets a GradientDrawable background, which is what ViewGlassUnderlay needs.
+    // AppLibCat.bar2(bar) is where the mod restyles the search pill (its own GradientDrawable background and
+    // AppLibGlow foreground, shadow off). It can run after the bar is attached, so the glass is applied again
+    // right after it.
+    private fun installBarSetup(): Int {
+        val cat = HookEnv.findClass(MOD_CAT) ?: return 0
+        val method = cat.declaredMethods.firstOrNull { it.name == "bar2" && it.parameterTypes.size == 1 }
+            ?: return 0
+        return if (method.intercept { chain ->
+                val result = chain.proceed()
+                (chain.args.firstOrNull() as? View)?.let { bar -> bar.post { probe(bar) } }
+                result
+            } != null
+        ) 1 else 0
+    }
+
+    // The standalone App Library view (AppLibraryView, the mod's own screen) builds its category tiles in code and
+    // gives each one a GradientDrawable background.
     private fun installLibraryTiles(): Int {
-        val type = HookEnv.findClass(APP_LIBRARY_VIEW) ?: return 0
+        val type = HookEnv.findClass(MOD_LIBRARY_VIEW) ?: return 0
         val method = type.declaredMethods.firstOrNull { it.name == "makeTile" && it.parameterTypes.size == 1 }
             ?: return 0
         return if (method.intercept { chain ->
                 val tile = chain.proceed()
                 (tile as? View)?.let { view ->
                     Guard.run("$TAG.tile", Unit) {
-                        dropStockGlow(view)
-                        glassOn(view, PrefKeys.LAUNCHER_APP_LIBRARY, { GlassConfig.launcherAppLibraryTint }, false)
+                        glassOn(view, PrefKeys.LAUNCHER_APP_LIBRARY, { GlassConfig.launcherAppLibraryTint }, false, true)
                     }
                 }
                 tile
             } != null
         ) 1 else 0
+    }
+
+    // The mod's blur. Each hook skips the original while the module is on, so nothing blurs the library and the
+    // glass reads the real backdrop.
+    private fun installModBlurOff(): Int {
+        var count = 0
+
+        // RenderEffect blur animated onto a view (AppLibBlur.v) when the library opens or search is used.
+        HookEnv.findClass(MOD_BLUR)
+            ?.declaredMethods
+            ?.firstOrNull { it.name == "onAnimationUpdate" }
+            ?.let { method ->
+                if (method.intercept { chain ->
+                        if (modBlurOff()) {
+                            (chain.thisObject.field("v") as? View)?.setRenderEffect(null)
+                            null
+                        } else {
+                            chain.proceed()
+                        }
+                    } != null
+                ) count++
+            }
+
+        // Progressive blur strip at the top of the library (two RuntimeShader passes chained as a RenderEffect).
+        HookEnv.findClass(MOD_TOP)
+            ?.declaredMethods
+            ?.firstOrNull { it.name == "eff" && it.parameterTypes.size == 2 }
+            ?.let { method ->
+                if (method.intercept { chain ->
+                        if (modBlurOff()) null else chain.proceed()
+                    } != null
+                ) count++
+            }
+
+        // Gaussian scene blur started while the library is dragged open.
+        HookEnv.findClass(MOD_DRAG)
+            ?.declaredMethods
+            ?.firstOrNull { it.name == "blurNow" && it.parameterTypes.isEmpty() }
+            ?.let { method ->
+                if (method.intercept { chain ->
+                        if (modBlurOff()) null else chain.proceed()
+                    } != null
+                ) count++
+            }
+        return count
     }
 
     // ----- probing ----------------------------------------------------------------------------------------------
@@ -178,6 +243,7 @@ object LauncherPanels {
             type.isOrExtends(CATEGORY_CARD) -> Kind.LIBRARY_CARD
             type.isOrExtends(CATEGORY_FOLDER) -> Kind.LIBRARY_PANEL
             type.isOrExtends(LIQUID_SEARCH_BAR) && azBarOf(view) != null -> Kind.LIBRARY_BAR
+            type.isOrExtends(MOD_TOP) -> Kind.MOD_TOP
             SUGGESTIONS.any { type.simpleName.contains(it) } -> Kind.SUGGESTIONS
             else -> null
         }
@@ -209,15 +275,12 @@ object LauncherPanels {
         when (kind) {
             Kind.SEARCH_PILL -> applySearchPill(view)
             Kind.LIBRARY_BAR -> applyLibraryBar(view)
-            Kind.LIBRARY_CARD -> {
-                dropStockGlow(view)
-                glassOn(view, PrefKeys.LAUNCHER_APP_LIBRARY, { GlassConfig.launcherAppLibraryTint }, false)
-            }
-
+            Kind.LIBRARY_CARD -> applyLibraryCard(view)
             Kind.LIBRARY_PANEL -> applyLibraryPanel(view)
+            Kind.MOD_TOP -> if (modBlurOff()) view.setRenderEffect(null)
             Kind.SUGGESTIONS -> {
                 val target = view.takeIf { it.background != null } ?: backgroundChild(view, 2) ?: return
-                glassOn(target, PrefKeys.LAUNCHER_SUGGESTIONS, { GlassConfig.launcherSuggestionsTint }, false)
+                glassOn(target, PrefKeys.LAUNCHER_SUGGESTIONS, { GlassConfig.launcherSuggestionsTint }, false, true)
             }
         }
     }
@@ -234,14 +297,12 @@ object LauncherPanels {
         }
         dumpOnce(host)
         // The pill is whichever view of the remote tree carries the background and covers most of the root. When
-        // none does (the pill is an ImageView or a custom drawn view) the root itself gets a capsule instead.
-        val surface = surfaceIn(root)
-        val tint = { GlassConfig.launcherSearchTint }
-        if (surface != null) {
-            glassOn(surface, PrefKeys.LAUNCHER_SEARCH, tint, false)
-        } else {
-            glassOn(root, PrefKeys.LAUNCHER_SEARCH, tint, true)
-        }
+        // none does (the pill is an ImageView or a custom drawn view) the root itself becomes the pill.
+        val surface = surfaceIn(root) ?: root
+        stockBlurOff(host)
+        stockBlurOff(root)
+        stockBlurOff(surface)
+        glassOn(surface, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
     }
 
     private fun surfaceIn(root: View): View? {
@@ -279,8 +340,10 @@ object LauncherPanels {
         HookEnv.log(out.toString())
     }
 
-    // ----- App Library search bar -------------------------------------------------------------------------------
+    // ----- App Library search pill --------------------------------------------------------------------------------
 
+    // The pill is OSLiquidSearchBar.getEditTextContainer(); the mod resizes it (AppLibPill) between the full width
+    // bar and the short pill with the Cancel button, the glass follows because it is drawn from the view's size.
     private fun applyLibraryBar(bar: View) {
         val container = bar.call("getEditTextContainer") as? View ?: bar
         if (container.width <= 0 || container.height <= 0) {
@@ -289,7 +352,6 @@ object LauncherPanels {
         }
         azBarOf(bar)?.let { ownedBars.add(it) }
         hideLiquidFill(container)
-        dropStockGlow(container)
         glassOn(container, PrefKeys.LAUNCHER_APP_LIBRARY, { GlassConfig.launcherAppLibraryTint }, true)
     }
 
@@ -297,6 +359,7 @@ object LauncherPanels {
     // Content (the EditText, icons) is a ViewGroup or TextView and is left alone.
     private fun hideLiquidFill(container: View) {
         container.call("setDefaultBgColor", Color.TRANSPARENT)
+        container.call("setShowShadow", false)
         val group = container as? ViewGroup ?: return
         val fill = group.getChildAt(0) ?: return
         if (fill is ViewGroup || fill is TextView) return
@@ -308,13 +371,18 @@ object LauncherPanels {
 
     // ----- App Library category folders ---------------------------------------------------------------------------
 
+    // Category card: the mod sets a GradientDrawable (cardCornerRadius, cardBgColor) and an AppLibGlow foreground.
+    private fun applyLibraryCard(card: View) {
+        val radius = (card.field("cardCornerRadius") as? Number)?.toFloat()
+        glassOn(card, PrefKeys.LAUNCHER_APP_LIBRARY, { GlassConfig.launcherAppLibraryTint }, false, true, radius)
+    }
+
     // The opened category folder. Its panel is the FrameLayout with the id az_category_folder_content_root; the
     // first child (az_category_folder_scrim) is the full screen dim and must not get glass.
     private fun applyLibraryPanel(folder: View) {
         val id = folder.resources.getIdentifier(FOLDER_CONTENT_ROOT, "id", folder.context.packageName)
         if (id == 0) return
         val panel = folder.findViewById<View>(id) ?: return
-        if (panel.background == null) return
         stockBlurOff(folder)
         stockBlurOff(panel)
         glassOn(panel, PrefKeys.LAUNCHER_APP_LIBRARY, { GlassConfig.launcherAppLibraryTint }, false)
@@ -322,44 +390,22 @@ object LauncherPanels {
 
     // ----- shared -------------------------------------------------------------------------------------------------
 
-    // pill = true: the view has no usable background, so a black capsule drawable (never attached to the view)
-    // supplies the shape and the tint, and ViewGlassUnderlay draws the glass in that shape.
-    private fun glassOn(target: View, surfaceKey: String, tint: () -> Float, pill: Boolean): Boolean {
-        if (ViewGlassUnderlay.isAttached(target)) return true
-        if (!pill && target.background == null) return false
+    private fun glassOn(
+        target: View,
+        surfaceKey: String,
+        tint: () -> Float,
+        capsule: Boolean,
+        thin: Boolean = false,
+        radiusPx: Float? = null
+    ): Boolean {
         if (target.width <= 0 || target.height <= 0) {
-            retry(target) { glassOn(target, surfaceKey, tint, pill) }
+            retry(target) { glassOn(target, surfaceKey, tint, capsule, thin, radiusPx) }
             return false
         }
-        ViewGlassUnderlay.attach(
-            target,
-            surfaceKey,
-            { GlassConfig.enabled },
-            tint,
-            openEdges = false,
-            tintInGlass = true,
-            source = if (pill) ::pillFor else null
-        )
+        GlassPills.attach(target, surfaceKey, tint, capsule, thin, radiusPx)
         attempts.remove(target)
-        note("$surfaceKey glass attached to ${target.javaClass.name}${if (pill) " (capsule)" else ""}")
+        note("$surfaceKey glass on ${target.javaClass.name}${if (capsule) " (capsule)" else ""}")
         return true
-    }
-
-    private fun pillFor(view: View): Drawable = pills.getOrPut(view) {
-        GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = PILL_RADIUS
-            setColor(Color.BLACK)
-        }
-    }
-
-    // AppLibGlow is the patch's own rim/glow foreground. The glass draws its own rim, so the faux one goes.
-    private fun dropStockGlow(view: View) {
-        val foreground = view.foreground ?: return
-        if (foreground.javaClass.name == APP_LIB_GLOW) {
-            view.foreground = null
-            note("stock AppLibGlow removed from ${view.javaClass.simpleName}")
-        }
     }
 
     // XOS's union blur is a RenderEffect / cross-window blur on the view itself. It would sit behind the glass
@@ -371,6 +417,7 @@ object LauncherPanels {
             helper.callStatic("disableCrossWindowBlur", view)
             helper.callStatic("disableUnionBlur", view)
             helper.callStatic("clearUnionRenderEffect", view)
+            view.setRenderEffect(null)
             note("stock blur switched off on ${view.javaClass.simpleName}")
         }
     }
