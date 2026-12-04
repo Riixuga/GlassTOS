@@ -14,7 +14,10 @@ object IosLockGlass {
 
     private const val PILL_VIEW = "com.miko.ioslock.ui.PillView"
 
-    private fun isPill(view: View?): Boolean = view?.javaClass?.name == PILL_VIEW
+    private fun isPill(view: View?): Boolean {
+        val name = view?.javaClass?.name ?: return false
+        return name == PILL_VIEW || name.endsWith(".PillView") || name.endsWith("PillView")
+    }
 
     private fun pillShape(view: View): GradientDrawable {
         val half = (view.height.takeIf { it > 0 } ?: view.width.takeIf { it > 0 } ?: 1).toFloat() / 2f
@@ -70,7 +73,7 @@ object IosLockGlass {
             attached.intercept { chain ->
                 val result = chain.proceed()
                 val view = chain.thisObject as? View
-                if (isPill(view) && GlassConfig.lockscreenPillActive) {
+                if (isPill(view) && GlassConfig.lockscreenPill) {
                     Guard.run("IosLockGlass.pill", Unit) { attachGlass(view!!) }
                 }
                 result
@@ -84,7 +87,7 @@ object IosLockGlass {
             val draw = View::class.java.getDeclaredMethod("draw", android.graphics.Canvas::class.java).apply { isAccessible = true }
             draw.intercept { chain ->
                 val view = chain.thisObject as? View
-                if (isPill(view) && GlassConfig.lockscreenPillActive) {
+                if (isPill(view) && GlassConfig.lockscreenPill) {
                     Guard.run("IosLockGlass.pill", Unit) { attachGlass(view!!) }
                 }
                 chain.proceed()
