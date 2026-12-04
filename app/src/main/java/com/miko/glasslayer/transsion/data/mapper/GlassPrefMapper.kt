@@ -41,6 +41,11 @@ object GlassPrefMapper {
         GlassToggle.SWITCH_PRESS -> PrefKeys.SWITCH_PRESS
         GlassToggle.BUTTON_PRESS -> PrefKeys.BUTTON_PRESS
         GlassToggle.LAUNCHER_SUGGESTIONS_CONTENT_BLUR -> PrefKeys.LAUNCHER_SUGGESTIONS_CONTENT_BLUR
+        GlassToggle.LAUNCHER_DOCK -> PrefKeys.DOCK
+        GlassToggle.LAUNCHER_FOLDER -> PrefKeys.FOLDER
+        GlassToggle.LAUNCHER_SEARCH -> PrefKeys.LAUNCHER_SEARCH
+        GlassToggle.LAUNCHER_SUGGESTIONS -> PrefKeys.LAUNCHER_SUGGESTIONS
+        GlassToggle.LAUNCHER_APP_LIBRARY -> PrefKeys.LAUNCHER_APP_LIBRARY
     }
 
     fun default(toggle: GlassToggle): Boolean = when (toggle) {

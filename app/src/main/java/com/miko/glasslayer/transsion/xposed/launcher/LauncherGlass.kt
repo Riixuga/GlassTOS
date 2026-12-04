@@ -88,7 +88,7 @@ object LauncherGlass {
         hook(HookEnv.findClass(DOCK_HELPER)?.declaredIn("drawRoundRect", 4)) { dockHelperDraw(it) }
 
     private fun dockHelperDraw(chain: Chain): Any? {
-        if (!LauncherShapes.active) return chain.proceed()
+        if (!LauncherShapes.active || !GlassConfig.launcherDock) return chain.proceed()
         val helper = chain.thisObject
         val canvas = chain.args.getOrNull(0) as? Canvas ?: return chain.proceed()
         val hotseat = helper.field("hotSeat") as? View ?: return chain.proceed()
@@ -119,7 +119,7 @@ object LauncherGlass {
         // Only SmoothRoundWidgetLayout instances; other widgets keep their stock look.
         if (!view.javaClass.name.contains("SmoothRoundWidgetLayout")) return chain.proceed()
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
-        if (!LauncherShapes.active) return chain.proceed()
+        if (!LauncherShapes.active || !GlassConfig.launcherDock) return chain.proceed()
         val hotseat = DockGlassShape.hotseatOf(view) ?: return chain.proceed()
         if (view.width < 8 || view.height < 8) return chain.proceed()
         val stockRadius = (view.field("mCornerRadius") as? Number)?.toFloat()
@@ -139,7 +139,7 @@ object LauncherGlass {
             val result = chain.proceed()
             val view = chain.thisObject as? View
             val canvas = chain.args.firstOrNull() as? Canvas
-            if (view != null && canvas != null && LauncherShapes.active && view.javaClass.name.contains("Hotseat")) {
+            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
                 Guard.run(TAG_HOTSEAT, Unit) { DockGlassShape.fallbackBody(view, canvas) }
             }
             result
@@ -150,7 +150,7 @@ object LauncherGlass {
             val result = chain.proceed()
             val view = chain.thisObject as? View
             val canvas = chain.args.firstOrNull() as? Canvas
-            if (view != null && canvas != null && LauncherShapes.active && view.javaClass.name.contains("Hotseat")) {
+            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
                 DockGlassShape.edge(view, canvas)
             }
             result
@@ -171,7 +171,7 @@ object LauncherGlass {
     private fun folderBackground(chain: Chain): Any? {
         val view = chain.thisObject as? View ?: return chain.proceed()
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
-        if (!LauncherShapes.active || !view.javaClass.name.contains("FolderIcon")) {
+        if (!LauncherShapes.active || !GlassConfig.launcherFolder || !view.javaClass.name.contains("FolderIcon")) {
             FolderRimTrace.skip(
                 view,
                 "active=${LauncherShapes.active} live=${GlassConfig.liveGlass} " +
@@ -192,7 +192,7 @@ object LauncherGlass {
     // second time.
     private fun installUnionOff(): Int =
         hook(HookEnv.findClass(FOLDER_ICON_XOS)?.declaredIn("isUnionEnable", 0)) { chain ->
-            if (LauncherShapes.active && !LauncherShapes.stock) {
+            if (LauncherShapes.active && GlassConfig.launcherFolder && !LauncherShapes.stock) {
                 note("folder: stock union effect disabled")
                 false
             } else {
@@ -209,7 +209,7 @@ object LauncherGlass {
                 val result = chain.proceed()
                 val view = chain.thisObject as? View
                 val canvas = chain.args.firstOrNull() as? Canvas
-                if (view != null && canvas != null && LauncherShapes.active) FolderGlassShape.edge(view, canvas)
+                if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherFolder) FolderGlassShape.edge(view, canvas)
                 result
             }
         }
@@ -245,6 +245,7 @@ object LauncherGlass {
     }
 
     private fun attachFolderPanel(view: View) {
+        if (!GlassConfig.launcherFolder) return
         Guard.run(TAG_PANEL, Unit) {
             val panel = view.field("mBackground") as? View
             // The opened folder must blur the wallpaper only. XOS's union blur blurs whatever is behind the

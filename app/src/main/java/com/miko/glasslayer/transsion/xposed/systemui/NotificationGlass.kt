@@ -58,6 +58,7 @@ object NotificationGlass {
 
     private val footerViews = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val backgroundViews = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+    private val headsUpTextColors = WeakHashMap<TextView, ColorStateList>()
     private val rowColors = WeakHashMap<View, Int>()
     private val drawingBackground = ThreadLocal<View?>()
     private val glassDrawnFlag = ThreadLocal<Boolean>()
@@ -200,6 +201,7 @@ object NotificationGlass {
             row?.let { rowColors.remove(it) }
             if (background.alpha != 0) background.alpha = 0
             view.setExtra(NOTIFICATION_GLASS_FIELD, true)
+            applyHeadsUpTextColor(row, false)
             return
         }
 
@@ -212,6 +214,7 @@ object NotificationGlass {
             )
             recordRowColor(row, view, if (stockHidden) 0 else drawableAlpha, 1f)
             restoreStock(view, background, colorLayer, drawableAlpha)
+            applyHeadsUpTextColor(row, false)
             return
         }
 
@@ -288,7 +291,25 @@ object NotificationGlass {
         }
         view.setExtra(NOTIFICATION_GLASS_FIELD, true)
         glassDrawnFlag.set(true)
+        applyHeadsUpTextColor(row, true)
         note("glass drawn on $surfaceKey")
+    }
+
+    private fun applyHeadsUpTextColor(row: View?, active: Boolean) {
+        if (row == null || row.call("isPinned") != true) return
+        fun walk(view: View) {
+            if (view is TextView) {
+                if (active) {
+                    if (!headsUpTextColors.containsKey(view)) headsUpTextColors[view] = view.textColors
+                    view.setTextColor(Color.WHITE)
+                } else {
+                    headsUpTextColors.remove(view)?.let { view.setTextColor(it) }
+                }
+            } else if (view is ViewGroup) {
+                for (index in 0 until view.childCount) view.getChildAt(index)?.let(::walk)
+            }
+        }
+        walk(row)
     }
 
     private fun restoreStock(view: View, background: Drawable, colorLayer: GradientDrawable?, drawableAlpha: Int) {

@@ -65,6 +65,16 @@ object GlassConfig {
         private set
     var launcherAppLibraryTint = PrefKeys.DEFAULT_LAUNCHER_APP_LIBRARY_TINT / 100f
         private set
+    var launcherDock = PrefKeys.DEFAULT_MODULE
+        private set
+    var launcherFolder = PrefKeys.DEFAULT_MODULE
+        private set
+    var launcherSearch = PrefKeys.DEFAULT_MODULE
+        private set
+    var launcherSuggestions = PrefKeys.DEFAULT_MODULE
+        private set
+    var launcherAppLibrary = PrefKeys.DEFAULT_MODULE
+        private set
     var launcherShadeDim = PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM / 100f
         private set
     var headsUp = PrefKeys.DEFAULT_MODULE
@@ -364,6 +374,11 @@ object GlassConfig {
             ModulePrefs.boolean(PrefKeys.LAUNCHER_SUGGESTIONS_CONTENT_BLUR, PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_CONTENT_BLUR)
         launcherAppLibraryTint =
             percent(PrefKeys.LAUNCHER_APP_LIBRARY_TINT, PrefKeys.DEFAULT_LAUNCHER_APP_LIBRARY_TINT)
+        launcherDock = ModulePrefs.boolean(PrefKeys.DOCK, PrefKeys.DEFAULT_MODULE)
+        launcherFolder = ModulePrefs.boolean(PrefKeys.FOLDER, PrefKeys.DEFAULT_MODULE)
+        launcherSearch = ModulePrefs.boolean(PrefKeys.LAUNCHER_SEARCH, PrefKeys.DEFAULT_MODULE)
+        launcherSuggestions = ModulePrefs.boolean(PrefKeys.LAUNCHER_SUGGESTIONS, PrefKeys.DEFAULT_MODULE)
+        launcherAppLibrary = ModulePrefs.boolean(PrefKeys.LAUNCHER_APP_LIBRARY, PrefKeys.DEFAULT_MODULE)
         launcherShadeDim = percent(PrefKeys.LAUNCHER_SHADE_DIM, PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM)
         headsUp = ModulePrefs.boolean(PrefKeys.HEADS_UP, PrefKeys.DEFAULT_MODULE)
         headsUpTint = percent(PrefKeys.HEADS_UP_TINT, PrefKeys.DEFAULT_HEADS_UP_TINT)

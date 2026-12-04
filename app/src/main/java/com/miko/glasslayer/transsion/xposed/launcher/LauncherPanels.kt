@@ -277,6 +277,12 @@ object LauncherPanels {
 
     private fun apply(kind: Kind, view: View) {
         when (kind) {
+            Kind.SEARCH_PILL -> if (!GlassConfig.launcherSearch) return
+            Kind.LIBRARY_BAR, Kind.LIBRARY_CARD, Kind.LIBRARY_PANEL -> if (!GlassConfig.launcherAppLibrary) return
+            Kind.SUGGESTIONS -> if (!GlassConfig.launcherSuggestions) return
+            else -> Unit
+        }
+        when (kind) {
             Kind.SEARCH_PILL -> applySearchPill(view)
             Kind.LIBRARY_BAR -> applyLibraryBar(view)
             Kind.LIBRARY_CARD -> applyLibraryCard(view)
