@@ -30,8 +30,8 @@ object IosLockGlass {
         ViewGlassUnderlay.attach(
             view,
             PrefKeys.NOTIFICATIONS,
-            { GlassConfig.notifications },
-            { GlassConfig.notificationTint },
+            { GlassConfig.lockscreenPill },
+            { GlassConfig.lockscreenPillTint },
             tintInGlass = true,
             source = { pillShape(it) }
         )
@@ -70,7 +70,7 @@ object IosLockGlass {
             attached.intercept { chain ->
                 val result = chain.proceed()
                 val view = chain.thisObject as? View
-                if (isPill(view) && GlassConfig.enabled) {
+                if (isPill(view) && GlassConfig.lockscreenPillActive) {
                     Guard.run("IosLockGlass.pill", Unit) { attachGlass(view!!) }
                 }
                 result
@@ -84,7 +84,7 @@ object IosLockGlass {
             val draw = View::class.java.getDeclaredMethod("draw", android.graphics.Canvas::class.java).apply { isAccessible = true }
             draw.intercept { chain ->
                 val view = chain.thisObject as? View
-                if (isPill(view) && GlassConfig.enabled) {
+                if (isPill(view) && GlassConfig.lockscreenPillActive) {
                     Guard.run("IosLockGlass.pill", Unit) { attachGlass(view!!) }
                 }
                 chain.proceed()

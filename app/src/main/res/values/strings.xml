@@ -126,6 +126,10 @@
     <string name="mod_lockscreen_notifications">Notifications</string>
     <string name="mod_lockscreen_notifications_summary">Glass notifications on the lockscreen</string>
     <string name="page_lockscreen_notifications_title">Lockscreen notifications</string>
+    <string name="mod_lockscreen_pill">Notification pill</string>
+    <string name="mod_lockscreen_pill_summary">Glass notification pill</string>
+    <string name="page_lockscreen_pill_title">Notification pill</string>
+    <string name="level_lockscreen_pill_tint">Pill tint</string>
     <string name="mod_lockscreen_shortcuts">Shortcuts</string>
     <string name="mod_lockscreen_shortcuts_summary">Glass lockscreen shortcuts</string>
     <string name="page_lockscreen_shortcuts_title">Lockscreen shortcuts</string>

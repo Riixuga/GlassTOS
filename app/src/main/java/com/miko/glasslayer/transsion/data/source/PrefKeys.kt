@@ -50,6 +50,8 @@ object PrefKeys {
     const val HEADS_UP_TINT = "heads_up_tint"
     const val LOCKSCREEN_NOTIFICATIONS = "lockscreen_notifications"
     const val LOCKSCREEN_NOTIFICATION_TINT = "lockscreen_notification_tint"
+    const val LOCKSCREEN_PILL = "lockscreen_pill"
+    const val LOCKSCREEN_PILL_TINT = "lockscreen_pill_tint"
     const val LOCKSCREEN_SHORTCUTS = "lockscreen_shortcuts"
     const val LOCKSCREEN_SHORTCUT_TINT = "lockscreen_shortcut_tint"
     const val LOCKSCREEN_CLOCK = "lockscreen_clock"
@@ -184,6 +186,7 @@ object PrefKeys {
     const val DEFAULT_NOTIFICATION_FOOTER_TINT = 30f
     const val DEFAULT_HEADS_UP_TINT = 55f
     const val DEFAULT_LOCKSCREEN_NOTIFICATION_TINT = 55f
+    const val DEFAULT_LOCKSCREEN_PILL_TINT = 55f
     const val DEFAULT_LOCKSCREEN = true
     const val DEFAULT_LOCKSCREEN_SHORTCUT_TINT = 30f
     const val DEFAULT_LOCKSCREEN_CLOCK_TINT = 60f

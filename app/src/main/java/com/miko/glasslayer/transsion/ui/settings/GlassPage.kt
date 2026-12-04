@@ -94,6 +94,15 @@ enum class GlassPage(
         true,
         listOf(GlassLevel.LOCKSCREEN_NOTIFICATION_TINT)
     ),
+    LOCKSCREEN_PILL(
+        R.string.mod_lockscreen_pill,
+        R.string.page_lockscreen_pill_title,
+        R.string.mod_lockscreen_pill_summary,
+        GlassToggle.LOCKSCREEN_PILL,
+        GlassSurface.LOCKSCREEN_PILL,
+        true,
+        listOf(GlassLevel.LOCKSCREEN_PILL_TINT)
+    ),
     LOCKSCREEN_SHORTCUTS(
         R.string.mod_lockscreen_shortcuts,
         R.string.page_lockscreen_shortcuts_title,

@@ -87,6 +87,10 @@ object GlassConfig {
         private set
     var lockscreenNotificationTint = PrefKeys.DEFAULT_LOCKSCREEN_NOTIFICATION_TINT / 100f
         private set
+    var lockscreenPill = PrefKeys.DEFAULT_LOCKSCREEN
+        private set
+    var lockscreenPillTint = PrefKeys.DEFAULT_LOCKSCREEN_PILL_TINT / 100f
+        private set
     var lockscreenShortcuts = PrefKeys.DEFAULT_LOCKSCREEN
         private set
     var lockscreenShortcutTint = PrefKeys.DEFAULT_LOCKSCREEN_SHORTCUT_TINT / 100f
@@ -242,6 +246,9 @@ object GlassConfig {
     val lockscreenNotificationsActive: Boolean
         get() = isActive && lockscreenNotifications && !DozeTracker.isDozing
 
+    val lockscreenPillActive: Boolean
+        get() = isActive && lockscreenPill && !DozeTracker.isDozing
+
     val lockscreenShortcutsActive: Boolean
         get() = isActive && lockscreenShortcuts && !DozeTracker.isDozing
 
@@ -389,6 +396,8 @@ object GlassConfig {
             ModulePrefs.boolean(PrefKeys.LOCKSCREEN_NOTIFICATIONS, PrefKeys.DEFAULT_LOCKSCREEN)
         lockscreenNotificationTint =
             percent(PrefKeys.LOCKSCREEN_NOTIFICATION_TINT, PrefKeys.DEFAULT_LOCKSCREEN_NOTIFICATION_TINT)
+        lockscreenPill = ModulePrefs.boolean(PrefKeys.LOCKSCREEN_PILL, PrefKeys.DEFAULT_LOCKSCREEN)
+        lockscreenPillTint = percent(PrefKeys.LOCKSCREEN_PILL_TINT, PrefKeys.DEFAULT_LOCKSCREEN_PILL_TINT)
         lockscreenShortcuts = ModulePrefs.boolean(PrefKeys.LOCKSCREEN_SHORTCUTS, PrefKeys.DEFAULT_LOCKSCREEN)
         lockscreenShortcutTint =
             percent(PrefKeys.LOCKSCREEN_SHORTCUT_TINT, PrefKeys.DEFAULT_LOCKSCREEN_SHORTCUT_TINT)
