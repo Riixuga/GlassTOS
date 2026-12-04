@@ -246,7 +246,9 @@ object LauncherPanels {
                 type.simpleName.contains("SearchPill", ignoreCase = true) -> Kind.SEARCH_PILL
             type.simpleName.contains("PageIndicator", ignoreCase = true) ||
                 type.simpleName.contains("WorkspaceIndicator", ignoreCase = true) ||
-                type.simpleName.contains("DotsIndicator", ignoreCase = true) -> Kind.PAGE_INDICATOR
+                type.simpleName.contains("DotsIndicator", ignoreCase = true) ||
+                (type.simpleName.contains("Indicator", ignoreCase = true) && type.simpleName.contains("Page", ignoreCase = true)) ||
+                type.simpleName.contains("SpringPage", ignoreCase = true) -> Kind.PAGE_INDICATOR
             type.isOrExtends(CATEGORY_CARD) -> Kind.LIBRARY_CARD
             type.isOrExtends(CATEGORY_FOLDER) -> Kind.LIBRARY_PANEL
             type.isOrExtends(LIQUID_SEARCH_BAR) && azBarOf(view) != null -> Kind.LIBRARY_BAR
