@@ -254,6 +254,10 @@ object LauncherPanels {
             type.isOrExtends(LIQUID_SEARCH_BAR) && azBarOf(view) != null -> Kind.LIBRARY_BAR
             type.isOrExtends(MOD_TOP) -> Kind.MOD_TOP
             SUGGESTIONS.any { type.simpleName.contains(it) } -> Kind.SUGGESTIONS
+            run {
+                val resName = try { view.resources.getResourceEntryName(view.id) } catch (_: Throwable) { null }
+                resName != null && (resName.contains("indicator", ignoreCase = true))
+            } -> Kind.PAGE_INDICATOR
             else -> null
         }
     }
