@@ -182,6 +182,27 @@ Lockscreen clock blur now follows Glass Layer instead of the XOS constants.
   (probably under `com.transsion.systemui.controlcenter`).
 - Volume: `TrVolumeDialogImpl`; power menu: `TrGlobalActionsDialogLite`.
 
+## `1.3.0-transsion.14`
+
+- Stacked / grouped notifications: the dark sheet was not a notification background at all, it is XOS's own
+  glass and the group header fill. `NotificationChildrenContainer.updateHeaderForExpansion(true)` puts an opaque
+  `ColorDrawable` on the group header, and the summary row keeps XOS's `LiquidGlassShadow` (`glassDrawable`).
+  The header fill is now hidden for the frame (alpha 0, drawn back when the page is off) and the glass is drawn
+  on the header; whenever the stock fill is hidden the draw hook drops `glassDrawable` for that frame, which is
+  what removes the dark card behind a stack.
+- System notifications (flashlight/timer/recorder): the whole stock fill is hidden now, not only the colour layer.
+  Keeping the other layers at `mDrawableAlpha` was what still read as a thick tint under the glass.
+- Media player: the stock background swap is repeated on every `TransitionLayout.dispatchDraw`, not only once in
+  `bindPlayer`. The artwork loads asynchronously afterwards and sets its scrim background again, which brought the
+  black tint back under the glass on the lockscreen. XOS's own player glass (`glassDrawable`, or `mGlassDrawable`)
+  is dropped for the frame while the media glass draws, and put back right after.
+- Lockscreen media seek bar: a tap reached the bar but a drag did not, because the swipe gesture above the player
+  intercepted the move. The bar now asks its parents to stop intercepting while the finger starts on it (its own
+  touch listener still runs first), so the progress can be dragged. Log: `MediaGlass: seek bar <class> drag enabled`.
+- Not verified on a device yet. If a stack is still dark, check the log for
+  `NotificationGlass: XOS glassDrawable hidden while Glass Layer draws` on that row; if the media card is still
+  black, check whether the lockscreen player is `MediaControlPanel` (the log line above) or a separate XOS view.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,
