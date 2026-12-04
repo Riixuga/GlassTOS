@@ -73,7 +73,7 @@ object LauncherPanels {
     private const val TREE_DEPTH = 4
     private const val MAX_ATTEMPTS = 6
 
-    private enum class Kind { SEARCH_PILL, LIBRARY_BAR, LIBRARY_CARD, LIBRARY_PANEL, MOD_TOP, SUGGESTIONS }
+    private enum class Kind { SEARCH_PILL, PAGE_INDICATOR, LIBRARY_BAR, LIBRARY_CARD, LIBRARY_PANEL, MOD_TOP, SUGGESTIONS }
 
     private val SUGGESTIONS = arrayOf(
         "AiSuggestion",
@@ -244,6 +244,9 @@ object LauncherPanels {
             QSB_HOSTS.any { name -> type.isOrExtends(name) } ||
                 type.simpleName.contains("Qsb", ignoreCase = true) ||
                 type.simpleName.contains("SearchPill", ignoreCase = true) -> Kind.SEARCH_PILL
+            type.simpleName.contains("PageIndicator", ignoreCase = true) ||
+                type.simpleName.contains("WorkspaceIndicator", ignoreCase = true) ||
+                type.simpleName.contains("DotsIndicator", ignoreCase = true) -> Kind.PAGE_INDICATOR
             type.isOrExtends(CATEGORY_CARD) -> Kind.LIBRARY_CARD
             type.isOrExtends(CATEGORY_FOLDER) -> Kind.LIBRARY_PANEL
             type.isOrExtends(LIQUID_SEARCH_BAR) && azBarOf(view) != null -> Kind.LIBRARY_BAR
@@ -284,6 +287,7 @@ object LauncherPanels {
         }
         when (kind) {
             Kind.SEARCH_PILL -> applySearchPill(view)
+            Kind.PAGE_INDICATOR -> applyPageIndicator(view)
             Kind.LIBRARY_BAR -> applyLibraryBar(view)
             Kind.LIBRARY_CARD -> applyLibraryCard(view)
             Kind.LIBRARY_PANEL -> applyLibraryPanel(view)
@@ -328,6 +332,16 @@ object LauncherPanels {
         stockBlurOff(root)
         stockBlurOff(surface)
         glassOn(surface, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
+    }
+
+    private fun applyPageIndicator(view: View) {
+        if (view.width <= 0 || view.height <= 0) {
+            retry(view) { probe(view) }
+            return
+        }
+        // Disable the stock blur, keep the GlassTOS glass.
+        stockBlurOff(view)
+        glassOn(view, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
     }
 
     private fun surfaceIn(root: View): View? {
