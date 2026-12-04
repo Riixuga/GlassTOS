@@ -47,7 +47,11 @@ object LauncherPanels {
     // Set to false to leave the mod's blur alone (glass then sits on top of it).
     private const val KILL_MOD_BLUR = true
 
-    private const val QSB_HOST = "com.android.launcher3.qsb.QsbWidgetHostView"
+    private val QSB_HOSTS = arrayOf(
+        "com.android.launcher3.qsb.QsbWidgetHostView",
+        "com.transsion.launcher3.qsb.QsbWidgetHostView",
+        "com.transsion.launcher3.qsb.TrQsbWidgetHostView"
+    )
     private const val LIQUID_SEARCH_BAR = "com.transsion.widgetsliquid.view.OSLiquidSearchBar"
     private const val AZ_SEARCH_BAR = "com.transsion.launcher3.allapps.AZSearchBar"
     private const val CATEGORY_CARD =
@@ -115,7 +119,7 @@ object LauncherPanels {
     // The Search pill lives in the widget's remote views. They are inflated after the host is attached and replaced
     // on every widget update, so the host is probed again once each update has finished.
     private fun installWidgetUpdate(): Int {
-        val host = HookEnv.findClass(QSB_HOST) ?: return 0
+        val host = QSB_HOSTS.firstNotNullOfOrNull { HookEnv.findClass(it) } ?: return 0
         val method = host.declaredMethods.firstOrNull { it.name == "updateAppWidget" && it.parameterTypes.size == 1 }
             ?: return 0
         return if (method.intercept { chain ->
@@ -237,7 +241,9 @@ object LauncherPanels {
     private fun classify(view: View): Kind? {
         val type = view.javaClass
         return when {
-            type.isOrExtends(QSB_HOST) -> Kind.SEARCH_PILL
+            QSB_HOSTS.any { name -> type.isOrExtends(name) } ||
+                type.simpleName.contains("Qsb", ignoreCase = true) ||
+                type.simpleName.contains("SearchPill", ignoreCase = true) -> Kind.SEARCH_PILL
             type.isOrExtends(CATEGORY_CARD) -> Kind.LIBRARY_CARD
             type.isOrExtends(CATEGORY_FOLDER) -> Kind.LIBRARY_PANEL
             type.isOrExtends(LIQUID_SEARCH_BAR) && azBarOf(view) != null -> Kind.LIBRARY_BAR
