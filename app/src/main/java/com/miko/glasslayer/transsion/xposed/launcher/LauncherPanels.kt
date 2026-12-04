@@ -311,7 +311,7 @@ object LauncherPanels {
                     ?: return
                 stockBlurOff(surface)
                 if (!GlassConfig.launcherSuggestionsContentBlur) stockBlurOff(surface)
-                glassOn(surface, PrefKeys.LAUNCHER_SUGGESTIONS, { GlassConfig.launcherSuggestionsTint }, false, true)
+                glassOn(surface, PrefKeys.LAUNCHER_SUGGESTIONS, { GlassConfig.launcherSuggestionsTint }, false)
             }
         }
     }
@@ -337,13 +337,9 @@ object LauncherPanels {
     }
 
     private fun applyPageIndicator(view: View) {
-        if (view.width <= 0 || view.height <= 0) {
-            retry(view) { probe(view) }
-            return
-        }
-        // Disable the stock blur, keep the GlassTOS glass.
         stockBlurOff(view)
-        glassOn(view, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, true)
+        val pill = view.background == null
+        glassOn(view, PrefKeys.LAUNCHER_SEARCH, { GlassConfig.launcherSearchTint }, pill)
     }
 
     private fun surfaceIn(root: View): View? {
