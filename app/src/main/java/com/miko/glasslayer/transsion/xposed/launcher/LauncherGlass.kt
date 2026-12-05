@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.os.SystemClock
 import android.view.View
+import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
 import com.miko.glasslayer.transsion.xposed.hook.Guard
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.hook.call
@@ -155,7 +156,12 @@ object LauncherGlass {
         // Only SmoothRoundWidgetLayout instances; other widgets keep their stock look.
         if (!view.javaClass.name.contains("SmoothRoundWidgetLayout")) return chain.proceed()
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
-        if (!LauncherShapes.active || !GlassConfig.launcherDock) return chain.proceed()
+        if (!LauncherShapes.active || !GlassConfig.launcherDock) {
+            // The dock was kept alive while the glass was on. Without clearing it the launcher keeps repainting the
+            // overlay (and capturing the display) at full rate for a pill that is no longer glass.
+            ComposeLiquidGlass.keepAlive(view, false)
+            return chain.proceed()
+        }
         val hotseat = DockGlassShape.hotseatOf(view) ?: run {
             note("dock: overlay outside a hotseat (parent=${view.parent?.javaClass?.name}), stock kept")
             return chain.proceed()
@@ -216,6 +222,9 @@ object LauncherGlass {
         val view = chain.thisObject as? View ?: return chain.proceed()
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
         if (!LauncherShapes.active || !GlassConfig.launcherFolder || !view.javaClass.name.contains("FolderIcon")) {
+            // A tile that was kept alive by the glass path must be released when the folders page is switched off,
+            // otherwise it keeps the launcher repainting (and the backdrop capture running) at full rate for nothing.
+            ComposeLiquidGlass.keepAlive(view, false)
             FolderRimTrace.skip(
                 view,
                 "active=${LauncherShapes.active} live=${GlassConfig.liveGlass} " +

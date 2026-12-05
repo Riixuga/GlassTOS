@@ -140,6 +140,13 @@ internal class ShapeState {
     var radiusSize = 0f
     var valid = false
 
+    // Tile box as the launcher reported it, before conform() shrinks a 1x1 tile to the app icon size. resolve()
+    // compares against it to tell a still tile from one that moved or resized.
+    val raw = RectF()
+
+    // Value of LauncherShapes.folderCornerDp the cached geometry was resolved with.
+    var cornerDp = Float.NaN
+
     // Corner radius fitted to the clip path (shape), cached for the path size it was measured at.
     var shapeRadius = 0f
     var shapeRadiusWidth = -1f
@@ -330,6 +337,7 @@ internal object FolderGlassShape {
     private val states = WeakHashMap<View, ShapeState>()
     private val bounds = Rect()
     private val box = RectF()
+    private val next = RectF()
     private val measure = PathMeasure()
     private val fitMatrix = Matrix()
     private val point = FloatArray(2)
@@ -366,27 +374,39 @@ internal object FolderGlassShape {
         if (offsetX != null && offsetY != null && previewWidth != null && previewHeight != null &&
             previewWidth >= 4f && previewHeight >= 4f
         ) {
-            rect.set(offsetX, offsetY, offsetX + previewWidth, offsetY + previewHeight)
+            next.set(offsetX, offsetY, offsetX + previewWidth, offsetY + previewHeight)
         } else {
             bounds.setEmpty()
             if (background != null) background.call("getBounds", bounds)
             val size = background.number("previewSize")
             when {
-                bounds.width() >= 4 && bounds.height() >= 4 -> rect.set(bounds)
+                bounds.width() >= 4 && bounds.height() >= 4 -> next.set(bounds)
                 baseX != null && baseY != null && size != null && size >= 4f ->
-                    rect.set(baseX, baseY, baseX + size, baseY + size)
+                    next.set(baseX, baseY, baseX + size, baseY + size)
 
-                else -> rect.set(0f, 0f, width.toFloat(), height.toFloat())
+                else -> next.set(0f, 0f, width.toFloat(), height.toFloat())
             }
         }
-        if (rect.width() < 4f || rect.height() < 4f) return null
+        if (next.width() < 4f || next.height() < 4f) return null
 
         val density = view.resources.displayMetrics.density
-        val half = min(rect.width(), rect.height()) * 0.5f
-        if (state.radius <= 0f || state.radiusSize != half) {
-            state.radius = stockRadius(background, half, density)
-            state.radiusSize = half
+        val half = min(next.width(), next.height()) * 0.5f
+        val cornerDp = LauncherShapes.folderCornerDp
+        // Still tile: nothing since the last resolve moved or resized it, so the clip path, its fitted radius and the
+        // conforming matrix would come out exactly the same. Rebuilding them costs a Path copy, a matrix transform
+        // and (whenever the box changes) 96 PathMeasure samples, per folder icon and frame. Doing that on every
+        // frame of a page scroll or of a folder open animation is what made the home screen stutter.
+        if (state.valid && state.cornerDp == cornerDp && state.radiusSize == half &&
+            state.raw.left == next.left && state.raw.top == next.top &&
+            state.raw.right == next.right && state.raw.bottom == next.bottom
+        ) {
+            return state
         }
+        state.raw.set(next)
+        rect.set(next)
+        state.cornerDp = cornerDp
+        state.radius = stockRadius(background, half, density)
+        state.radiusSize = half
 
         state.hasShape = false
         val clip = background.call("getClipPath") as? Path
@@ -550,8 +570,10 @@ internal object FolderGlassShape {
         val state = states[view]?.takeIf { it.valid } ?: return
         if (state.edgeFrame == view.drawingTime) return
         state.edgeFrame = view.drawingTime
-        // The rect can have moved since the body pass (drag, page scroll), so it is resolved again.
-        val fresh = resolve(view) ?: return
+        // The body pass (drawBackground) already resolved this tile for the frame being drawn, so reuse that
+        // geometry instead of copying and transforming the clip path a second time. Only a tile that did not draw a
+        // body this frame has to be resolved here.
+        val fresh = if (state.bodyFrame == view.drawingTime) state else (resolve(view) ?: return)
         val surface = GlassConfig.surface(LauncherShapes.FOLDER_SURFACE)
         Guard.run(TAG_EDGE, Unit) {
             fresh.sheet.drawEdge(

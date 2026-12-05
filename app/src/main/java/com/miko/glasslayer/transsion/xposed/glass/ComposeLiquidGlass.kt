@@ -44,6 +44,10 @@ object ComposeLiquidGlass : BackdropClient {
     private const val LAYOUT_COORDINATES_CLASS = "androidx.compose.ui.layout.LayoutCoordinates"
     private const val INT_STATE_CLASS = "androidx.compose.runtime.ParcelableSnapshotMutableIntState"
     private const val AMBIENT_REFRESH_RATE = 30f
+    // Launcher glass (dock, folders, icons) repaints from a full-display capture plus a blur on every frame. At the
+    // panel refresh rate (90/120/144Hz) that capture queue cannot keep up, so frames arrive late and the home screen
+    // animations stutter. 60 is smooth for wallpaper glass and leaves the frame budget to the animation.
+    private const val LAUNCHER_REFRESH_RATE = 60f
     private const val FREEZE_INTERVAL_MS = 350L
 
     private val surfaces = WeakHashMap<Any, GlassSurface>()
@@ -129,7 +133,13 @@ object ComposeLiquidGlass : BackdropClient {
     private var displayRefreshRate = DEFAULT_REFRESH_RATE
 
     override val refreshRate: Float
-        get() = if (launcherCovered) 1f else if (ambientCapture) minOf(AMBIENT_REFRESH_RATE, displayRefreshRate) else displayRefreshRate
+        get() = when {
+            launcherCovered -> 1f
+            ambientCapture -> minOf(AMBIENT_REFRESH_RATE, displayRefreshRate)
+            // Only the launcher process (excludeOwnWindows) is paced: SystemUI glass keeps the panel rate.
+            excludeOwnWindows -> minOf(LAUNCHER_REFRESH_RATE, displayRefreshRate.coerceAtLeast(1f))
+            else -> displayRefreshRate
+        }
 
     val isAvailable: Boolean
         get() = BackdropCapture.isAvailable && localToScreen != null

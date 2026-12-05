@@ -225,7 +225,12 @@ object LauncherIcons {
     private fun onIconGlassDraw(chain: Chain): Any? {
         val view = chain.thisObject as? View ?: return chain.proceed()
         if (view.javaClass.name != ICON_GLASS_VIEW) return chain.proceed()
-        if (!GlassConfig.launcherIconsActive) return chain.proceed()
+        if (!GlassConfig.launcherIconsActive) {
+            // Release the tile kept alive by the glass path; otherwise the launcher keeps repainting it (and
+            // capturing the display) at full rate after the icons page is switched off.
+            ComposeLiquidGlass.keepAlive(view, false)
+            return chain.proceed()
+        }
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
         if (view.width <= 0 || view.height <= 0) return chain.proceed()
         val path = try {
