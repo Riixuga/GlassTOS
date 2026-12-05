@@ -110,8 +110,6 @@ object LauncherIcons {
         if (!GlassConfig.launcherIconsActive) return chain.proceed()
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
         if (view.width <= 0 || view.height <= 0) return chain.proceed()
-        // Drop XOS's outline clip so the RenderNode does not clip our manual drawing.
-        if (view.clipToOutline) view.clipToOutline = false
         val path = try {
             val f = view.javaClass.getDeclaredField("path")
             f.isAccessible = true
@@ -119,6 +117,10 @@ object LauncherIcons {
         } catch (_: Throwable) {
             null
         }
+        // No per-icon path yet (icons not laid out / no icons): hand back to XOS instead of painting an empty tile.
+        if (path == null || path.isEmpty) return chain.proceed()
+        // Drop XOS's outline clip so the RenderNode does not clip our manual drawing.
+        if (view.clipToOutline) view.clipToOutline = false
         // Keep the tile repainting while the screen is idle, otherwise the backdrop frame goes stale and the
         // glass drops out at rest (it only stayed visible while something moved, e.g. during a drag).
         ComposeLiquidGlass.keepAlive(view, true)
@@ -132,7 +134,7 @@ object LauncherIcons {
             helper?.callStatic("disableUnionBlur", view)
             helper?.callStatic("clearUnionRenderEffect", view)
             canvas.save()
-            if (path != null) canvas.clipPath(path)
+            canvas.clipPath(path)
             drawn = ComposeLiquidGlass.drawView(
                 view,
                 canvas,
