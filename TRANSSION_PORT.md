@@ -220,6 +220,29 @@ drawn from a slightly older wallpaper instead of failing and letting the stock d
   expanded "Mute ... notifications?" panel, and whether the lockscreen media player is `MediaControlPanel` or a
   separate XOS view.
 
+## `1.3.0-transsion.16`
+
+The .15 log showed the header / prompt hook never installed and that the stock XOS glass could be drawn after
+our onDraw, so removing it for a single frame did not keep it off the card.
+
+- Group / expanded header: `NotificationHeaderView` is in `android.widget` on the platform, not `android.view`. The
+  hook had never matched, so the opaque fill `NotificationChildrenContainer.updateHeaderForExpansion(true)` puts on the
+  header (the dark bar above a stack and the dark expanded prompt) was never hidden. The glass is now drawn there.
+- Row tint: only a row that carries a colour layer gets its own colour. On XOS rows without one (flashlight/recorder,
+  system notifications) `mNormalColor` is a grey fill, which was passed into the glass at the tint level and read as a
+  thick tint. Those rows keep the light 24-alpha wash. Stacked and expanded rows are covered by the same change.
+- XOS `glassDrawable` on notification rows is taken out for as long as the notification page is on and put back when
+  that page is switched off (it used to be restored at the end of every frame, so a draw that ran after our onDraw drew
+  the dark glass back over the glass). Log: `NotificationGlass: XOS glassDrawable hidden while Glass Layer draws`.
+- Media player: the same persistent removal for `TransitionLayout.glassDrawable` / `mGlassDrawable` while the media
+  page is on, restored when it is off. Log: `MediaGlass: XOS glassDrawable hidden while the media glass draws`.
+- Union (GPU) blur: the radius is now also set to 0 for the lockscreen media player proxies (classes matching
+  `MediaControlPanel` / `TransitionLayout` / `MediaViewController` / `MediaHierarchyManager` / `com.android.systemui.media.`)
+  while the media page is on, not only for notification rows. Log: `NotificationUnionBlur: media union blur radius .. -> 0`.
+- Seek bar drag: a global wrapper on every `SeekBar` asks its parents to stop intercepting while the finger starts on
+  the bar, so the lockscreen player progress can be dragged even when the media controller class is not matched.
+  Log: `SliderGlass: seek bar <class> drag enabled`.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,

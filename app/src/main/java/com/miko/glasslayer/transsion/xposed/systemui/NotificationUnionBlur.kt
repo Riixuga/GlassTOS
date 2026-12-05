@@ -18,9 +18,10 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * A collapsed stack (one app's notifications) draws its children offset behind each other, so that stock blur stays
  * visible between the glass cards and on the lockscreen reads as the built-in blur: the glass is drawn on each card,
- * but the blur under the stack is not ours. With the notification glass on, the row radius is set to 0 so no stock
- * blur is left behind the glass, and the value recorded at init is put back when the notifications page is switched
- * off, without a SystemUI restart.
+ * but the blur under the stack is not ours. The lockscreen media player is the same story: XOS gives it a dark union
+ * blur of the wallpaper, which is the black card behind the player. With the notification / media glass on, that radius
+ * is set to 0 so no stock blur is left behind the glass, and the value recorded at init is put back when the page is
+ * switched off, without a SystemUI restart.
  *
  * Only the radius calls are hooked: `enableCrossWindowBlur` / `enableBackdropBlur` are left alone so the shade panel
  * blur itself is untouched, and the colours (`enableBlendColor*`) are what the rows draw their text with. The panel
@@ -33,6 +34,9 @@ object NotificationUnionBlur {
     private const val GLOBAL = 1
     private const val LOCAL = 2
     private const val TAG_REFRESH = "NotificationUnionBlur.refresh"
+    private const val OTHER = 0
+    private const val ROW = 1
+    private const val MEDIA = 2
 
     /** Classes that own the row blur. The panel blur is set up from other XOS classes and is not matched. */
     private val ROW_CALLERS = arrayOf(
@@ -42,16 +46,28 @@ object NotificationUnionBlur {
         "NotificationChildrenContainer"
     )
 
+    /** Classes that own the lockscreen media player's union blur (the black card behind the player). */
+    private val MEDIA_CALLERS = arrayOf(
+        "MediaControlPanel",
+        "TransitionLayout",
+        "MediaViewController",
+        "MediaHierarchyManager",
+        "com.android.systemui.media."
+    )
+
     /** Row proxies seen so far, with the kinds they use and the XOS radius they were created with. */
     private val proxies = WeakHashMap<Any, ProxyState>()
     private val logged = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
     /**
-     * Module switch plus the Notifications page. The stock blur is only switched off where our glass is drawn: with
-     * the page off the rows keep the XOS look, and a build without the capture bridge keeps it through [GlassConfig].
+     * Per page: the stock blur is only switched off where our glass is drawn, so with that page off the row and
+     * the media player keep the XOS look, and a build without the capture bridge keeps it through [GlassConfig].
      */
-    private val active: Boolean
-        get() = GlassConfig.enabled && GlassConfig.notifications
+    private fun pageActive(page: Int): Boolean = GlassConfig.enabled && when (page) {
+        ROW -> GlassConfig.notificationsActive
+        MEDIA -> GlassConfig.mediaActive
+        else -> false
+    }
 
     fun install(): Int {
         val proxy = HookEnv.findClass(UNION_PROXY) ?: return 0
@@ -68,7 +84,9 @@ object NotificationUnionBlur {
         if (proxies.isEmpty()) return
         proxies.entries.toList().forEach { (proxy, state) ->
             Guard.run(TAG_REFRESH, Unit) {
-                if (state.isRow != true) return@run
+                val page = state.page
+                if (page == OTHER) return@run
+                val active = pageActive(page)
                 if (state.kinds and GLOBAL != 0 && state.globalStock >= 0f) {
                     setRadius(proxy, "enableGlobalBlurRadius", if (active) 0f else state.globalStock)
                 }
@@ -80,33 +98,31 @@ object NotificationUnionBlur {
     }
 
     private fun onRadius(chain: Chain, kind: Int): Any? {
-        val proxy = chain.thisObject
-        if (!active || proxy == null) return chain.proceed()
+        val proxy = chain.thisObject ?: return chain.proceed()
         val stock = chain.args.getOrNull(0) as? Float ?: return chain.proceed()
-        if (!isRowProxy(proxy)) return chain.proceed()
         val state = proxies.getOrPut(proxy) { ProxyState() }
-        state.kinds = state.kinds or kind
+        if (state.page == -1) state.page = pageOf(proxy)
+        val page = state.page
         if (kind == GLOBAL) state.globalStock = stock else state.localStock = stock
+        state.kinds = state.kinds or kind
+        if (page == OTHER || !pageActive(page)) return chain.proceed()
         note(
-            "radius-$kind",
-            "row union blur radius $stock -> 0 (${if (kind == GLOBAL) "cross-window" else "backdrop"})"
+            "radius-$kind-$page",
+            "${if (page == ROW) "row" else "media"} union blur radius $stock -> 0 " +
+                "(${if (kind == GLOBAL) "cross-window" else "backdrop"})"
         )
         return chain.proceedWithArgs { args -> args[0] = 0f }
     }
 
-    private fun isRowProxy(proxy: Any): Boolean {
-        val state = proxies.getOrPut(proxy) { ProxyState() }
-        state.isRow?.let { return it }
+    private fun pageOf(proxy: Any): Int {
         // The proxy class is shared by every XOS view that uses a union render effect, so the caller has to be
         // identified from the stack. This runs once per proxy instance.
         val stack = Throwable().stackTrace
-        val clock = stack.any { it.className.contains(CLOCK_CALLER) }
-        val row = !clock && stack.any { frame -> ROW_CALLERS.any { frame.className.contains(it) } }
-        state.isRow = row
-        if (!row) {
-            note("not-row", "union proxy not recognised as a notification row, stock row blur kept")
-        }
-        return row
+        if (stack.any { it.className.contains(CLOCK_CALLER) }) return OTHER
+        if (stack.any { frame -> ROW_CALLERS.any { frame.className.contains(it) } }) return ROW
+        if (stack.any { frame -> MEDIA_CALLERS.any { frame.className.contains(it) } }) return MEDIA
+        note("not-row", "union proxy not recognised as a notification row or media player, stock blur kept")
+        return OTHER
     }
 
     private fun setRadius(proxy: Any, method: String, radius: Float) {
@@ -118,7 +134,7 @@ object NotificationUnionBlur {
     }
 
     private class ProxyState {
-        var isRow: Boolean? = null
+        var page = -1
         var kinds = 0
         var globalStock = -1f
         var localStock = -1f

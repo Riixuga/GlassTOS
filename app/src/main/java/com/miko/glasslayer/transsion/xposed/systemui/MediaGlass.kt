@@ -52,6 +52,7 @@ object MediaGlass {
     private val noBackground = ColorDrawable(Color.TRANSPARENT)
 
     private val mediaPanels = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
+    private val mediaGlassViews = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val seekBars = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val loggedPanels = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -71,28 +72,45 @@ object MediaGlass {
         }
 
         // XOS draws its own liquid glass on the player inside dispatchDraw, and that glass is what still read as a
-        // thick black tint under ours. It is taken out for the frame and put back right after.
+        // thick black tint under ours. It is taken out while the media glass is on (it can be drawn after our overlay,
+        // so a per-frame removal was drawn back over it) and put back when the media page is switched off.
         hooks += HookEnv.findClass(TRANSITION_LAYOUT).hookAllBefore("dispatchDraw") { chain ->
             val view = chain.thisObject as? View ?: return@hookAllBefore
-            if (!GlassConfig.mediaActive) return@hookAllBefore
-            val stock = view.field("glassDrawable") ?: view.field("mGlassDrawable") ?: return@hookAllBefore
-            view.setExtra(MEDIA_STOCK_GLASS_FIELD, stock)
-            view.setField("glassDrawable", null)
+            if (GlassConfig.mediaActive) hideStockMediaGlass(view)
         }
 
         hooks += HookEnv.findClass(TRANSITION_LAYOUT).hookAllAfter("dispatchDraw") { chain, _ ->
             val view = chain.thisObject as View
-            (view.extra(MEDIA_STOCK_GLASS_FIELD) as? Any)?.let {
-                if (view.field("glassDrawable") == null) view.setField("glassDrawable", it)
-                view.setExtra(MEDIA_STOCK_GLASS_FIELD, null)
-            }
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
             drawLegacyMediaOverlay(view, canvas)
         }
         return hooks
     }
 
-    fun refresh() = refreshLegacyMedia()
+    fun refresh() {
+        if (!GlassConfig.mediaActive) restoreStockMediaGlass()
+        refreshLegacyMedia()
+    }
+
+    private fun hideStockMediaGlass(view: View) {
+        if (view.extra(MEDIA_STOCK_GLASS_FIELD) != null) return
+        val stock = view.field("glassDrawable") ?: view.field("mGlassDrawable") ?: return
+        view.setExtra(MEDIA_STOCK_GLASS_FIELD, stock)
+        view.setField("glassDrawable", null)
+        if (view.field("mGlassDrawable") != null) view.setField("mGlassDrawable", null)
+        mediaGlassViews.add(view)
+        HookEnv.log("MediaGlass: XOS glassDrawable hidden while the media glass draws")
+    }
+
+    private fun restoreStockMediaGlass() {
+        mediaGlassViews.toList().forEach { view ->
+            val stock = view.extra(MEDIA_STOCK_GLASS_FIELD) as? Any
+            if (stock != null && view.field("glassDrawable") == null) view.setField("glassDrawable", stock)
+            view.setExtra(MEDIA_STOCK_GLASS_FIELD, null)
+            mediaGlassViews.remove(view)
+            view.invalidate()
+        }
+    }
 
     // The player card's stock background is black. It is swapped for a transparent stand-in while the glass
     // draws, because keeping it under the glass (even at 30%) is what still read as a black tint. The swap is
@@ -109,6 +127,7 @@ object MediaGlass {
             player.setExtra(MEDIA_OVERLAY_FIELD, null)
             album?.alpha = 1f
             restoreStockMediaBackground(player)
+            restoreStockMediaGlass()
             player.invalidate()
             return
         }
@@ -210,6 +229,7 @@ object MediaGlass {
     private fun drawLegacyMediaOverlay(view: View, canvas: Canvas) {
         if (!GlassConfig.mediaActive) {
             restoreStockMediaBackground(view)
+            restoreStockMediaGlass()
             return
         }
         // The player draws its own background before its children, so the black card (or the artwork scrim set

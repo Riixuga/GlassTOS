@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
+import android.view.MotionEvent
 import android.view.View
 import android.widget.AbsSeekBar
 import android.widget.SeekBar
@@ -19,9 +20,12 @@ import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
 import com.miko.glasslayer.transsion.xposed.hook.Guard
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.hook.call
+import com.miko.glasslayer.transsion.xposed.hook.extra
 import com.miko.glasslayer.transsion.xposed.hook.field
+import com.miko.glasslayer.transsion.xposed.hook.findMethod
 import com.miko.glasslayer.transsion.xposed.hook.hookAll
 import com.miko.glasslayer.transsion.xposed.hook.hookMatching
+import com.miko.glasslayer.transsion.xposed.hook.intercept
 import com.miko.glasslayer.transsion.xposed.hook.proceedWithArgs
 import java.lang.reflect.Method
 import java.util.Collections
@@ -46,6 +50,7 @@ object SliderGlass {
 
     private val motions = WeakHashMap<Any, SliderThumbMotion>()
     private val viewMotions = WeakHashMap<View, ViewSwitchMotion>()
+    private val dragBars = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val recomposeScopes = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val modifierToOriginal = WeakHashMap<Any, Any>()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -82,7 +87,35 @@ object SliderGlass {
             if (view == null || canvas == null || !GlassConfig.slidersActive) return@hookAll chain.proceed()
             if (Guard.run("SliderGlass.material", false) { drawMaterialSlider(view, canvas) }) null else chain.proceed()
         }
+        hooks += attachSeekBarDrag()
         return hooks
+    }
+
+    // The lockscreen media player sits under a horizontal swipe gesture: a tap reached its progress bar but a drag
+    // was intercepted before the bar could move. Every seek bar now asks its parents to stop intercepting while the
+    // finger starts on it, so the progress can be dragged without relying on the media controller classes.
+    private fun attachSeekBarDrag(): Int {
+        val method = SeekBar::class.java.findMethod("onAttachedToWindow") ?: return 0
+        return if (method.intercept { chain ->
+                val view = chain.thisObject as? SeekBar
+                if (view != null) Guard.run("SliderGlass.seekbar_drag", Unit) { allowDrag(view) }
+                chain.proceed()
+            } != null
+        ) 1 else 0
+    }
+
+    private fun allowDrag(view: SeekBar) {
+        if (!dragBars.add(view)) return
+        val previous = view.extra("mListenerInfo")?.field("mOnTouchListener") as? View.OnTouchListener
+        view.setOnTouchListener { touched, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> touched.parent?.requestDisallowInterceptTouchEvent(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    touched.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            previous?.onTouch(touched, event) ?: false
+        }
+        HookEnv.log("SliderGlass: seek bar ${view.javaClass.simpleName} drag enabled")
     }
 
     private fun drawSeekBar(view: SeekBar, canvas: Canvas) {
