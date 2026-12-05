@@ -243,6 +243,37 @@ our onDraw, so removing it for a single frame did not keep it off the card.
   the bar, so the lockscreen player progress can be dragged even when the media controller class is not matched.
   Log: `SliderGlass: seek bar <class> drag enabled`.
 
+## `1.3.0-transsion.17`
+
+Home-screen icon glass, from XOS's own dormant classes in `classes3.dex` (`com/transsion/launcher3/applib`):
+
+- `IconGlass` / `IconGlassView` / `IconGlassPre` / `IconGlassRun` / `IconGlassOutline` ship in the launcher APK but
+  nothing references them, and every public entry point (`schedule`, `IconGlassView.attachSelf`) returns early while
+  `ZthGlow.force()` is false. That reads `/data/user/<n>/com.transsion.launcher3/files/zthglow.flag`, which is only
+  written by an XOS settings switch (`ZthGlow.bind`, view id `zth_glow_item`) that is not in the shipped build.
+  `IconGlass.update(CellLayout)` is the one method without that gate: it rebuilds one rounded `Path` per icon from the
+  icon's `TextView.getCompoundDrawables()[1]` bounds (radius `0.175 * width`) into a single `IconGlassView`, and lays
+  that view out under the icons. `IconGlassView` extends the obfuscated `bm3` (`TrGaussianWrapper`), so it gets XOS's
+  union blur with `setClipToOutline(true)` and `IconGlassOutline` supplying the path.
+- New `xposed/launcher/LauncherIcons.kt` drives that path instead of writing the flag file: it hooks
+  `CellLayout.onLayout(boolean,int,int,int,int)` (after), attaches its own pre-draw listener per page, calls
+  `IconGlass.update(page)` there (which also creates the `IconGlassView` on the first frame) and re-runs only when the
+  page is shown. `IconGlassPre` is not used, since only its listener logic was needed and the class is unreachable
+  from the module's side.
+- Hotseat pages are skipped by class name: the dock already carries the module's own glass shape, and XOS tiles there
+  would draw a second glass on top of the pill.
+- Switching the page off removes the `IconGlassView` child and the listener again; calling `update` from the module is
+  the only thing that creates it, so nothing would clean it up otherwise.
+- Settings: a new "Icons" page in the existing Homescreen/Launcher group (`GlassPage.ICONS`, token
+  `GlassToggle.LAUNCHER_ICONS` -> pref `launcher_icons`, level `GlassLevel.ICON_TINT` -> `launcher_icons_tint`,
+  surface `GlassSurface.ICONS`). The toggle is on by default like the other launcher pages; the tint defaults to 0 and,
+  when raised, writes a translucent white wash (`0.35 * level`, the same scale as the dock/folder tint) as the
+  `IconGlassView` background, which the outline path clips to the icon tile. Style/blur sliders are not exposed because
+  the blur radius is XOS's own (`DockBlurPrefs.folderRadius`, i.e. the stock folder blur percentage).
+- Not verified on a device: whether the launcher's union blur applies to a `CellLayout` child added this late, and
+  whether the blurred sample includes the icons above the tile. Log: `LauncherIcons icons: hooking CellLayout.onLayout`
+  and, from the module's own hooks, whether `LauncherIcons: 1 hooks` shows up in the hook report.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,

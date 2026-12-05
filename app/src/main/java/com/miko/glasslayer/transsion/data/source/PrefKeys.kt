@@ -35,6 +35,8 @@ object PrefKeys {
     const val DOCK_CORNER = "dock_corner"
     const val FOLDER = "folder"
     const val FOLDER_TINT = "folder_tint"
+    const val ICONS = "launcher_icons"
+    const val ICONS_TINT = "launcher_icons_tint"
     const val LAUNCHER_SEARCH = "launcher_search"
     const val LAUNCHER_SEARCH_TINT = "launcher_search_tint"
     const val LAUNCHER_SUGGESTIONS = "launcher_suggestions"
@@ -144,6 +146,7 @@ object PrefKeys {
         LAUNCHER,
         DOCK,
         FOLDER,
+        ICONS,
         LAUNCHER_SEARCH,
         LAUNCHER_SUGGESTIONS,
         LAUNCHER_APP_LIBRARY
@@ -170,6 +173,8 @@ object PrefKeys {
     const val DEFAULT_DOCK_TINT = 30f
     const val DEFAULT_DOCK_CORNER = 0f
     const val DEFAULT_FOLDER_TINT = 0f
+    // Off by default: XOS's icon glass already has its own blend colours, the wash is only for matching the dock.
+    const val DEFAULT_ICONS_TINT = 0f
     // 0 keeps the dim only on notification center and quick tiles, not on folders.
     // The launcher has its own base style, so the global sliders never move the dock or the folders.
     const val DEFAULT_LAUNCHER_BLUR = 12f
