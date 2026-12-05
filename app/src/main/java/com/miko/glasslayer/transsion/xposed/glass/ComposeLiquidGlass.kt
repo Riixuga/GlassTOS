@@ -230,7 +230,11 @@ object ComposeLiquidGlass : BackdropClient {
         key: Int = 0,
         openSmallEdges: Boolean = false,
         join: GlassJoin? = null,
-        shape: Path? = null
+        shape: Path? = null,
+        // View-local bounds (px) the backdrop capture must cover. A view that paints several tiles through
+        // separate calls (the launcher's per-icon glass) passes the union of all of them, otherwise the capture
+        // area would shrink to whichever tile was drawn last and the other tiles would sample outside the frame.
+        captureBounds: Rect? = null
     ): Boolean {
         if (width <= 0f || height <= 0f || !view.isAttachedToWindow) return false
 
@@ -256,12 +260,21 @@ object ComposeLiquidGlass : BackdropClient {
 
         val surface = synchronized(surfaces) {
             surfaces.getOrPut(view) { GlassSurface() }.also {
-                it.rect.set(
-                    floor(screenLeft).toInt(),
-                    floor(screenTop).toInt(),
-                    ceil(screenLeft + width * scaleX).toInt(),
-                    ceil(screenTop + height * scaleY).toInt()
-                )
+                if (captureBounds != null && ghostRoot == null) {
+                    it.rect.set(
+                        viewLocation[0] + captureBounds.left,
+                        viewLocation[1] + captureBounds.top,
+                        viewLocation[0] + captureBounds.right,
+                        viewLocation[1] + captureBounds.bottom
+                    )
+                } else {
+                    it.rect.set(
+                        floor(screenLeft).toInt(),
+                        floor(screenTop).toInt(),
+                        ceil(screenLeft + width * scaleX).toInt(),
+                        ceil(screenTop + height * scaleY).toInt()
+                    )
+                }
                 it.lastDrawn = now
                 it.persistent = keepAliveViews.containsKey(view)
                 it.originX = if (ghostRoot != null) floor(ghostPlacement[0]).toInt() else viewLocation[0]
