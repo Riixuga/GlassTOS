@@ -48,9 +48,24 @@ object LauncherIcons {
     private const val BLUR_HELPER = "com.transsion.launcher3.gaussian.TrUnionGaussianBlurHelper"
 
     fun install(): Int {
-        val cell = HookEnv.findClass(CELL_LAYOUT) ?: return 0
-        val method = cell.declaredIn("onLayout", 5) ?: return 0
-        note("icons: hooking ${cell.simpleName}.onLayout")
+        val cell = HookEnv.findClass(
+            CELL_LAYOUT,
+            "com.transsion.launcher3.CellLayout",
+            "com.transsion.launcher3.home.CellLayout"
+        )
+        if (cell == null) {
+            note("icons: CellLayout class not found")
+            return 0
+        }
+        note("icons: found ${cell.name}")
+        val method = cell.declaredMethods.firstOrNull { m ->
+            m.name == "onLayout" && m.parameterTypes.size >= 5
+        }?.apply { isAccessible = true }
+        if (method == null) {
+            note("icons: onLayout(5+) not found in ${cell.name}")
+            return 0
+        }
+        note("icons: hooking ${cell.name}.onLayout(${method.parameterTypes.size})")
         var hooks = if (method.intercept { chain -> onCellLayout(chain) } != null) 1 else 0
         // Global View.draw hook, filtered to IconGlassView instances, so the module can paint its own glass on the
         // per-icon tile (XOS's union blur is switched off on that view, see onIconGlassDraw).
@@ -60,6 +75,11 @@ object LauncherIcons {
             null
         }
         if (viewDraw != null && viewDraw.intercept { chain -> onIconGlassDraw(chain) } != null) hooks++
+        // Confirm the XOS icon glass view class exists in this build.
+        val iconGlassView = HookEnv.findClass(ICON_GLASS_VIEW)
+        note("icons: IconGlassView ${if (iconGlassView == null) "MISSING" else "found"}")
+        val iconGlass = HookEnv.findClass(ICON_GLASS)
+        note("icons: IconGlass ${if (iconGlass == null) "MISSING" else "found"}")
         return hooks
     }
 
@@ -80,6 +100,7 @@ object LauncherIcons {
             detach(page)
             return result
         }
+        note("icons: onCellLayout ${page.javaClass.name} ${page.width}x${page.height}")
         attach(page)
         return result
     }
@@ -252,7 +273,7 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
     }
 
     fun update() {
-        if (page.width <= 0 || page.height <= 0 || !page.isShown) return
+        if (page.width <= 0 || page.height <= 0) return
         // Builds the per-icon paths and the IconGlassView; a changed geometry invalidates the tile itself.
         HookEnv.findClass(ICON_GLASS)?.callStatic("update", page)
         // Let XOS's own pre-draw listener keep the tile in sync as a backup.
