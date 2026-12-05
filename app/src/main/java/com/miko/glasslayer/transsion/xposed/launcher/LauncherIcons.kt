@@ -119,17 +119,21 @@ object LauncherIcons {
         } catch (_: Throwable) {
             null
         }
-        Guard.run(TAG_DRAW, Unit) {
+        // Keep the tile repainting while the screen is idle, otherwise the backdrop frame goes stale and the
+        // glass drops out at rest (it only stayed visible while something moved, e.g. during a drag).
+        ComposeLiquidGlass.keepAlive(view, true)
+        val surface = GlassConfig.surface(PrefKeys.ICONS)
+        val alpha = (GlassConfig.launcherIconsTint * TINT_SCALE * OPAQUE).roundToInt().coerceIn(0, OPAQUE)
+        var drawn = false
+        Guard.run(TAG_DRAW, false) {
             // Switch off XOS's own union blur so it cannot double up with the module glass.
             val helper = HookEnv.findClass(BLUR_HELPER)
             helper?.callStatic("disableCrossWindowBlur", view)
             helper?.callStatic("disableUnionBlur", view)
             helper?.callStatic("clearUnionRenderEffect", view)
-            val surface = GlassConfig.surface(PrefKeys.ICONS)
-            val alpha = (GlassConfig.launcherIconsTint * TINT_SCALE * OPAQUE).roundToInt().coerceIn(0, OPAQUE)
             canvas.save()
             if (path != null) canvas.clipPath(path)
-            ComposeLiquidGlass.drawView(
+            drawn = ComposeLiquidGlass.drawView(
                 view,
                 canvas,
                 0f,
@@ -142,14 +146,16 @@ object LauncherIcons {
                 surface.style,
                 shape = path
             )
-            if (alpha > 0) {
+            if (drawn && alpha > 0) {
                 tintPaint.color = Color.argb(alpha, WHITE, WHITE, WHITE)
                 canvas.drawRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), tintPaint)
             }
             canvas.restore()
+            drawn
         }
-        // Skip the stock draw (XOS blur + background) since we drew our own.
-        return null
+        // Skip the stock draw only when the module glass actually painted; otherwise hand back to XOS so the tile
+        // is not left blank while there is no backdrop frame yet.
+        return if (drawn) null else chain.proceed()
     }
 
     // Declared on the class itself or on a non-framework superclass, so a missing override can never turn into a
@@ -220,6 +226,9 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
         // Let XOS's own pre-draw listener keep the tile in sync as a backup.
         HookEnv.findClass(ICON_GLASS)?.callStatic("ensure", page)
         tint()
+        // Force a draw pass so the module glass is painted even when XOS reports an unchanged tile (acc == sig),
+        // which otherwise skips invalidate() and leaves the tile undrawn at rest.
+        glassOf(page)?.invalidate()
     }
 
     fun detach() {
