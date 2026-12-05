@@ -1,14 +1,19 @@
 package com.miko.glasslayer.transsion.xposed.launcher
 
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Path
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
 import com.miko.glasslayer.transsion.xposed.hook.Guard
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.hook.callStatic
+import com.miko.glasslayer.transsion.xposed.hook.field
 import com.miko.glasslayer.transsion.xposed.hook.intercept
 import com.miko.glasslayer.transsion.xposed.systemui.GlassConfig
+import com.miko.glasslayer.transsion.data.source.PrefKeys
 import io.github.libxposed.api.XposedInterface.Chain
 import java.lang.reflect.Method
 import java.util.Collections
@@ -26,26 +31,35 @@ import kotlin.math.roundToInt
 //   IconGlassView                  a TrGaussianWrapper (bm3) with setClipToOutline(true) and an
 //                                  IconGlassOutline path provider: XOS's union blur clipped to the icon shapes.
 //   IconGlassOutline               hands that Path to the Outline, which is what shapes the blur tile.
-//   IconGlassPre                   the OnPreDrawListener XOS would use to re-run update() every frame.
-//   IconGlassRun                   posts update() + ensure() after a layout change.
 //
-// So this drives that path from the module: CellLayout.onLayout attaches our own pre-draw listener, the listener
-// calls IconGlass.update for its page (which also creates the IconGlassView on the first frame), and the tile tint
-// is written onto the IconGlassView it creates. update() is the one entry point that does not consult ZthGlow, so
-// nothing is written into the launcher's data dir; the classes are called directly instead of through
-// IconGlass.schedule / ensure.
+// XOS's own union blur does not reliably apply to a view that is added this late on this ROM, so instead of relying
+// on it the module drives IconGlass.update to build the per-icon path, then draws its own glass on that view through
+// the View.draw hook below (using the path as the clip shape). The XOS blur is switched off on that view so it
+// cannot double up.
 object LauncherIcons {
 
     private const val CELL_LAYOUT = "com.android.launcher3.CellLayout"
 
     private const val TAG_ATTACH = "LauncherIcons.attach"
 
+    private const val TAG_DRAW = "LauncherIcons.draw"
+
+    private const val BLUR_HELPER = "com.transsion.launcher3.gaussian.TrUnionGaussianBlurHelper"
+
     fun install(): Int {
         val cell = HookEnv.findClass(CELL_LAYOUT) ?: return 0
-        // onLayout is the 5-argument override (changed, l, t, r, b) the launcher itself declares.
         val method = cell.declaredIn("onLayout", 5) ?: return 0
         note("icons: hooking ${cell.simpleName}.onLayout")
-        return if (method.intercept { chain -> onCellLayout(chain) } != null) 1 else 0
+        var hooks = if (method.intercept { chain -> onCellLayout(chain) } != null) 1 else 0
+        // Global View.draw hook, filtered to IconGlassView instances, so the module can paint its own glass on the
+        // per-icon tile (XOS's union blur is switched off on that view, see onIconGlassDraw).
+        val viewDraw = try {
+            View::class.java.getDeclaredMethod("draw", Canvas::class.java)
+        } catch (_: Throwable) {
+            null
+        }
+        if (viewDraw != null && viewDraw.intercept { chain -> onIconGlassDraw(chain) } != null) hooks++
+        return hooks
     }
 
     // Stops and removes the tiles when the page is switched off, and re-attaches them when it comes back.
@@ -88,6 +102,56 @@ object LauncherIcons {
         tiles?.detach()
     }
 
+    private val tintPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+    private fun onIconGlassDraw(chain: Chain): Any? {
+        val view = chain.thisObject as? View ?: return chain.proceed()
+        if (view.javaClass.name != ICON_GLASS_VIEW) return chain.proceed()
+        if (!GlassConfig.launcherIconsActive) return chain.proceed()
+        val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
+        if (view.width <= 0 || view.height <= 0) return chain.proceed()
+        // Drop XOS's outline clip so the RenderNode does not clip our manual drawing.
+        if (view.clipToOutline) view.clipToOutline = false
+        val path = try {
+            val f = view.javaClass.getDeclaredField("path")
+            f.isAccessible = true
+            f.get(view) as? Path
+        } catch (_: Throwable) {
+            null
+        }
+        Guard.run(TAG_DRAW, Unit) {
+            // Switch off XOS's own union blur so it cannot double up with the module glass.
+            val helper = HookEnv.findClass(BLUR_HELPER)
+            helper?.callStatic("disableCrossWindowBlur", view)
+            helper?.callStatic("disableUnionBlur", view)
+            helper?.callStatic("clearUnionRenderEffect", view)
+            val surface = GlassConfig.surface(PrefKeys.ICONS)
+            val alpha = (GlassConfig.launcherIconsTint * TINT_SCALE * OPAQUE).roundToInt().coerceIn(0, OPAQUE)
+            canvas.save()
+            if (path != null) canvas.clipPath(path)
+            ComposeLiquidGlass.drawView(
+                view,
+                canvas,
+                0f,
+                0f,
+                view.width.toFloat(),
+                view.height.toFloat(),
+                FloatArray(8),
+                surface.blurRadiusPx,
+                Color.TRANSPARENT,
+                surface.style,
+                shape = path
+            )
+            if (alpha > 0) {
+                tintPaint.color = Color.argb(alpha, WHITE, WHITE, WHITE)
+                canvas.drawRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), tintPaint)
+            }
+            canvas.restore()
+        }
+        // Skip the stock draw (XOS blur + background) since we drew our own.
+        return null
+    }
+
     // Declared on the class itself or on a non-framework superclass, so a missing override can never turn into a
     // hook on ViewGroup.onLayout (which every custom group in the process would run).
     private fun Class<*>.declaredIn(name: String, params: Int): Method? {
@@ -101,6 +165,10 @@ object LauncherIcons {
         }
         return null
     }
+
+    private fun note(message: String) {
+        if (logged.add(message)) HookEnv.log("LauncherIcons $message")
+    }
 }
 
 private const val ICON_GLASS = "com.transsion.launcher3.applib.IconGlass"
@@ -108,7 +176,6 @@ private const val ICON_GLASS_VIEW = "com.transsion.launcher3.applib.IconGlassVie
 
 private const val TAG_FRAME = "LauncherIcons.frame"
 
-// Same wash strength as the dock and folder tint, so one tint level looks alike on every launcher surface.
 private const val TINT_SCALE = 0.35f
 private const val OPAQUE = 255
 private const val WHITE = 255
@@ -150,6 +217,8 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
         if (page.width <= 0 || page.height <= 0 || !page.isShown) return
         // Builds the per-icon paths and the IconGlassView; a changed geometry invalidates the tile itself.
         HookEnv.findClass(ICON_GLASS)?.callStatic("update", page)
+        // Let XOS's own pre-draw listener keep the tile in sync as a backup.
+        HookEnv.findClass(ICON_GLASS)?.callStatic("ensure", page)
         tint()
     }
 
