@@ -312,8 +312,26 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
                 val m = iconGlass.declaredMethods.firstOrNull { it.name == "update" && it.parameterTypes.size == 1 }
                     ?: throw NoSuchMethodException("update")
                 m.isAccessible = true
-                val r = m.invoke(null, page)
-                note("icons: IconGlass.update param=${m.parameterTypes[0].name} -> $r")
+                val target = if (java.lang.reflect.Modifier.isStatic(m.modifiers)) {
+                    null
+                } else {
+                    // Not a static entry point: try common instance accessors.
+                    try {
+                        iconGlass.getDeclaredMethod("getInstance").invoke(null)
+                    } catch (_: Throwable) {
+                        try {
+                            iconGlass.getDeclaredField("INSTANCE").get(null)
+                        } catch (_: Throwable) {
+                            try {
+                                iconGlass.getDeclaredField("instance").get(null)
+                            } catch (_: Throwable) {
+                                iconGlass.getDeclaredConstructor().newInstance()
+                            }
+                        }
+                    }
+                }
+                val r = m.invoke(target, page)
+                note("icons: IconGlass.update param=${m.parameterTypes[0].name} static=${java.lang.reflect.Modifier.isStatic(m.modifiers)} -> $r")
             } catch (t: Throwable) {
                 note("icons: IconGlass.update failed: ${t}")
                 HookEnv.log("LauncherIcons update failed", t)
