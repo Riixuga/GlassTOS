@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.Choreographer
 import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
 import com.miko.glasslayer.transsion.xposed.hook.Guard
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
@@ -93,6 +94,7 @@ object LauncherIcons {
                     tiles.listening = true
                 }
             }
+            tiles.startFrameLoop()
             tiles.update()
         }
     }
@@ -212,6 +214,34 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
 
     var listening = false
 
+    // At-rest frame loop: keep the tile invalidated every frame so the per-icon path is rebuilt and the module glass
+    // is repainted while the screen is idle. Relying on the backdrop keep-alive alone leaves the tile undrawn at rest
+    // (it only repainted while something moved, e.g. during a drag).
+    private var frameCallback: Choreographer.FrameCallback? = null
+
+    fun startFrameLoop() {
+        if (frameCallback != null) return
+        val cb = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (!GlassConfig.launcherIconsActive || !page.isShown) {
+                    stopFrameLoop()
+                    return
+                }
+                Guard.run(TAG_FRAME, Unit) { update() }
+                glassOf(page)?.invalidate()
+                page.invalidate()
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+        frameCallback = cb
+        Choreographer.getInstance().postFrameCallback(cb)
+    }
+
+    private fun stopFrameLoop() {
+        frameCallback?.let { Choreographer.getInstance().removeFrameCallback(it) }
+        frameCallback = null
+    }
+
     override fun onPreDraw(): Boolean {
         if (!GlassConfig.launcherIconsActive) {
             detach()
@@ -234,6 +264,7 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
     }
 
     fun detach() {
+        stopFrameLoop()
         if (listening) {
             listening = false
             val observer = page.viewTreeObserver
