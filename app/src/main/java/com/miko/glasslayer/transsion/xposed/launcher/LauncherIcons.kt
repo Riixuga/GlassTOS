@@ -227,7 +227,7 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
                     stopFrameLoop()
                     return
                 }
-                Guard.run(TAG_FRAME, Unit) { update() }
+                // Only invalidate: the page's onPreDraw listener rebuilds the per-icon path before the draw pass.
                 glassOf(page)?.invalidate()
                 page.invalidate()
                 Choreographer.getInstance().postFrameCallback(this)
