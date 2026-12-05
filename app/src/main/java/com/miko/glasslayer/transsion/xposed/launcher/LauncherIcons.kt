@@ -80,7 +80,36 @@ object LauncherIcons {
         note("icons: IconGlassView ${if (iconGlassView == null) "MISSING" else "found"}")
         val iconGlass = HookEnv.findClass(ICON_GLASS)
         note("icons: IconGlass ${if (iconGlass == null) "MISSING" else "found"}")
+        // Fallback: hook View.onLayout globally and filter by class name containing "CellLayout", in case the
+        // concrete CellLayout class name differs from the candidates above.
+        val viewOnLayout = try {
+            View::class.java.getDeclaredMethod(
+                "onLayout",
+                Boolean::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            )
+        } catch (_: Throwable) {
+            null
+        }
+        if (viewOnLayout != null && viewOnLayout.intercept { chain -> onViewLayout(chain) } != null) hooks++
         return hooks
+    }
+
+    private fun onViewLayout(chain: Chain): Any? {
+        val result = chain.proceed()
+        val view = chain.thisObject as? View ?: return result
+        if (!view.javaClass.name.contains("CellLayout")) return result
+        if (view.javaClass.name.contains("Hotseat")) return result
+        if (!GlassConfig.launcherIconsActive) {
+            detach(view as? ViewGroup ?: return result)
+            return result
+        }
+        note("icons: onViewLayout ${view.javaClass.name} ${view.width}x${view.height}")
+        attach(view as? ViewGroup ?: return result)
+        return result
     }
 
     // Stops and removes the tiles when the page is switched off, and re-attaches them when it comes back.
