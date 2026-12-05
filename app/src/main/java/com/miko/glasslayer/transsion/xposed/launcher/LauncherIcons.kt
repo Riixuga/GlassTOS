@@ -304,9 +304,30 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
     fun update() {
         if (page.width <= 0 || page.height <= 0) return
         // Builds the per-icon paths and the IconGlassView; a changed geometry invalidates the tile itself.
-        HookEnv.findClass(ICON_GLASS)?.callStatic("update", page)
-        // Let XOS's own pre-draw listener keep the tile in sync as a backup.
-        HookEnv.findClass(ICON_GLASS)?.callStatic("ensure", page)
+        val iconGlass = HookEnv.findClass(ICON_GLASS)
+        if (iconGlass == null) {
+            note("icons: IconGlass missing in update")
+        } else {
+            try {
+                val m = iconGlass.declaredMethods.firstOrNull { it.name == "update" && it.parameterTypes.size == 1 }
+                    ?: throw NoSuchMethodException("update")
+                m.isAccessible = true
+                val r = m.invoke(null, page)
+                note("icons: IconGlass.update param=${m.parameterTypes[0].name} -> $r")
+            } catch (t: Throwable) {
+                note("icons: IconGlass.update failed: ${t}")
+                HookEnv.log("LauncherIcons update failed", t)
+            }
+            try {
+                val m = iconGlass.declaredMethods.firstOrNull { it.name == "ensure" && it.parameterTypes.size == 1 }
+                if (m != null) {
+                    m.isAccessible = true
+                    m.invoke(null, page)
+                }
+            } catch (t: Throwable) {
+                note("icons: IconGlass.ensure failed: ${t}")
+            }
+        }
         tint()
         // Force a draw pass so the module glass is painted even when XOS reports an unchanged tile (acc == sig),
         // which otherwise skips invalidate() and leaves the tile undrawn at rest.
