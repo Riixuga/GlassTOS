@@ -53,6 +53,7 @@ object MediaGlass {
 
     private val mediaPanels = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val seekBars = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+    private val loggedPanels = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun install(): Int {
@@ -66,6 +67,7 @@ object MediaGlass {
             mediaPanels.add(chain.thisObject)
             chain.thisObject.setExtra(MEDIA_ART_FIELD, hasArt)
             applyLegacyMediaGlass(chain.thisObject)
+            noteMediaPanel(chain.thisObject, hasArt)
         }
 
         // XOS draws its own liquid glass on the player inside dispatchDraw, and that glass is what still read as a
@@ -164,6 +166,20 @@ object MediaGlass {
             findSeekBar(group.getChildAt(index), depth + 1)?.let { return it }
         }
         return null
+    }
+
+    // Diagnostics: logged once per player so the hook report shows whether bindPlayer matched at all and which class
+    // draws the card, instead of guessing the XOS media panel from the AOSP names alone.
+    private fun noteMediaPanel(panel: Any, hasArt: Boolean) {
+        if (!loggedPanels.add(panel)) return
+        val holder = panel.field("mMediaViewHolder")
+        val player = holder?.field("player") ?: holder?.call("getPlayer")
+        val album = holder?.field("albumView") ?: holder?.call("getAlbumView")
+        HookEnv.log(
+            "MediaGlass: panel ${panel.javaClass.name}, hasArt=$hasArt, " +
+                "player=${(player as? View)?.javaClass?.name}, background=${(player as? View)?.background?.javaClass?.name}, " +
+                "album=${(album as? View)?.javaClass?.name}"
+        )
     }
 
     private fun mediaCornerRadius(vararg backgrounds: Drawable?): Float? {

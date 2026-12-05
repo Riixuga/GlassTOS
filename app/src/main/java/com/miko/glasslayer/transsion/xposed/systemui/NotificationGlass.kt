@@ -172,6 +172,7 @@ object NotificationGlass {
         }
         val drawableAlpha = (view.field("mDrawableAlpha") as? Number)?.toInt() ?: 255
         val row = view.parent as? View
+        if (row?.call("isSummaryWithChildren") == true) noteGroupClasses(row)
 
         val pinned = row?.call("isPinned") == true
         val onKeyguard = row?.field("mOnKeyguard") == true
@@ -250,14 +251,14 @@ object NotificationGlass {
                 // The tint belongs inside the glass shader: painting it as an opaque path on top washed the
                 // blur out completely on light notification surfaces, which is what made those rows look flat.
                 // It carries the row colour where there is one. Rows without a colour layer (system
-                // notifications such as the flashlight or the recorder, stacked children) get the light black
-                // wash instead, because their own fill is hidden below; keeping that fill was what made them
-                // read as a stock black card.
+                // notifications such as the flashlight or the recorder, stacked and expanded rows) only get a very
+                // light wash: the old black tint level read as a thick dark card.
                 val tintColor = rowTint(view)
-                val tint = withOpacity(
-                    tintColor ?: Color.BLACK,
-                    tintLevel * drawableAlpha / 255f * blackTintFactor(tintColor ?: Color.BLACK)
-                )
+                val tint = if (tintColor == null) {
+                    Color.argb(NOTIFICATION_DIM_ALPHA, 0, 0, 0)
+                } else {
+                    withOpacity(tintColor, tintLevel * drawableAlpha / 255f * blackTintFactor(tintColor))
+                }
                 ComposeLiquidGlass.drawView(
                     view,
                     canvas,
@@ -277,6 +278,8 @@ object NotificationGlass {
         }
 
         if (!drawn) {
+            // No backdrop frame at all yet (capture idle). The stock fill is restored so the row stays readable; a
+            // per-root miss is already covered by the last-frame fallback in ComposeLiquidGlass.frameFor.
             note("skip: ComposeLiquidGlass.drawView returned false on $surfaceKey")
             recordRowColor(row, view, drawableAlpha, 1f)
             restoreStock(view, background, colorLayer, drawableAlpha)
@@ -494,8 +497,26 @@ object NotificationGlass {
     }
 
     // Tuning: higher NOTIFICATION_DIM_STRENGTH (0..1) and NOTIFICATION_DIM_ALPHA (0..255) make the cards darker.
-    private const val NOTIFICATION_DIM_ALPHA = 64
-    private const val NOTIFICATION_DIM_STRENGTH = 0.25f
+    private const val NOTIFICATION_DIM_ALPHA = 24
+    private const val NOTIFICATION_DIM_STRENGTH = 0.12f
+
+    // XOS draws the group container and the "Silent" section with classes the AOSP names do not cover. The class
+    // names are logged once per view class here, so the next hook can be pointed at the real views instead of guessing.
+    private fun noteGroupClasses(row: View) {
+        val container = row.field("mChildrenContainer") as? View
+        note("group container: ${container?.javaClass?.name ?: "none"}, background: ${container?.background?.javaClass?.name ?: "none"}")
+        if (container is ViewGroup) {
+            for (index in 0 until container.childCount) {
+                val child = container.getChildAt(index) as? View ?: continue
+                val background = child.field("mBackgroundNormal") as? View
+                note(
+                    "group child $index: ${child.javaClass.simpleName}, background view: " +
+                        "${background?.javaClass?.simpleName ?: "none"}, drawable: " +
+                        "${(background?.field("mBackground") as? Drawable)?.javaClass?.simpleName ?: "none"}"
+                )
+            }
+        }
+    }
 
     // Near-black stock tints (flashlight, screen recording) are kept at BLACK_TINT_OPACITY so they do not stack
     // with the glass. Lighter tints are unchanged.

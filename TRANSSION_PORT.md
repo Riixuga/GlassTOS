@@ -203,6 +203,23 @@ Lockscreen clock blur now follows Glass Layer instead of the XOS constants.
   `NotificationGlass: XOS glassDrawable hidden while Glass Layer draws` on that row; if the media card is still
   black, check whether the lockscreen player is `MediaControlPanel` (the log line above) or a separate XOS view.
 
+## `1.3.0-transsion.15`
+
+The device log settled the lockscreen issue: `NotificationGlass: skip: ComposeLiquidGlass.drawView returned false
+on lockscreen_notifications`. The keyguard and the shade hand the top window over, so a row is drawn before its own
+root has a captured frame and `frameFor` returned null. It now falls back to the last accepted frame, so the glass is
+drawn from a slightly older wallpaper instead of failing and letting the stock dark glass come back.
+
+- Rows without a colour layer (flashlight/recorder, stacked and expanded rows) get a light 24-alpha wash instead of the
+  old black tint level, which read as a thick dark card.
+- The group container and child background classes are logged once each for a summary row (`NotificationGlass: group
+  container: ...`, `group child N: ...`), and the media panel logs its player/album/background classes once
+  (`MediaGlass: panel ...`). Those lines name the XOS views the "Silent" section header, the expanded mute prompt and
+  the lockscreen media player actually use, so the next hook can target them instead of guessing.
+- Still open (needs those log lines or a decompiled TranSystemUI): the dark "Silent" section header and the
+  expanded "Mute ... notifications?" panel, and whether the lockscreen media player is `MediaControlPanel` or a
+  separate XOS view.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,

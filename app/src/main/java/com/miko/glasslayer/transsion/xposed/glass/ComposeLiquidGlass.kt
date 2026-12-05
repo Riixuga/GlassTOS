@@ -806,9 +806,12 @@ object ComposeLiquidGlass : BackdropClient {
         frame.copy(blurred = null)
     }
 
+    // A row can be drawn before the root it belongs to has produced a frame: the keyguard and the shade hand the top
+    // window over while the lockscreen is shown, which the log showed as `drawView returned false` and the stock dark
+    // glass coming back. The last accepted frame is used instead of failing the draw.
     private fun frameFor(surface: GlassSurface): BackdropFrame? {
         val root = surface.root?.get() ?: return frame
-        return frames[root]
+        return frames[root] ?: frame
     }
 
     private fun isLive(surface: GlassSurface, now: Long): Boolean =
