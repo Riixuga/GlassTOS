@@ -164,6 +164,12 @@ object BackdropCapture {
         }
         if (crop.isEmpty) return
         crop.inset(-CAPTURE_MARGIN, -CAPTURE_MARGIN)
+        if (!fullDisplay) {
+            // A cropped frame is a real source crop for the capture: past the display edge it is either rejected or
+            // filled with black, so the union is clamped to the display. Full-display captures ignore the crop.
+            ScreenCaptureBridge.displayBounds(displayId)?.let { crop.intersect(it) }
+            if (crop.isEmpty) return
+        }
         if (crop.left < 0) crop.left = 0
         if (crop.top < 0) crop.top = 0
 

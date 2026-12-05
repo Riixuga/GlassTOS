@@ -16,6 +16,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.view.Choreographer
 import android.view.View
 import com.miko.glasslayer.transsion.data.source.PrefKeys
 import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
@@ -338,6 +339,13 @@ internal object FolderGlassShape {
     private val bounds = Rect()
     private val box = RectF()
     private val next = RectF()
+
+    // At-rest repaint. A tile that is not animating is not redrawn by the launcher, so the module glass stayed on
+    // screen only while something else moved (recents opening or closing, a page scroll) and the stock XOS blur was
+    // back once the home screen settled. Icon tiles had the same problem and solved it with their own frame loop;
+    // folder tiles do the same: invalidate each tracked tile and reassert the stock blur switch-off every frame.
+    private val tiles = WeakHashMap<View, Boolean>()
+    private var frameCallback: Choreographer.FrameCallback? = null
     private val measure = PathMeasure()
     private val fitMatrix = Matrix()
     private val point = FloatArray(2)
@@ -361,6 +369,7 @@ internal object FolderGlassShape {
         val height = view.height
         if (width < 4 || height < 4) return null
         val state = states.getOrPut(view) { ShapeState() }
+        track(view)
         val background = view.field("mBackground")
         val rect = state.rect
 
@@ -545,6 +554,44 @@ internal object FolderGlassShape {
         state.shape.set(clip)
         state.shape.offset(bestDx, bestDy)
         return true
+    }
+
+    private fun track(view: View) {
+        if (tiles.put(view, true) == null) startFrameLoop()
+    }
+
+    private fun startFrameLoop() {
+        if (frameCallback != null) return
+        val callback = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (!LauncherShapes.active || !GlassConfig.launcherFolder) {
+                    stopFrameLoop()
+                    return
+                }
+                var live = false
+                tiles.keys.toList().forEach { tile ->
+                    if (!tile.isAttachedToWindow || !tile.isShown) return@forEach
+                    live = true
+                    LauncherGlass.disableStockBlur(tile)
+                    tile.invalidate()
+                }
+                if (!live) {
+                    stopFrameLoop()
+                    return
+                }
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+        frameCallback = callback
+        Choreographer.getInstance().postFrameCallback(callback)
+    }
+
+    private fun stopFrameLoop() {
+        frameCallback?.let { Choreographer.getInstance().removeFrameCallback(it) }
+        frameCallback = null
+        // The tile only registers again when it draws, which is exactly when the loop has to run again (the folder
+        // glass was switched off and back on, or the tile is reused by another page).
+        tiles.clear()
     }
 
     fun body(view: View, canvas: Canvas): Boolean {

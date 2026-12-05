@@ -126,8 +126,13 @@ object ComposeLiquidGlass : BackdropClient {
     override val preferredBlur: Float
         get() = blurHint
 
+    // The launcher (excludeOwnWindows) draws glass on a handful of small tiles, so its backdrop is captured as the
+    // union of those tile rects instead of the whole display. BackdropCapture unions the rect of every drawView call
+    // and crops the capture to that plus a margin; the renderer maps a cropped frame through frame.screenRect, which
+    // is the same path SystemUI glass already uses. Capturing and blurring a full 1080x2400 frame per frame was the
+    // bulk of the cost behind the glass folder slowdown.
     override val wantsFullDisplay: Boolean
-        get() = !ambientCapture
+        get() = !ambientCapture && !excludeOwnWindows
 
     @Volatile
     private var displayRefreshRate = DEFAULT_REFRESH_RATE

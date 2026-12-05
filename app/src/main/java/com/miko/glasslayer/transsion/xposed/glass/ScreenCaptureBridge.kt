@@ -163,7 +163,8 @@ object ScreenCaptureBridge {
         if (exclude.isNotEmpty()) call("setExcludeLayers", exclude)
     }
 
-    private fun displayBounds(displayId: Int): Rect? {
+    // Screen-space bounds of the display, used to keep a cropped capture inside it.
+    internal fun displayBounds(displayId: Int): Rect? {
         val display = HookEnv.findClass(DISPLAY_MANAGER_GLOBAL)
             .callStatic("getInstance")
             ?.call("getRealDisplay", displayId) as? Display ?: return null
