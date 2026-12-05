@@ -1,10 +1,13 @@
 package com.miko.glasslayer.transsion.xposed.launcher
 
+import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Region
+import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -20,12 +23,14 @@ import com.miko.glasslayer.transsion.xposed.systemui.GlassConfig
 import com.miko.glasslayer.transsion.xposed.systemui.SurfaceStyle
 import com.miko.glasslayer.transsion.data.source.PrefKeys
 import io.github.libxposed.api.XposedInterface.Chain
+import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 // XOS ships its own per-icon glass in the launcher dex, but nothing starts it: the applib IconGlass,
@@ -153,6 +158,11 @@ object LauncherIcons {
 
     // Stops and removes the tiles when the page is switched off, and re-attaches them when it comes back.
     fun refresh() {
+        // The icon shape can be changed in the launcher settings: look it up again.
+        shapes.clear()
+        shapeResolved = false
+        iconShape = null
+        iconShapeGetter = null
         val attached = synchronized(pages) { pages.keys.toList() }
         attached.forEach { page ->
             if (GlassConfig.launcherIconsActive) attach(page) else detach(page)
@@ -199,6 +209,18 @@ object LauncherIcons {
     private val tileRects = ArrayList<RectF>()
     private val captureBounds = Rect()
     private var containerMethod: Method? = null
+
+    // IconShape outline per tile side (px), the IconShape instance and its getShape() accessor.
+    private class TileShape(val path: Path, val radius: Float)
+
+    private val shapes = ConcurrentHashMap<Int, TileShape>()
+    private var shapeResolved = false
+    private var iconShape: Any? = null
+    private var iconShapeGetter: Method? = null
+
+    // FastBitmapDrawable.mScale of the icon drawable class seen last.
+    private var scaleFieldType: Class<*>? = null
+    private var scaleField: Field? = null
 
     private fun onIconGlassDraw(chain: Chain): Any? {
         val view = chain.thisObject as? View ?: return chain.proceed()
@@ -277,8 +299,9 @@ object LauncherIcons {
 
     // The page tile is one view as big as the whole CellLayout. Handing that to the glass shader as ONE box is why
     // the icons at rest only got a flat blur: refraction, rim and sheen are measured against the box edge, which
-    // here is the screen edge, not the icon. So every icon gets its own glass box (the same rect and radius that
-    // IconGlass.addTile puts into the path), exactly like the dragged icon, which is why that one looked right.
+    // here is the screen edge, not the icon. So every icon gets its own glass box, exactly like the dragged icon,
+    // which is why that one looked right. Each box follows the icon's real outline (the launcher's IconShape) and
+    // its press scale, because the icon bitmap carries its own plate and that plate shrinks when pressed.
     private fun drawTiles(view: View, canvas: Canvas, surface: SurfaceStyle, alpha: Int): Boolean {
         val page = view.parent as? ViewGroup ?: return false
         val count = collectTiles(page)
@@ -304,7 +327,7 @@ object LauncherIcons {
         var any = false
         for (index in 0 until count) {
             val rect = tileRects[index]
-            val radius = rect.width() * RADIUS_FRACTION
+            val tile = shapeFor(view.context, min(rect.width(), rect.height()))
             val live = ComposeLiquidGlass.drawView(
                 view,
                 canvas,
@@ -312,18 +335,22 @@ object LauncherIcons {
                 rect.top,
                 rect.width(),
                 rect.height(),
-                FloatArray(8) { radius },
+                FloatArray(8) { tile.radius },
                 surface.blurRadiusPx,
                 Color.TRANSPARENT,
                 surface.style,
                 key = TILE_KEY + index,
+                shape = tile.path,
                 captureBounds = captureBounds
             )
             if (live) {
                 any = true
                 if (alpha > 0) {
                     tintPaint.color = Color.argb(alpha, WHITE, WHITE, WHITE)
-                    canvas.drawRoundRect(rect, radius, radius, tintPaint)
+                    val saved = canvas.save()
+                    canvas.translate(rect.left, rect.top)
+                    canvas.drawPath(tile.path, tintPaint)
+                    canvas.restoreToCount(saved)
                 }
             }
         }
@@ -331,7 +358,9 @@ object LauncherIcons {
     }
 
     // Same rule as IconGlass.addTile: visible, alpha >= 0.1, a BubbleTextView whose top compound drawable has a
-    // size. The tile is that drawable's bounds, centred horizontally in the cell, in CellLayout coordinates.
+    // size. The position is where TextView.onDraw puts that drawable (centred in the space left by the compound
+    // paddings, below the top padding), then the tile is scaled about the drawable's centre by the same scale
+    // FastBitmapDrawable.draw applies, so the glass shrinks together with the icon when it is pressed.
     private fun collectTiles(page: ViewGroup): Int {
         val container = containerOf(page) ?: return 0
         var count = 0
@@ -345,13 +374,148 @@ object LauncherIcons {
             val w = bounds.width()
             val h = bounds.height()
             if (w <= 0 || h <= 0) continue
-            val x = container.left + child.left + (child.width - w) / 2 + child.translationX
-            val y = container.top + child.top + child.paddingTop + child.translationY
+            val space = child.width - child.compoundPaddingLeft - child.compoundPaddingRight
+            val x = container.left + child.left + child.compoundPaddingLeft + (space - w) / 2 + bounds.left +
+                child.translationX
+            val y = container.top + child.top + child.paddingTop + bounds.top + child.translationY
+            val scale = scaleOf(icon)
+            val halfW = w * scale / 2f
+            val halfH = h * scale / 2f
+            val cx = x + w / 2f
+            val cy = y + h / 2f
             while (tileRects.size <= count) tileRects.add(RectF())
-            tileRects[count].set(x, y, x + w, y + h)
+            tileRects[count].set(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
             count++
         }
         return count
+    }
+
+    // FastBitmapDrawable.draw scales the icon (and its baked-in plate) about the bounds' centre by mScale, which the
+    // press animation drives. Read the same field so the tile follows. 1 when the drawable has no such field.
+    private fun scaleOf(icon: Drawable): Float {
+        val type = icon.javaClass
+        if (scaleFieldType !== type) {
+            scaleFieldType = type
+            scaleField = findScaleField(type)
+            note("icons: icon scale field ${if (scaleField == null) "MISSING" else "found"} in ${type.name}")
+        }
+        val field = scaleField ?: return 1f
+        val value = try {
+            field.getFloat(icon)
+        } catch (_: Throwable) {
+            1f
+        }
+        return if (value.isFinite() && value > MIN_SCALE && value < MAX_SCALE) value else 1f
+    }
+
+    private fun findScaleField(type: Class<*>): Field? {
+        var current: Class<*>? = type
+        while (current != null && !current.name.startsWith("android.")) {
+            try {
+                val field = current.getDeclaredField("mScale")
+                if (field.type == Float::class.javaPrimitiveType) {
+                    field.isAccessible = true
+                    return field
+                }
+            } catch (_: NoSuchFieldException) {
+                // keep walking up
+            }
+            current = current.superclass
+        }
+        return null
+    }
+
+    // The outline of one icon tile of the given side (px), local to its own top-left, plus the corner radius of the
+    // rounded box that has the same outline at 45 degrees (what the glass shader measures refraction against).
+    // The outline is the launcher's IconShape (the mask its icon plates are cut with); the old fixed 0.175 rounded
+    // rect is only the fallback when IconShape cannot be read.
+    private fun shapeFor(context: Context, side: Float): TileShape {
+        val key = side.roundToInt().coerceAtLeast(1)
+        shapes[key]?.let { return it }
+        if (shapes.size >= MAX_SHAPES) shapes.clear()
+        val size = key.toFloat()
+        val path = Path()
+        var source = "fallback"
+        if (buildIconShape(context, size, path)) {
+            source = "IconShape"
+        } else {
+            path.rewind()
+            val r = size * RADIUS_FRACTION
+            path.addRoundRect(0f, 0f, size, size, r, r, Path.Direction.CW)
+        }
+        val measured = cornerRadius(path, key)
+        val radius = if (measured > 0f) measured else size * RADIUS_FRACTION
+        val tile = TileShape(path, radius.coerceIn(size * MIN_RADIUS_FRACTION, size / 2f))
+        shapes[key] = tile
+        note("icons: tile shape source=$source radius=${(tile.radius / size * 100f).roundToInt()}% of side")
+        return tile
+    }
+
+    private fun buildIconShape(context: Context, size: Float, out: Path): Boolean {
+        if (!shapeResolved) {
+            shapeResolved = true
+            try {
+                val shapeClass = HookEnv.findClass("com.android.launcher3.graphics.IconShape")
+                val holder = shapeClass?.getDeclaredField("INSTANCE")?.apply { isAccessible = true }?.get(null)
+                val getter = holder?.javaClass?.methods?.firstOrNull { m ->
+                    m.name == "get" && m.parameterTypes.size == 1 &&
+                        Context::class.java.isAssignableFrom(m.parameterTypes[0])
+                }
+                val instance = if (holder != null && getter != null) getter.invoke(holder, context) else null
+                if (instance != null) {
+                    iconShape = instance
+                    iconShapeGetter = instance.javaClass.getMethod("getShape").apply { isAccessible = true }
+                } else {
+                    note("icons: IconShape instance not available")
+                }
+            } catch (t: Throwable) {
+                note("icons: IconShape lookup failed: $t")
+            }
+        }
+        val instance = iconShape ?: return false
+        val getter = iconShapeGetter ?: return false
+        return try {
+            val delegate = getter.invoke(instance) ?: return false
+            val add = delegate.javaClass.methods.firstOrNull { it.name == "addToPath" && it.parameterTypes.size == 4 }
+                ?: return false
+            add.isAccessible = true
+            // ShapeDelegate.addToPath(offsetX, offsetY, radius, path): a shape inscribed in a square of 2 * radius.
+            val numbers = floatArrayOf(0f, 0f, size / 2f)
+            var next = 0
+            val args = arrayOfNulls<Any>(add.parameterTypes.size)
+            for (position in add.parameterTypes.indices) {
+                if (add.parameterTypes[position] == Path::class.java) {
+                    args[position] = out
+                } else {
+                    args[position] = numbers[next.coerceAtMost(numbers.size - 1)]
+                    next++
+                }
+            }
+            add.invoke(delegate, *args)
+            !out.isEmpty
+        } catch (t: Throwable) {
+            note("icons: IconShape.addToPath failed: $t")
+            false
+        }
+    }
+
+    // Distance from the corner to the outline along the 45 degree diagonal, turned into the radius of a rounded
+    // corner that crosses the diagonal at the same point (a rounded corner of radius r does so at r * 0.2929).
+    private fun cornerRadius(path: Path, side: Int): Float {
+        return try {
+            val region = Region()
+            if (!region.setPath(path, Region(0, 0, side, side))) return 0f
+            var low = 0f
+            var high = side / 2f
+            repeat(12) {
+                val mid = (low + high) / 2f
+                val point = mid.roundToInt()
+                if (region.contains(point, point)) high = mid else low = mid
+            }
+            high / DIAGONAL_INSET
+        } catch (_: Throwable) {
+            0f
+        }
     }
 
     private fun isBubble(type: Class<*>): Boolean {
@@ -414,6 +578,15 @@ private const val MIN_ALPHA = 0.1f
 // Each tile gets its own glass renderer, keyed from here; a page holds at most this many icons.
 private const val TILE_KEY = 0x1C0A0000
 private const val MAX_TILES = 40
+private const val MAX_SHAPES = 96
+
+// Press scale bounds that are believable (FastBitmapDrawable presses to ~0.92); anything else is ignored.
+private const val MIN_SCALE = 0.2f
+private const val MAX_SCALE = 3f
+
+// A rounded corner of radius r crosses the 45 degree diagonal at r * (1 - 1/sqrt(2)) from the corner.
+private const val DIAGONAL_INSET = 0.29289322f
+private const val MIN_RADIUS_FRACTION = 0.05f
 private const val OPAQUE = 255
 private const val WHITE = 255
 
