@@ -95,7 +95,34 @@ object LauncherIcons {
             null
         }
         if (viewOnLayout != null && viewOnLayout.intercept { chain -> onViewLayout(chain) } != null) hooks++
+        // Also hook the public View.layout(int,int,int,int): more likely to be interceptable than protected onLayout.
+        val viewLayout = try {
+            View::class.java.getDeclaredMethod(
+                "layout",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            )
+        } catch (_: Throwable) {
+            null
+        }
+        if (viewLayout != null && viewLayout.intercept { chain -> onViewLayoutPublic(chain) } != null) hooks++
         return hooks
+    }
+
+    private fun onViewLayoutPublic(chain: Chain): Any? {
+        val result = chain.proceed()
+        val view = chain.thisObject as? View ?: return result
+        if (!view.javaClass.name.contains("CellLayout")) return result
+        if (view.javaClass.name.contains("Hotseat")) return result
+        if (!GlassConfig.launcherIconsActive) {
+            detach(view as? ViewGroup ?: return result)
+            return result
+        }
+        note("icons: onViewLayoutPublic ${view.javaClass.name} ${view.width}x${view.height}")
+        attach(view as? ViewGroup ?: return result)
+        return result
     }
 
     private fun onViewLayout(chain: Chain): Any? {
