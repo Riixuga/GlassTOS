@@ -6,6 +6,7 @@ import android.view.View
 import com.miko.glasslayer.transsion.data.source.PrefKeys
 import com.miko.glasslayer.transsion.xposed.hook.Guard
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
+import com.miko.glasslayer.transsion.xposed.hook.hookAll
 import com.miko.glasslayer.transsion.xposed.hook.intercept
 import com.miko.glasslayer.transsion.xposed.systemui.GlassConfig
 import com.miko.glasslayer.transsion.xposed.systemui.ViewGlassUnderlay
@@ -14,10 +15,14 @@ object IosLockGlass {
 
     private const val PILL_VIEW = "com.miko.ioslock.ui.PillView"
 
+    @Volatile
+    private var noted = false
+
     private fun isPill(view: View?): Boolean {
         val name = view?.javaClass?.name ?: return false
         return name == PILL_VIEW || name.endsWith(".PillView") || name.endsWith("PillView")
     }
+
 
     private fun pillShape(view: View): GradientDrawable {
         val half = (view.height.takeIf { it > 0 } ?: view.width.takeIf { it > 0 } ?: 1).toFloat() / 2f
@@ -38,6 +43,13 @@ object IosLockGlass {
             tintInGlass = true,
             source = { pillShape(it) }
         )
+        if (!noted) {
+            noted = true
+            HookEnv.log(
+                "IosLockGlass: pill glass attached (pill=${GlassConfig.lockscreenPill}, " +
+                    "active=${GlassConfig.lockscreenPillActive}, glass=${GlassConfig.isActive})"
+            )
+        }
     }
 
     fun install(): Int {
@@ -80,6 +92,19 @@ object IosLockGlass {
             }
             hooks++
         } catch (_: Throwable) {
+        }
+
+        // The pill class is hooked directly as well: a PillView that overrides onAttachedToWindow without
+        // calling super never reaches the View hook above.
+        HookEnv.findClass(PILL_VIEW)?.let { pillClass ->
+            hooks += pillClass.hookAll("onAttachedToWindow") { chain ->
+                val result = chain.proceed()
+                val view = chain.thisObject as? View
+                if (view != null && isPill(view) && GlassConfig.lockscreenPill) {
+                    Guard.run("IosLockGlass.pill", Unit) { attachGlass(view) }
+                }
+                result
+            }
         }
 
         // Re-apply on every draw: IOSLock may re-run ensurePillBlur/updatePill.

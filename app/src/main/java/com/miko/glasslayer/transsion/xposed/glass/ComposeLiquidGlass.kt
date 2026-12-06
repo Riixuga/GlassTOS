@@ -166,8 +166,12 @@ object ComposeLiquidGlass : BackdropClient {
             else -> displayRefreshRate
         }
 
+    // Only the backdrop capture is required: drawView is a plain View path (it draws into the view's own canvas and
+    // reads its position with getLocationOnScreen). The Compose layout classes are needed by the DrawScope entries only,
+    // and those already bail out through localToScreen on their own. Tying this to Compose switched every View surface
+    // off in an app that does not ship Compose (the iOS lock screen's notification pill), which never got its glass.
     val isAvailable: Boolean
-        get() = BackdropCapture.isAvailable && localToScreen != null
+        get() = BackdropCapture.isAvailable
 
     private val light = FloatArray(2)
 

@@ -350,6 +350,20 @@ Lockscreen notifications and their expand pill came back.
 - Not verified on a device (no Android SDK here, only a `kotlinc` syntax pass). Check the log for
   `NotificationGlass: onDraw reached on ...` and `KeyguardFocus: state=1 lockscreen-only=true`.
 
+## `1.3.0-transsion.21`
+
+The lockscreen notification pill keeps its glass in an app without Compose.
+
+- `ComposeLiquidGlass.isAvailable` also required a Compose class (`LayoutCoordinates.localToScreen`), so
+  `GlassConfig.isActive` stayed false in an app that does not ship Compose - the iOS lock screen's `PillView`.
+  `drawView` is a plain View path (`getLocationOnScreen`), so only the backdrop capture is required now; the
+  DrawScope entries still bail out through `localToScreen` themselves. The launcher already avoided this property
+  for the same reason (`LauncherShapes.active`).
+- `IosLockGlass` hooks `PillView.onAttachedToWindow` directly when the class is found, for a `PillView` that
+  overrides it without calling `super`, and logs `IosLockGlass: pill glass attached (...)` once.
+- Not verified on a device. Check the log for `IOSLock IosLockGlass: N hooks` (a `0` means the `View` hooks
+  did not match) and `IosLockGlass: pill glass attached`, then for `ComposeLiquidGlass: ...` draws.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,
