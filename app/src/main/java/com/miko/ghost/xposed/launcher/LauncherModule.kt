@@ -19,9 +19,7 @@ object LauncherModule {
 
     val PACKAGES = setOf(
         "com.transsion.launcher3",
-        "com.android.launcher3",
-        "com.transsion.livewallpaper.page",
-        "com.transsion.livewallpaper.custompictorial"
+        "com.android.launcher3"
     )
 
     private val started = AtomicBoolean(false)

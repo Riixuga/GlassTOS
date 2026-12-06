@@ -5,7 +5,7 @@ import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.prefs.ModulePrefs
 import com.miko.ghost.xposed.systemui.ButtonGlass
 import com.miko.ghost.xposed.systemui.GlassConfig
-import com.miko.ghost.xposed.systemui.InstallerDialogGlass
+
 import com.miko.ghost.xposed.systemui.KeyboardGlass
 import com.miko.ghost.xposed.systemui.SettingsCardGlass
 import com.miko.ghost.xposed.systemui.SliderGlass
@@ -17,8 +17,6 @@ object AppModule {
 
     val PACKAGES = setOf(
         "com.android.settings",
-        "com.google.android.packageinstaller",
-        "com.android.packageinstaller",
         "com.google.android.inputmethod.latin"
     )
 
@@ -30,7 +28,6 @@ object AppModule {
         "SliderGlass" to SliderGlass::install,
         "ButtonGlass" to ButtonGlass::install,
         "SettingsCardGlass" to SettingsCardGlass::install,
-        "InstallerDialogGlass" to InstallerDialogGlass::install,
         "KeyboardGlass" to KeyboardGlass::install
     )
 
@@ -47,7 +44,6 @@ object AppModule {
                 SliderGlass.refresh()
                 ButtonGlass.refresh()
                 SettingsCardGlass.refresh()
-                InstallerDialogGlass.refresh()
                 KeyboardGlass.refresh()
                 ViewGlassUnderlay.refresh()
             } catch (throwable: Throwable) {

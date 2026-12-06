@@ -11,13 +11,9 @@
     <queries>
         <package android:name="com.android.systemui" />
         <package android:name="com.android.settings" />
-        <package android:name="com.google.android.packageinstaller" />
-        <package android:name="com.android.packageinstaller" />
         <package android:name="com.google.android.inputmethod.latin" />
         <package android:name="com.transsion.launcher3" />
         <package android:name="com.android.launcher3" />
-        <package android:name="com.transsion.livewallpaper.page" />
-        <package android:name="com.transsion.livewallpaper.custompictorial" />
     </queries>
 
     <application
