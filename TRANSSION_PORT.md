@@ -1,6 +1,6 @@
 # Glass Layer Transsion: port notes
 
-Package / applicationId: `com.miko.glasslayer.transsion`. Hook entry point: `...xposed.ModuleMain` (libxposed API 101+, scope: SystemUI).
+Package / applicationId: `com.miko.ghost`. Hook entry point: `...xposed.ModuleMain` (libxposed API 101+, scope: SystemUI).
 
 The module degrades gracefully: when a hook target does not exist on the device, that installer reports
 "no hooks matched" and stays inactive instead of crashing. Open the app, go to Status, request a hook report

@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Glass Layer Transsion"
+rootProject.name = "Ghost"
 include(":app")

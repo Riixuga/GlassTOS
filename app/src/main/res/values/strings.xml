@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Glass Layer Transsion</string>
+    <string name="app_name">Ghost</string>
     <string name="xposed_description">Liquid glass for quick settings, notifications and lockscreen</string>
 
     <string name="action_back">Back</string>

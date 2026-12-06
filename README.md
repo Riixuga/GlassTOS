@@ -2,7 +2,7 @@
   <img src="assets/banner.png" alt="Glass Layer" width="100%">
 </p>
 
-# Glass Layer Transsion
+# Ghost
 
 > Fork of [GlassLayer](https://github.com/Mahmud0808/GlassLayer) by Mahmud0808 (GPL-3.0), adapted for Transsion XOS SystemUI (TranSystemUI). See [TRANSSION_PORT.md](TRANSSION_PORT.md) for what is ported and what still needs work.
 

@@ -9,17 +9,17 @@ plugins {
 }
 
 android {
-    namespace = "com.miko.glasslayer.transsion"
+    namespace = "com.miko.ghost"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.miko.glasslayer.transsion"
+        applicationId = "com.miko.ghost"
         minSdk = 36
         targetSdk = 37
-        versionCode = 16
-        versionName = "1.3.0-transsion.19"
+        versionCode = 17
+        versionName = "1.19.beta"
     }
 
     val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -84,7 +84,7 @@ androidComponents {
     onVariants { variant ->
         variant.outputs.forEach { output ->
             if (output is VariantOutputImpl) {
-                output.outputFileName = "GlassLayerTranssion ${android.defaultConfig.versionName}.apk"
+                output.outputFileName = "Ghost ${android.defaultConfig.versionName}.apk"
             }
         }
     }

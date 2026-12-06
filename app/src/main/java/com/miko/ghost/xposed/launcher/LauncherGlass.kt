@@ -1,0 +1,519 @@
+package com.miko.ghost.xposed.launcher
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.os.SystemClock
+import android.view.View
+import com.miko.ghost.xposed.glass.ComposeLiquidGlass
+import com.miko.ghost.xposed.hook.Guard
+import com.miko.ghost.xposed.hook.HookEnv
+import com.miko.ghost.xposed.hook.call
+import com.miko.ghost.xposed.hook.callStatic
+import com.miko.ghost.xposed.hook.field
+import com.miko.ghost.xposed.hook.hookAll
+import com.miko.ghost.xposed.hook.intercept
+import com.miko.ghost.xposed.hook.proceedWithArgs
+import com.miko.ghost.xposed.systemui.GlassConfig
+import com.miko.ghost.xposed.systemui.ViewGlassUnderlay
+import io.github.libxposed.api.XposedInterface.Chain
+import java.lang.ref.Reference
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.util.Collections
+import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
+
+// Hooks that swap the launcher's own dock pill and folder tiles for the glass shapes in LauncherShapes.
+//
+// Dock (com.android.launcher3.TrHotseat and helpers)
+//   1. TrHotseatBackgroundHelper.drawRoundRect  records the pill geometry, draws the body (when there is no
+//      overlay) and skips the stock fillPaint + borderPaint.
+//   2. SmoothRoundWidgetLayout.draw              the pill the phone really shows (mHotseatBgOverlay): body drawn
+//      from the overlay's own canvas, stock blur switched off, stock draw skipped. Hotseat children only.
+//   3. TrHotseat.onDraw (after)                  fallback body for builds with neither overlay nor helper.
+//   4. TrHotseat.dispatchDraw (after)            edge pass over the icons, from the recorded geometry.
+//   5. blur guard                                XOS switches its union blur (a stock capsule) back on whenever the
+//                                                launcher settles on the home page, so the switch-off is repeated
+//                                                while the dock draws and the enable calls are vetoed for dock views.
+//
+// Folder tile (com.android.launcher3.folder.TrFolderIcon / FolderIcon)
+//   1. drawBackground                            body on the tile bounds / IconShape clip, stock shape skipped.
+//   2. TrFolderIcon.isUnionEnable                forced to false so XOS never builds its union blur child.
+//   3. dispatchDraw (after)                      edge pass over the tile.
+//
+// Every stock skip is conditional on LauncherShapes.active (module on, live glass on) and LauncherShapes.stock.
+object LauncherGlass {
+
+    private const val DOCK_HELPER = "com.android.launcher3.TrHotseatBackgroundHelper"
+    private const val HOTSEAT = "com.android.launcher3.TrHotseat"
+    private const val FOLDER = "com.android.launcher3.folder.Folder"
+    private const val FOLDER_ICON = "com.android.launcher3.folder.FolderIcon"
+    private const val FOLDER_ICON_XOS = "com.android.launcher3.folder.TrFolderIcon"
+    private const val OVERLAY_LAYOUT = "com.transsion.launcher3.widgets.view.SmoothRoundWidgetLayout"
+    private const val BLUR_HELPER = "com.transsion.launcher3.gaussian.TrUnionGaussianBlurHelper"
+    private const val ROOT_VIEW = "com.android.launcher3.LauncherRootView"
+    private const val UNION_PROXY = "com.transsion.hubsdk.api.view.TranUnionRenderEffectProxy"
+    private const val DOCK_OVERLAY_TAG = "dock_blur_overlay"
+    private const val TAG_BLUR_GUARD = "LauncherGlass.blurGuard"
+
+    // Outer guards of the body passes. The inner drawView guards use the tags in DockGlassShape / FolderGlassShape.
+    // When an outer guard trips, the stock drawing is handed back instead of leaving the dock or tile empty.
+    private const val TAG_DOCK_BODY = "LauncherGlass.dock.body"
+    private const val TAG_DOCK_EDGE = "LauncherGlass.dock.edge"
+    private const val TAG_FOLDER_BODY = "LauncherGlass.folder.body"
+    private const val TAG_HOTSEAT = "LauncherGlass.hotseat"
+    private const val TAG_BLUR = "LauncherGlass.blur"
+    private const val TAG_PANEL = "LauncherGlass.panel"
+    private const val TAG_SHADE = "LauncherGlass.shade"
+
+    private const val OPAQUE = 255
+
+    // The stock blur is switched off again at most this often per view while the view keeps drawing.
+    private const val BLUR_REASSERT_MS = 250L
+
+    private val logged = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+    // When the stock blur switch-off last ran for a view (uptimeMillis). UI thread only.
+    private val blurOffAt = WeakHashMap<View, Long>()
+
+    // Union render effect proxies: true = owned by a dock view. Shared with hook threads, so guarded.
+    private val dockProxies = WeakHashMap<Any, Boolean>()
+
+    fun install(): Int = installDockHelper() + installDockOverlay() + installHotseatBody() + installHotseatEdge() +
+        installFolderBackground() + installUnionOff() + installFolderEdge() + installFolderPanel() +
+        installShadeDim() + installBlurGuard() + installOverlayInit()
+
+    // Declared on the class itself or on a non-framework superclass, so a missing override never turns into a
+    // hook on View.draw / ViewGroup.dispatchDraw (which would run for every view in the process).
+    private fun Class<*>.declaredIn(name: String, params: Int): Method? {
+        var current: Class<*>? = this
+        while (current != null && !current.name.startsWith("android.") && !current.name.startsWith("java.")) {
+            current.declaredMethods.firstOrNull { it.name == name && it.parameterTypes.size == params }?.let {
+                it.isAccessible = true
+                return it
+            }
+            current = current.superclass
+        }
+        return null
+    }
+
+    private fun hook(method: Method?, hooker: (Chain) -> Any?): Int =
+        if (method != null && method.intercept(hooker) != null) 1 else 0
+
+    // ----- dock ---------------------------------------------------------------------------------------------
+
+    // The 4-argument overload is the one TrHotseat.onDraw calls, but every drawRoundRect(Canvas, ...) on the helper
+    // paints the same stock pill (fill + border), so they are all replaced. The per-frame serial in the shape state
+    // keeps two overloads that call each other from painting the glass twice.
+    private fun installDockHelper(): Int {
+        val helper = HookEnv.findClass(DOCK_HELPER) ?: return 0
+        val methods = (
+            listOfNotNull(helper.declaredIn("drawRoundRect", 4)) +
+                helper.declaredMethods.filter {
+                    it.name == "drawRoundRect" && it.parameterTypes.firstOrNull() == Canvas::class.java
+                }.onEach { it.isAccessible = true }
+            ).distinct()
+        note("dock: drawRoundRect hooks=${methods.size} params=${methods.map { it.parameterTypes.size }}")
+        return methods.sumOf { method -> hook(method) { dockHelperDraw(it) } }
+    }
+
+    private fun dockHelperDraw(chain: Chain): Any? {
+        if (!LauncherShapes.active || !GlassConfig.launcherDock) return chain.proceed()
+        val helper = chain.thisObject
+        val canvas = chain.args.getOrNull(0) as? Canvas ?: return chain.proceed()
+        val hotseat = helper.field("hotSeat") as? View ?: return chain.proceed()
+        val rect = helper.field("rectF") as? RectF ?: return chain.proceed()
+        if (rect.isEmpty) return chain.proceed()
+        val stockRadius = (helper.call("getThirdRadius") as? Number)?.toFloat()
+        val radius = DockGlassShape.radius(hotseat, rect, stockRadius)
+        if (DockGlassShape.hasOverlay(hotseat)) {
+            // The overlay draws the body; the helper only supplies geometry for the edge pass.
+            DockGlassShape.record(hotseat, rect.left, rect.top, rect.right, rect.bottom, radius)
+            disableStockBlur(hotseat)
+        } else {
+            val drawn = Guard.run(TAG_DOCK_BODY, false) {
+                if (!DockGlassShape.bodyDrawnThisFrame(hotseat)) {
+                    DockGlassShape.bodyOnHelper(hotseat, canvas, rect, stockRadius)
+                }
+                true
+            }
+            if (drawn) disableStockBlur(hotseat)
+            if (!drawn) return chain.proceed()
+            note("dock: glass body drawn from the helper")
+        }
+        // Stock pill = fillPaint + borderPaint inside this call.
+        return if (LauncherShapes.stock) chain.proceed() else null
+    }
+
+    private fun installDockOverlay(): Int =
+        hook(HookEnv.findClass(OVERLAY_LAYOUT)?.declaredIn("draw", 1)) { overlayDraw(it) }
+
+    private fun overlayDraw(chain: Chain): Any? {
+        val view = chain.thisObject as? View ?: return chain.proceed()
+        // Only SmoothRoundWidgetLayout instances; other widgets keep their stock look.
+        if (!view.javaClass.name.contains("SmoothRoundWidgetLayout")) return chain.proceed()
+        val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
+        if (!LauncherShapes.active || !GlassConfig.launcherDock) {
+            // The dock was kept alive while the glass was on. Without clearing it the launcher keeps repainting the
+            // overlay (and capturing the display) at full rate for a pill that is no longer glass.
+            ComposeLiquidGlass.keepAlive(view, false)
+            return chain.proceed()
+        }
+        val hotseat = DockGlassShape.hotseatOf(view) ?: run {
+            note("dock: overlay outside a hotseat (parent=${view.parent?.javaClass?.name}), stock kept")
+            return chain.proceed()
+        }
+        if (view.width < 8 || view.height < 8) return chain.proceed()
+        val stockRadius = (view.field("mCornerRadius") as? Number)?.toFloat()
+        val drawn = Guard.run(TAG_DOCK_BODY, false) {
+            DockGlassShape.bodyOnOverlay(view, hotseat, canvas, stockRadius)
+            true
+        }
+        if (!drawn) {
+            note("dock: overlay body failed, stock kept")
+            return chain.proceed()
+        }
+        disableStockBlur(view)
+        disableStockBlur(hotseat)
+        Guard.run(TAG_DOCK_EDGE, Unit) { DockGlassShape.edgeOnOverlay(view, hotseat, canvas, stockRadius) }
+        note("dock: glass drawn on the hotseat overlay")
+        // The stock draw is the blur + liquid effect + mDefaultBgColor fill, nothing else.
+        return if (LauncherShapes.stock) chain.proceed() else null
+    }
+
+    private fun installHotseatBody(): Int =
+        hook(HookEnv.findClass(HOTSEAT)?.declaredIn("onDraw", 1)) { chain ->
+            val result = chain.proceed()
+            val view = chain.thisObject as? View
+            val canvas = chain.args.firstOrNull() as? Canvas
+            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
+                Guard.run(TAG_HOTSEAT, Unit) { DockGlassShape.fallbackBody(view, canvas) }
+            }
+            result
+        }
+
+    private fun installHotseatEdge(): Int =
+        hook(HookEnv.findClass(HOTSEAT)?.declaredIn("dispatchDraw", 1)) { chain ->
+            val result = chain.proceed()
+            val view = chain.thisObject as? View
+            val canvas = chain.args.firstOrNull() as? Canvas
+            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
+                DockGlassShape.edge(view, canvas)
+            }
+            result
+        }
+
+    // ----- folder tile --------------------------------------------------------------------------------------
+
+    // Both classes are hooked when both declare the method: TrFolderIcon overrides it, so hooking only the base
+    // class never runs. The per-frame serial in the shape state keeps a super call from painting twice.
+    private fun installFolderBackground(): Int {
+        val methods = listOfNotNull(HookEnv.findClass(FOLDER_ICON_XOS), HookEnv.findClass(FOLDER_ICON))
+            .mapNotNull { it.declaredIn("drawBackground", 1) }
+            .distinct()
+        note("folder: drawBackground hooks=${methods.size} classes=${methods.map { it.declaringClass.name }}")
+        return methods.sumOf { hook(it) { chain -> folderBackground(chain) } }
+    }
+
+    private fun folderBackground(chain: Chain): Any? {
+        val view = chain.thisObject as? View ?: return chain.proceed()
+        val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
+        if (!LauncherShapes.active || !GlassConfig.launcherFolder || !view.javaClass.name.contains("FolderIcon")) {
+            // A tile that was kept alive by the glass path must be released when the folders page is switched off,
+            // otherwise it keeps the launcher repainting (and the backdrop capture running) at full rate for nothing.
+            ComposeLiquidGlass.keepAlive(view, false)
+            FolderRimTrace.skip(
+                view,
+                "active=${LauncherShapes.active} live=${GlassConfig.liveGlass} " +
+                    "folderIcon=${view.javaClass.name.contains("FolderIcon")} class=${view.javaClass.name}"
+            )
+            return chain.proceed()
+        }
+        FolderRimTrace.config(view)
+        val handled = Guard.run(TAG_FOLDER_BODY, false) { FolderGlassShape.body(view, canvas) }
+        FolderRimTrace.stock(view, handled)
+        if (!handled) return chain.proceed()
+        disableStockBlur(view)
+        note("folder: glass drawn on the folder tile")
+        return if (LauncherShapes.stock) chain.proceed() else null
+    }
+
+    // Without this XOS adds a TrUnionGaussianBlurHelper child that paints over the body and blurs the wallpaper a
+    // second time.
+    private fun installUnionOff(): Int =
+        hook(HookEnv.findClass(FOLDER_ICON_XOS)?.declaredIn("isUnionEnable", 0)) { chain ->
+            if (LauncherShapes.active && GlassConfig.launcherFolder && !LauncherShapes.stock) {
+                note("folder: stock union effect disabled")
+                false
+            } else {
+                chain.proceed()
+            }
+        }
+
+    private fun installFolderEdge(): Int {
+        val methods = listOfNotNull(HookEnv.findClass(FOLDER_ICON_XOS), HookEnv.findClass(FOLDER_ICON))
+            .mapNotNull { it.declaredIn("dispatchDraw", 1) }
+            .distinct()
+        return methods.sumOf {
+            hook(it) { chain ->
+                val result = chain.proceed()
+                val view = chain.thisObject as? View
+                val canvas = chain.args.firstOrNull() as? Canvas
+                if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherFolder) FolderGlassShape.edge(view, canvas)
+                result
+            }
+        }
+    }
+
+    // ----- shared -------------------------------------------------------------------------------------------
+
+    // XOS's union blur is a RenderEffect / cross-window blur on the view itself, not something the skipped draw
+    // call paints, so it has to be switched off explicitly for each replaced view.
+    //
+    // It is not enough to do that once per view: XOS switches the union blur back on when the launcher settles (the
+    // dock sitting still on the home page). That stock blur is a capsule, so at rest it showed through and the pill
+    // snapped back from the glass corner shape to the capsule, while it kept following the corner slider whenever the
+    // blur was paused (page scroll, dock shifted). The switch-off is therefore repeated while the view keeps
+    // drawing, at most every BLUR_REASSERT_MS; installBlurGuard stops most re-enables before they happen.
+    internal fun disableStockBlur(view: View) {
+        if (LauncherShapes.stock) return
+        val now = SystemClock.uptimeMillis()
+        val last = blurOffAt[view]
+        if (last != null && now - last < BLUR_REASSERT_MS) return
+        blurOffAt[view] = now
+        Guard.run(TAG_BLUR, Unit) {
+            val helper = HookEnv.findClass(BLUR_HELPER) ?: return@run
+            helper.callStatic("disableCrossWindowBlur", view)
+            helper.callStatic("disableUnionBlur", view)
+            helper.callStatic("clearUnionRenderEffect", view)
+            // Hide the stock (round) background drawable so it cannot show through the glass corners.
+            view.background?.let { if (it.alpha != 0) it.alpha = 0 }
+            // The stock overlay can clip itself to its own rounded outline, which would cut the glass back to the
+            // stock capsule. The glass draws its own shape, so the outline clip is dropped.
+            if (view.javaClass.name.contains("SmoothRoundWidgetLayout") && view.clipToOutline) {
+                view.clipToOutline = false
+            }
+            note("stock blur switched off on ${view.javaClass.simpleName}")
+        }
+    }
+
+    // ----- blur guard ---------------------------------------------------------------------------------------
+
+    // Veto for XOS re-enabling its own union blur on a dock view after we switched it off. Two entry points are
+    // covered: the proxy the effect lives in (names taken from ClockUnionBlur) and the static enable-style methods of
+    // the blur helper (found by shape, since only the disable names are known). Anything that is not a dock view
+    // passes through untouched.
+    private fun installBlurGuard(): Int {
+        var hooks = 0
+        HookEnv.findClass(UNION_PROXY)?.let { proxy ->
+            hooks += proxy.hookAll("enableCrossWindowBlur") { proxyEnable(it, "enableCrossWindowBlur", false) }
+            hooks += proxy.hookAll("enableBackdropBlur") { proxyEnable(it, "enableBackdropBlur", false) }
+            hooks += proxy.hookAll("enableGlobalBlurRadius") { proxyEnable(it, "enableGlobalBlurRadius", true) }
+            hooks += proxy.hookAll("enableLocalBlurRadius") { proxyEnable(it, "enableLocalBlurRadius", true) }
+        }
+        HookEnv.findClass(BLUR_HELPER)?.let { helper ->
+            helper.declaredMethods.filter { isHelperEnable(it) }.forEach { method ->
+                method.isAccessible = true
+                val name = method.name
+                val returnType = method.returnType
+                hooks += hook(method) { helperEnable(it, name, returnType) }
+                note("blur guard: hooked $name(${method.parameterTypes.joinToString { type -> type.simpleName }})")
+            }
+        }
+        note("blur guard: $hooks hooks (proxy=${HookEnv.findClass(UNION_PROXY) != null})")
+        return hooks
+    }
+
+    private val blurGuardOn: Boolean
+        get() = LauncherShapes.active && GlassConfig.launcherDock && !LauncherShapes.stock
+
+    private val enablePrefixes = listOf("enable", "set", "apply", "update", "start", "open", "show", "add", "attach", "init", "refresh")
+    private val disableWords = listOf("disable", "clear", "remove", "release", "stop", "detach", "reset", "cancel", "destroy")
+
+    private fun isHelperEnable(method: Method): Boolean {
+        if (!Modifier.isStatic(method.modifiers)) return false
+        val first = method.parameterTypes.firstOrNull() ?: return false
+        if (!View::class.java.isAssignableFrom(first)) return false
+        val name = method.name.lowercase()
+        return enablePrefixes.any { name.startsWith(it) } && disableWords.none { name.contains(it) }
+    }
+
+    // TrHotseat.initHotseatOverlay tags the pill it adds "dock_blur_overlay" right after creating it, before the
+    // overlay has a parent, so the tag is the reliable way to recognise it at any time.
+    private fun isDockView(view: View): Boolean =
+        view.tag == DOCK_OVERLAY_TAG || view.javaClass.name.contains("Hotseat") || DockGlassShape.hotseatOf(view) != null
+
+    // SmoothRoundWidgetLayout.initializeBackground (run from the constructor and from every setGaussianEnable change)
+    // calls setOutlineProvider(smooth round rect of mCornerRadius) + setClipToOutline(true). The RenderThread then
+    // clips everything the overlay draws, our glass included, to the stock capsule, so a squarer corner is cut back
+    // to the capsule. It runs again after the tag is set, so the dock overlay is fixed up here right after it.
+    private fun installOverlayInit(): Int =
+        hook(HookEnv.findClass(OVERLAY_LAYOUT)?.declaredIn("initializeBackground", 0)) { chain ->
+            val result = chain.proceed()
+            val view = chain.thisObject as? View
+            if (view != null && view.tag == DOCK_OVERLAY_TAG && blurGuardOn) {
+                Guard.run(TAG_BLUR_GUARD, Unit) {
+                    if (view.clipToOutline) view.clipToOutline = false
+                    blurOffAt.remove(view)
+                    disableStockBlur(view)
+                    note("dock: overlay outline clip dropped after initializeBackground")
+                }
+            }
+            result
+        }
+
+    private fun helperEnable(chain: Chain, name: String, returnType: Class<*>): Any? {
+        if (!blurGuardOn) return chain.proceed()
+        val view = chain.args.firstOrNull() as? View ?: return chain.proceed()
+        if (!isDockView(view)) return chain.proceed()
+        note("dock: stock blur $name skipped on ${view.javaClass.simpleName}")
+        return when (returnType) {
+            Boolean::class.javaPrimitiveType -> false
+            Int::class.javaPrimitiveType -> 0
+            Long::class.javaPrimitiveType -> 0L
+            Float::class.javaPrimitiveType -> 0f
+            Double::class.javaPrimitiveType -> 0.0
+            else -> null
+        }
+    }
+
+    // `radius` calls keep the effect object but get a zero radius (the same thing ClockUnionBlur does); the plain
+    // enable calls are dropped.
+    private fun proxyEnable(chain: Chain, name: String, radius: Boolean): Any? {
+        if (!blurGuardOn) return chain.proceed()
+        val proxy = chain.thisObject ?: return chain.proceed()
+        if (!isDockProxy(proxy)) return chain.proceed()
+        note("dock: stock union blur $name vetoed")
+        if (!radius) return null
+        return chain.proceedWithArgs { args -> if (args.isNotEmpty() && args[0] is Float) args[0] = 0f }
+    }
+
+    // The proxy class is shared by every XOS view that uses a union render effect (widgets use
+    // SmoothRoundWidgetLayout too, so that class name says nothing). The owner is read from the proxy's own fields
+    // (the view it was built for); when that cannot be found only a Hotseat frame on the stack counts. This is the
+    // secondary net: the helper-level hooks above see the view directly. Decided once per proxy instance.
+    private fun isDockProxy(proxy: Any): Boolean {
+        synchronized(dockProxies) { dockProxies[proxy] }?.let { return it }
+        val owner = ownerView(proxy, 0)
+        val dock = if (owner != null) {
+            isDockView(owner)
+        } else {
+            Throwable().stackTrace.any { it.className.contains("Hotseat") }
+        }
+        synchronized(dockProxies) { dockProxies[proxy] = dock }
+        note("blur guard: proxy ${proxy.javaClass.simpleName} owner=${owner?.javaClass?.simpleName ?: "unknown"} dock=$dock")
+        return dock
+    }
+
+    // Looks for a View held by `target` (directly, through a Reference, or one object further down).
+    private fun ownerView(target: Any, depth: Int): View? {
+        var type: Class<*>? = target.javaClass
+        while (type != null && type != Any::class.java) {
+            for (field in type.declaredFields) {
+                if (Modifier.isStatic(field.modifiers) || field.type.isPrimitive) continue
+                val value = try {
+                    field.isAccessible = true
+                    field.get(target)
+                } catch (_: Throwable) {
+                    null
+                } ?: continue
+                if (value is View) return value
+                if (value is Reference<*>) {
+                    (value.get() as? View)?.let { return it }
+                    continue
+                }
+                val name = value.javaClass.name
+                if (depth < 1 && !name.startsWith("java.") && !name.startsWith("kotlin.")) {
+                    ownerView(value, depth + 1)?.let { return it }
+                }
+            }
+            type = type.superclass
+        }
+        return null
+    }
+
+    // The opened folder (the panel, not the home-screen tile) keeps the underlay attachment.
+    private fun installFolderPanel(): Int {
+        val attached = try {
+            View::class.java.getDeclaredMethod("onAttachedToWindow").apply { isAccessible = true }
+        } catch (_: Throwable) {
+            null
+        } ?: return 0
+        return hook(attached) { chain ->
+            val view = chain.thisObject as? View
+            if (view != null && view.javaClass.name == FOLDER) attachFolderPanel(view)
+            chain.proceed()
+        }
+    }
+
+    private fun attachFolderPanel(view: View) {
+        if (!GlassConfig.launcherFolder) return
+        Guard.run(TAG_PANEL, Unit) {
+            val panel = view.field("mBackground") as? View
+            // The opened folder must blur the wallpaper only. XOS's union blur blurs whatever is behind the
+            // panel (the home screen icons), so it is switched off here too and the glass underlay replaces it.
+            listOfNotNull(view, panel).forEach { disableStockBlur(it) }
+            listOfNotNull(view, panel).forEach { target ->
+                if (ViewGlassUnderlay.isAttached(target)) return@forEach
+                ViewGlassUnderlay.attach(
+                    target,
+                    LauncherShapes.FOLDER_SURFACE,
+                    { GlassConfig.glassAvailable },
+                    { GlassConfig.folderTint },
+                    openEdges = false,
+                    tintInGlass = true
+                )
+                note("folder panel: glass attached on ${target.javaClass.name}")
+            }
+        }
+    }
+
+    // ----- notification shade dim --------------------------------------------------------------------------
+
+    // The launcher draws its own scrim under the notification shade, but it is a colour wash over the
+    // workspace; a plain black layer on top of the launcher content dims everything, including white icons and
+    // text, so the home screen stays readable behind the shade. The lockscreen is a SystemUI window stream, so
+    // this never reaches it.
+    private fun installShadeDim(): Int =
+        hook(HookEnv.findClass(ROOT_VIEW)?.declaredIn("dispatchDraw", 1)) { chain ->
+            val result = chain.proceed()
+            val view = chain.thisObject as? View
+            val canvas = chain.args.firstOrNull() as? Canvas
+            if (view != null && canvas != null && GlassConfig.enabled) {
+                Guard.run(TAG_SHADE, Unit) { drawShadeDim(view, canvas) }
+            }
+            result
+        }
+
+    private val shadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun drawShadeDim(view: View, canvas: Canvas) {
+        val strength = GlassConfig.launcherShadeDim
+        if (strength <= 0f || view.width <= 0 || view.height <= 0) return
+        val progress = shadeProgress(view)
+        if (progress <= 0f) return
+        val alpha = (progress * strength * OPAQUE).roundToInt().coerceIn(0, OPAQUE)
+        if (alpha <= 0) return
+        shadePaint.color = Color.argb(alpha, 0, 0, 0)
+        canvas.drawRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), shadePaint)
+    }
+
+    // Progress of the launcher's own shade scrim (0 closed .. 1 open). Read from the scrim paint when it is
+    // reachable, then from the animated multiplier that drives it.
+    private fun shadeProgress(root: View): Float {
+        val scrim = root.field("mSysUiScrim") ?: root.field("mSysuiScrim")
+        if (scrim != null) {
+            (scrim.field("mSysuiScrimPaint") as? Paint)?.let { return it.alpha / OPAQUE.toFloat() }
+            (scrim.call("getSysUIMultiplier")?.field("value") as? Number)?.let { return it.toFloat() }
+        }
+        (root.field("mSysuiScrimPaint") as? Paint)?.let { return it.alpha / OPAQUE.toFloat() }
+        return 0f
+    }
+
+    internal fun note(message: String) {
+        if (logged.add(message)) HookEnv.log("LauncherGlass $message")
+    }
+}

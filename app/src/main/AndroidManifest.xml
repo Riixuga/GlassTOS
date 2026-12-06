@@ -3,10 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <permission
-        android:name="com.miko.glasslayer.transsion.permission.PREFS"
+        android:name="com.miko.ghost.permission.PREFS"
         android:protectionLevel="signature" />
 
-    <uses-permission android:name="com.miko.glasslayer.transsion.permission.PREFS" />
+    <uses-permission android:name="com.miko.ghost.permission.PREFS" />
 
     <queries>
         <package android:name="com.android.systemui" />
@@ -61,7 +61,7 @@
 
         <provider
             android:name=".data.source.PrefsProvider"
-            android:authorities="com.miko.glasslayer.transsion.prefs"
+            android:authorities="com.miko.ghost.prefs"
             android:directBootAware="true"
             android:exported="true"
             tools:ignore="ExportedContentProvider" />
@@ -71,7 +71,7 @@
             android:exported="true"
             android:permission="android.permission.STATUS_BAR_SERVICE">
             <intent-filter>
-                <action android:name="com.miko.glasslayer.transsion.action.HOOK_REPORT" />
+                <action android:name="com.miko.ghost.action.HOOK_REPORT" />
             </intent-filter>
         </receiver>
     </application>
