@@ -24,6 +24,7 @@ import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.callStatic
 import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.hookAllAfter
+import com.miko.ghost.xposed.hook.hookConstructorsAfter
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
@@ -85,7 +86,14 @@ object LockscreenClockGlass {
         }
         // XOS/HiOS draw the lockscreen clock with their own view instead of the AOSP clock faces, so
         // the stock binder hooks above never see it. Watch every instance the moment it is created.
-        hooks += HookEnv.findClass(TR_CLOCK_VIEW).hookAllAfter("<init>") { chain, _ ->
+        // The constructors are hooked explicitly: `hookAllAfter("<init>")` walks Class.declaredMethods, which
+        // never lists constructors, so the previous hook installed 0 hooks and the clock was never watched.
+        // onAttachedToWindow is a second entry point (a view that is already tracked is ignored by watch()).
+        val trClock = HookEnv.findClass(TR_CLOCK_VIEW)
+        hooks += trClock.hookConstructorsAfter { chain ->
+            (chain.thisObject as? View)?.let(::watch)
+        }
+        hooks += trClock.hookAllAfter("onAttachedToWindow") { chain, _ ->
             (chain.thisObject as? View)?.let(::watch)
         }
         hooks += LockWallpaperTracker.install(::onWallpaperChanged)
