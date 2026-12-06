@@ -34,6 +34,7 @@ object LauncherModule {
         "LauncherGlass" to LauncherGlass::install,
         "LauncherIcons" to LauncherIcons::install,
         "LauncherPanels" to LauncherPanels::install,
+        "LauncherWidgets" to LauncherWidgets::install,
         "SurfaceProbe" to SurfaceProbe::install
     )
 
@@ -70,6 +71,7 @@ object LauncherModule {
             ViewGlassUnderlay.refresh()
             LauncherIcons.refresh()
             LauncherPanels.refresh()
+            LauncherWidgets.refresh()
             ButtonGlass.refresh()
             SliderGlass.refresh()
             SwitchGlass.refresh()

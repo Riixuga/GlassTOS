@@ -46,6 +46,7 @@ object GlassPrefMapper {
         GlassToggle.LAUNCHER_FOLDER -> PrefKeys.FOLDER
         GlassToggle.LAUNCHER_ICONS -> PrefKeys.ICONS
         GlassToggle.LAUNCHER_SEARCH -> PrefKeys.LAUNCHER_SEARCH
+        GlassToggle.LAUNCHER_CLOCK -> PrefKeys.LAUNCHER_CLOCK
         GlassToggle.LAUNCHER_SUGGESTIONS -> PrefKeys.LAUNCHER_SUGGESTIONS
         GlassToggle.LAUNCHER_APP_LIBRARY -> PrefKeys.LAUNCHER_APP_LIBRARY
     }
@@ -72,6 +73,7 @@ object GlassPrefMapper {
         GlassLevel.FOLDER_TINT -> PrefKeys.FOLDER_TINT
         GlassLevel.ICON_TINT -> PrefKeys.ICONS_TINT
         GlassLevel.LAUNCHER_SEARCH_TINT -> PrefKeys.LAUNCHER_SEARCH_TINT
+        GlassLevel.LAUNCHER_CLOCK_TINT -> PrefKeys.LAUNCHER_CLOCK_TINT
         GlassLevel.LAUNCHER_SUGGESTIONS_TINT -> PrefKeys.LAUNCHER_SUGGESTIONS_TINT
         GlassLevel.LAUNCHER_APP_LIBRARY_TINT -> PrefKeys.LAUNCHER_APP_LIBRARY_TINT
         GlassLevel.LAUNCHER_SHADE_DIM -> PrefKeys.LAUNCHER_SHADE_DIM
@@ -135,6 +137,7 @@ object GlassPrefMapper {
         GlassLevel.FOLDER_TINT -> PrefKeys.DEFAULT_FOLDER_TINT
         GlassLevel.ICON_TINT -> PrefKeys.DEFAULT_ICONS_TINT
         GlassLevel.LAUNCHER_SEARCH_TINT -> PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT
+        GlassLevel.LAUNCHER_CLOCK_TINT -> PrefKeys.DEFAULT_LAUNCHER_CLOCK_TINT
         GlassLevel.LAUNCHER_SUGGESTIONS_TINT -> PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT
         GlassLevel.LAUNCHER_APP_LIBRARY_TINT -> PrefKeys.DEFAULT_LAUNCHER_APP_LIBRARY_TINT
         GlassLevel.LAUNCHER_SHADE_DIM -> PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM
@@ -227,6 +230,7 @@ object GlassPrefMapper {
         GlassSurface.FOLDER -> PrefKeys.FOLDER
         GlassSurface.ICONS -> PrefKeys.ICONS
         GlassSurface.LAUNCHER_SEARCH -> PrefKeys.LAUNCHER_SEARCH
+        GlassSurface.LAUNCHER_CLOCK -> PrefKeys.LAUNCHER_CLOCK
         GlassSurface.LAUNCHER_SUGGESTIONS -> PrefKeys.LAUNCHER_SUGGESTIONS
         GlassSurface.LAUNCHER_APP_LIBRARY -> PrefKeys.LAUNCHER_APP_LIBRARY
     }

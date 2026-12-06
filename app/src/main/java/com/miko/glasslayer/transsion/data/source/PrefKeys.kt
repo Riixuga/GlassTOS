@@ -39,6 +39,8 @@ object PrefKeys {
     const val ICONS_TINT = "launcher_icons_tint"
     const val LAUNCHER_SEARCH = "launcher_search"
     const val LAUNCHER_SEARCH_TINT = "launcher_search_tint"
+    const val LAUNCHER_CLOCK = "launcher_clock"
+    const val LAUNCHER_CLOCK_TINT = "launcher_clock_tint"
     const val LAUNCHER_SUGGESTIONS = "launcher_suggestions"
     const val LAUNCHER_SUGGESTIONS_TINT = "launcher_suggestions_tint"
     const val LAUNCHER_SUGGESTIONS_CONTENT_BLUR = "launcher_suggestions_content_blur"
@@ -148,6 +150,7 @@ object PrefKeys {
         FOLDER,
         ICONS,
         LAUNCHER_SEARCH,
+        LAUNCHER_CLOCK,
         LAUNCHER_SUGGESTIONS,
         LAUNCHER_APP_LIBRARY
     )
@@ -184,6 +187,7 @@ object PrefKeys {
     const val DEFAULT_LAUNCHER_RIM = 100f
     const val DEFAULT_LAUNCHER_SHADOW = 100f
     const val DEFAULT_LAUNCHER_SEARCH_TINT = 30f
+    const val DEFAULT_LAUNCHER_CLOCK_TINT = 50f
     const val DEFAULT_LAUNCHER_SUGGESTIONS_TINT = 30f
     const val DEFAULT_LAUNCHER_SUGGESTIONS_CONTENT_BLUR = true
     const val DEFAULT_LAUNCHER_APP_LIBRARY_TINT = 30f

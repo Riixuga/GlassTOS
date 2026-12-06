@@ -61,6 +61,8 @@ object GlassConfig {
         private set
     var launcherSearchTint = PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT / 100f
         private set
+    var launcherClockTint = PrefKeys.DEFAULT_LAUNCHER_CLOCK_TINT / 100f
+        private set
     var launcherSuggestionsTint = PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT / 100f
         private set
     var launcherSuggestionsContentBlur = PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_CONTENT_BLUR
@@ -76,6 +78,8 @@ object GlassConfig {
     var launcherIconsTint = PrefKeys.DEFAULT_ICONS_TINT / 100f
         private set
     var launcherSearch = PrefKeys.DEFAULT_MODULE
+        private set
+    var launcherClock = PrefKeys.DEFAULT_MODULE
         private set
     var launcherSuggestions = PrefKeys.DEFAULT_MODULE
         private set
@@ -356,6 +360,7 @@ object GlassConfig {
                 PrefKeys.FOLDER,
                 PrefKeys.ICONS,
                 PrefKeys.LAUNCHER_SEARCH,
+                PrefKeys.LAUNCHER_CLOCK,
                 PrefKeys.LAUNCHER_SUGGESTIONS,
                 PrefKeys.LAUNCHER_APP_LIBRARY -> launcher.mapIndexed { index, value ->
                     override(surface, PrefKeys.STYLE_PARAMS[index], value)
@@ -387,6 +392,7 @@ object GlassConfig {
         launcherDockCorner = ModulePrefs.float(PrefKeys.DOCK_CORNER, PrefKeys.DEFAULT_DOCK_CORNER)
         folderTint = percent(PrefKeys.FOLDER_TINT, PrefKeys.DEFAULT_FOLDER_TINT)
         launcherSearchTint = percent(PrefKeys.LAUNCHER_SEARCH_TINT, PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT)
+        launcherClockTint = percent(PrefKeys.LAUNCHER_CLOCK_TINT, PrefKeys.DEFAULT_LAUNCHER_CLOCK_TINT)
         launcherSuggestionsTint =
             percent(PrefKeys.LAUNCHER_SUGGESTIONS_TINT, PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT)
         launcherSuggestionsContentBlur =
@@ -398,6 +404,7 @@ object GlassConfig {
         launcherIcons = ModulePrefs.boolean(PrefKeys.ICONS, PrefKeys.DEFAULT_MODULE)
         launcherIconsTint = percent(PrefKeys.ICONS_TINT, PrefKeys.DEFAULT_ICONS_TINT)
         launcherSearch = ModulePrefs.boolean(PrefKeys.LAUNCHER_SEARCH, PrefKeys.DEFAULT_MODULE)
+        launcherClock = ModulePrefs.boolean(PrefKeys.LAUNCHER_CLOCK, PrefKeys.DEFAULT_MODULE)
         launcherSuggestions = ModulePrefs.boolean(PrefKeys.LAUNCHER_SUGGESTIONS, PrefKeys.DEFAULT_MODULE)
         launcherAppLibrary = ModulePrefs.boolean(PrefKeys.LAUNCHER_APP_LIBRARY, PrefKeys.DEFAULT_MODULE)
         launcherShadeDim = percent(PrefKeys.LAUNCHER_SHADE_DIM, PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM)

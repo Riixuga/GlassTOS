@@ -23,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
 //   2. the App Library search pill          (OSLiquidSearchBar inside AZSearchBar)
 //   3. the App Library category folders     (TrCategoryFolderIconContainer cards, and the opened
 //                                            TrNewAZCategoryFolder panel)
-//   4. the AI Suggestions folder            (kept from the earlier version, name based)
+//   (the AI Suggestions widget and the clock widget moved to LauncherWidgets.kt)
 //
 // Each one gets a GlassPills shape (LauncherPills.kt): liquid glass body as the view's background plus the
 // GlassSheet edge as its foreground, the same two passes the dock and the folder tiles use.
@@ -75,14 +75,7 @@ object LauncherPanels {
     private const val TREE_DEPTH = 4
     private const val MAX_ATTEMPTS = 6
 
-    private enum class Kind { SEARCH_PILL, PAGE_INDICATOR, LIBRARY_BAR, LIBRARY_CARD, LIBRARY_PANEL, MOD_TOP, SUGGESTIONS }
-
-    private val SUGGESTIONS = arrayOf(
-        "AiSuggestion",
-        "SuggestionWidget",
-        "SuggestionChildWidgetHostView",
-        "SuggestionFolder"
-    )
+    private enum class Kind { SEARCH_PILL, PAGE_INDICATOR, LIBRARY_BAR, LIBRARY_CARD, LIBRARY_PANEL, MOD_TOP }
 
     private val attempts = WeakHashMap<View, Int>()
     private val blurOff = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
@@ -318,7 +311,6 @@ object LauncherPanels {
             type.isOrExtends(CATEGORY_FOLDER) -> Kind.LIBRARY_PANEL
             type.isOrExtends(LIQUID_SEARCH_BAR) && azBarOf(view) != null -> Kind.LIBRARY_BAR
             type.isOrExtends(MOD_TOP) -> Kind.MOD_TOP
-            SUGGESTIONS.any { type.simpleName.contains(it) } -> Kind.SUGGESTIONS
             run {
                 val resName = try { view.resources.getResourceEntryName(view.id) } catch (_: Throwable) { null }
                 resName != null && (resName.contains("indicator", ignoreCase = true))
@@ -353,7 +345,6 @@ object LauncherPanels {
         when (kind) {
             Kind.SEARCH_PILL -> if (!GlassConfig.launcherSearch) return
             Kind.LIBRARY_BAR, Kind.LIBRARY_CARD, Kind.LIBRARY_PANEL -> if (!GlassConfig.launcherAppLibrary) return
-            Kind.SUGGESTIONS -> if (!GlassConfig.launcherSuggestions) return
             else -> Unit
         }
         when (kind) {
@@ -363,25 +354,6 @@ object LauncherPanels {
             Kind.LIBRARY_CARD -> applyLibraryCard(view)
             Kind.LIBRARY_PANEL -> applyLibraryPanel(view)
             Kind.MOD_TOP -> { /* keep the built-in top blur strip; glass draws over it */ }
-            Kind.SUGGESTIONS -> {
-                // The AI Suggestions widget paints on a child that is smaller than its host; resolve the real
-                // surface instead of glassing the whole host (which made the shape too big).
-                // Lock the stock blur off on the host (and its ancestors) so the original background blur can no
-                // longer pop in behind the glass; the content blur is gated by the user toggle below.
-                stockBlurOff(view)
-                var parent = view.parent
-                repeat(3) {
-                    (parent as? View)?.let { stockBlurOff(it) }
-                    parent = (parent as? View)?.parent
-                }
-                val root = if (view is ViewGroup && view.childCount > 0) view.getChildAt(0) else null
-                val surface = root?.let { surfaceIn(it) }
-                    ?: (view.takeIf { it.background != null } ?: backgroundChild(view, 3))
-                    ?: return
-                stockBlurOff(surface)
-                if (!GlassConfig.launcherSuggestionsContentBlur) stockBlurOff(surface)
-                glassOn(surface, PrefKeys.LAUNCHER_SUGGESTIONS, { GlassConfig.launcherSuggestionsTint }, false)
-            }
         }
     }
 

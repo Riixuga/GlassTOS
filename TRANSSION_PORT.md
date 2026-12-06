@@ -274,6 +274,44 @@ Home-screen icon glass, from XOS's own dormant classes in `classes3.dex` (`com/t
   whether the blurred sample includes the icons above the tile. Log: `LauncherIcons icons: hooking CellLayout.onLayout`
   and, from the module's own hooks, whether `LauncherIcons: 1 hooks` shows up in the hook report.
 
+## `1.3.0-transsion.18`
+
+Clock widget and AI Suggestions widget, hooked from the launcher dex (`launcher-need-hook`, XOS Launcher 17.3.0.505).
+New file `xposed/launcher/LauncherWidgets.kt`; the old name-based Suggestions branch in `LauncherPanels` is removed.
+
+- Where the stock card comes from: both widgets sit in one `SmoothRoundWidgetLayout` (the host's
+  `getSmoothRoundWidgetLayout()`).
+  - AI Suggestions (`SuggestionLauncherAppWidgetHostView` / `SuggestionWidgetHostViewV2`): `getContentView()` builds the
+    layout with `setGaussianEnable(true)`, `setLiquidEffectEnable(true)`, `setTranCanvasEnable(true)`. The look the
+    widget has today is XOS's union blur + `widget_suggestion_bg_color` + the liquid rim (`SmoothRoundLiquidDrawable`,
+    drawn in `onDrawForeground`).
+  - Clock (`SystemLauncherAppWidgetHostView`, providers `AnalogClockWeatherWidgetProvider`,
+    `AnalogClockWeatherWidget2Provider`, `DigitalAnalogClockWeatherWidgetProvider`): the layout is the same, but the
+    rendered view (`AnalogClockWeatherRender` / `AnalogClock2WeatherRender`, root `clRoot`) calls
+    `setBackgroundColor(color_analog_xos_clock_bg)`, an opaque cream fill over the whole card. That fill is the clock
+    "background".
+- Why the glass is not a background drawable: `SmoothRoundWidgetLayout.dispatchDraw` runs `setBackgroundColor(mDefaultBgColor)`
+  on every frame while the gaussian feature is off, and `Companion.onResume` paints `widget_suggestion_bg_color` back, so
+  a drawable on the layout is replaced right away. The glass is drawn from a hook on `SmoothRoundWidgetLayout.draw`
+  (body before the stock draw, `GlassSheet` edge after it), only for the two layouts the module owns.
+- Ownership is decided once per layout from its ancestors: the nearest host must be a Suggestion host, or a System host
+  with a clock provider, and the layout must be that host's own `getSmoothRoundWidgetLayout()`. The per-card layouts in
+  the Suggestions RecyclerView and the dock overlay are left alone.
+- Stock look off, once per layout: `setDefaultBgColor(0)`, `setGaussianEnable(false)` (also clears the union render
+  effect), `refreshLiquidEffect(false)`, `TrUnionGaussianBlurHelper.disable*`. `setLiquidEffectEnable`,
+  `refreshLiquidEffect` and `setGaussianEnable` are gated to `false` while the glass owns the layout. Switching the page
+  off hands back the default fill colour, the gaussian flag, the liquid rim and the cream clock fill.
+- Clock: the rendered view is replaced on every refresh, so each new child of the layout is checked on the next draw and
+  its solid `ColorDrawable` fill (covering at least 90% of the card, depth <= 2) is taken off. Drawable-resource dials
+  (themed clocks) are artwork and stay. The wash on the clock is white (`CLOCK_TINT_SCALE` 0.6), because the hands and
+  numerals are black.
+- Settings: new page "Clock widget" in the Launcher group (`GlassPage.LAUNCHER_CLOCK`, toggle `launcher_clock`, tint
+  `launcher_clock_tint`, default 50, style inherited from the Launcher page). "AI Suggestions" keeps its page and tint;
+  its "Content blur" option no longer changes anything (the layout's own blur is what the glass replaces).
+- Not verified on a device. Log lines (filter `LauncherWidgets`): `<kind> widget: glass owns <class>`, `stock gaussian,
+  liquid rim and fill switched off`, `clock: stock fill #.. removed from <class>`, and one `clock view tree` dump. If the
+  clock still shows an opaque layer, the tree dump names the view that carries it.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,

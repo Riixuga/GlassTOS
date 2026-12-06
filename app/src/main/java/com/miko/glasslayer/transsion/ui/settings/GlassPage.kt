@@ -332,6 +332,15 @@ enum class GlassPage(
         true,
         listOf(GlassLevel.LAUNCHER_SEARCH_TINT)
     ),
+    LAUNCHER_CLOCK(
+        R.string.mod_launcher_clock,
+        R.string.page_launcher_clock_title,
+        R.string.mod_launcher_clock_summary,
+        GlassToggle.LAUNCHER_CLOCK,
+        GlassSurface.LAUNCHER_CLOCK,
+        true,
+        listOf(GlassLevel.LAUNCHER_CLOCK_TINT)
+    ),
     LAUNCHER_SUGGESTIONS(
         R.string.mod_launcher_suggestions,
         R.string.page_launcher_suggestions_title,
