@@ -81,7 +81,7 @@ private fun DrawScope.sphere(center: Offset, radius: Float, light: Color, body: 
     )
 }
 
-val SCENE_ACCENT = Color(0xFF3FA9F5)
+val SCENE_ACCENT = Color(0xFFFF0038)
 
 private const val LOOP_MS = 22_000
 private const val COLOR_MS = 700
@@ -102,6 +102,6 @@ private const val LIGHT_REACH = 1.45f
 private val BASE = listOf(Color(0xFF14374F), Color(0xFF0B2233), Color(0xFF06131D))
 private val SKY = Color.White.copy(alpha = 0.08f)
 private val DEEP = Color(0xFF06131D)
-private val ICE = Color(0xFFDDF3FF)
-private val ICE_EDGE = Color(0xFF9FD3F2)
-private val ICE_HALO = Color(0xFFBFE9FF)
+private val ICE = Color(0xFFFFE0E6)
+private val ICE_EDGE = Color(0xFFFF9AAE)
+private val ICE_HALO = Color(0xFFFFB3C1)

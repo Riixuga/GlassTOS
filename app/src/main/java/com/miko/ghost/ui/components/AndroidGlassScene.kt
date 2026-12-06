@@ -53,7 +53,7 @@ fun AndroidGlassScene(modifier: Modifier = Modifier, topInset: Dp = 0.dp) {
             val base = Offset(centerX.toPx(), baseY.toPx())
             val r = radius.toPx()
             glow(base - Offset(0f, r * 0.45f), r * 2.1f, AndroidGreen, GREEN_GLOW)
-            glow(Offset(size.width * 0.82f, base.y - r * 1.1f), r * 1.5f, Blue, BLUE_GLOW)
+            glow(Offset(size.width * 0.82f, base.y - r * 1.1f), r * 1.5f, Red, RED_GLOW)
             robot(base, r)
         }
         Box(
@@ -118,8 +118,8 @@ private const val WOBBLE_TILT = 3f
 private const val REFRACTION_HEIGHT = 0.2f
 private const val REFRACTION_AMOUNT = 0.22f
 private const val GREEN_GLOW = 0.18f
-private const val BLUE_GLOW = 0.12f
+private const val RED_GLOW = 0.12f
 private val PANE_BLUR = 3.dp
 private val AndroidGreen = Color(0xFF3DDC84)
-private val Blue = Color(0xFF0A6EC8)
+private val Red = Color(0xFFFF0038)
 private val PaneFill = Color.White.copy(alpha = 0.05f)
