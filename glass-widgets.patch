@@ -1,0 +1,796 @@
+diff -ruN a/TRANSSION_PORT.md b/TRANSSION_PORT.md
+--- a/TRANSSION_PORT.md	2026-12-06 11:02:51.405449663 +0000
++++ b/TRANSSION_PORT.md	2026-12-06 11:02:51.419299542 +0000
+@@ -274,6 +274,44 @@
+   whether the blurred sample includes the icons above the tile. Log: `LauncherIcons icons: hooking CellLayout.onLayout`
+   and, from the module's own hooks, whether `LauncherIcons: 1 hooks` shows up in the hook report.
+ 
++## `1.3.0-transsion.18`
++
++Clock widget and AI Suggestions widget, hooked from the launcher dex (`launcher-need-hook`, XOS Launcher 17.3.0.505).
++New file `xposed/launcher/LauncherWidgets.kt`; the old name-based Suggestions branch in `LauncherPanels` is removed.
++
++- Where the stock card comes from: both widgets sit in one `SmoothRoundWidgetLayout` (the host's
++  `getSmoothRoundWidgetLayout()`).
++  - AI Suggestions (`SuggestionLauncherAppWidgetHostView` / `SuggestionWidgetHostViewV2`): `getContentView()` builds the
++    layout with `setGaussianEnable(true)`, `setLiquidEffectEnable(true)`, `setTranCanvasEnable(true)`. The look the
++    widget has today is XOS's union blur + `widget_suggestion_bg_color` + the liquid rim (`SmoothRoundLiquidDrawable`,
++    drawn in `onDrawForeground`).
++  - Clock (`SystemLauncherAppWidgetHostView`, providers `AnalogClockWeatherWidgetProvider`,
++    `AnalogClockWeatherWidget2Provider`, `DigitalAnalogClockWeatherWidgetProvider`): the layout is the same, but the
++    rendered view (`AnalogClockWeatherRender` / `AnalogClock2WeatherRender`, root `clRoot`) calls
++    `setBackgroundColor(color_analog_xos_clock_bg)`, an opaque cream fill over the whole card. That fill is the clock
++    "background".
++- Why the glass is not a background drawable: `SmoothRoundWidgetLayout.dispatchDraw` runs `setBackgroundColor(mDefaultBgColor)`
++  on every frame while the gaussian feature is off, and `Companion.onResume` paints `widget_suggestion_bg_color` back, so
++  a drawable on the layout is replaced right away. The glass is drawn from a hook on `SmoothRoundWidgetLayout.draw`
++  (body before the stock draw, `GlassSheet` edge after it), only for the two layouts the module owns.
++- Ownership is decided once per layout from its ancestors: the nearest host must be a Suggestion host, or a System host
++  with a clock provider, and the layout must be that host's own `getSmoothRoundWidgetLayout()`. The per-card layouts in
++  the Suggestions RecyclerView and the dock overlay are left alone.
++- Stock look off, once per layout: `setDefaultBgColor(0)`, `setGaussianEnable(false)` (also clears the union render
++  effect), `refreshLiquidEffect(false)`, `TrUnionGaussianBlurHelper.disable*`. `setLiquidEffectEnable`,
++  `refreshLiquidEffect` and `setGaussianEnable` are gated to `false` while the glass owns the layout. Switching the page
++  off hands back the default fill colour, the gaussian flag, the liquid rim and the cream clock fill.
++- Clock: the rendered view is replaced on every refresh, so each new child of the layout is checked on the next draw and
++  its solid `ColorDrawable` fill (covering at least 90% of the card, depth <= 2) is taken off. Drawable-resource dials
++  (themed clocks) are artwork and stay. The wash on the clock is white (`CLOCK_TINT_SCALE` 0.6), because the hands and
++  numerals are black.
++- Settings: new page "Clock widget" in the Launcher group (`GlassPage.LAUNCHER_CLOCK`, toggle `launcher_clock`, tint
++  `launcher_clock_tint`, default 50, style inherited from the Launcher page). "AI Suggestions" keeps its page and tint;
++  its "Content blur" option no longer changes anything (the layout's own blur is what the glass replaces).
++- Not verified on a device. Log lines (filter `LauncherWidgets`): `<kind> widget: glass owns <class>`, `stock gaussian,
++  liquid rim and fill switched off`, `clock: stock fill #.. removed from <class>`, and one `clock view tree` dump. If the
++  clock still shows an opaque layer, the tree dump names the view that carries it.
++
+ ## Build
+ 
+ Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,
+diff -ruN a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts	2026-12-06 11:02:51.405494243 +0000
++++ b/app/build.gradle.kts	2026-12-06 11:02:51.424390795 +0000
+@@ -18,8 +18,8 @@
+         applicationId = "com.miko.glasslayer.transsion"
+         minSdk = 36
+         targetSdk = 37
+-        versionCode = 14
+-        versionName = "1.3.0-transsion.16"
++        versionCode = 15
++        versionName = "1.3.0-transsion.18"
+     }
+ 
+     val keystorePropertiesFile = rootProject.file("keystore.properties")
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/data/mapper/GlassPrefMapper.kt b/app/src/main/java/com/miko/glasslayer/transsion/data/mapper/GlassPrefMapper.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/data/mapper/GlassPrefMapper.kt	2026-12-06 11:02:51.405785469 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/data/mapper/GlassPrefMapper.kt	2026-12-06 11:02:51.419545769 +0000
+@@ -46,6 +46,7 @@
+         GlassToggle.LAUNCHER_FOLDER -> PrefKeys.FOLDER
+         GlassToggle.LAUNCHER_ICONS -> PrefKeys.ICONS
+         GlassToggle.LAUNCHER_SEARCH -> PrefKeys.LAUNCHER_SEARCH
++        GlassToggle.LAUNCHER_CLOCK -> PrefKeys.LAUNCHER_CLOCK
+         GlassToggle.LAUNCHER_SUGGESTIONS -> PrefKeys.LAUNCHER_SUGGESTIONS
+         GlassToggle.LAUNCHER_APP_LIBRARY -> PrefKeys.LAUNCHER_APP_LIBRARY
+     }
+@@ -72,6 +73,7 @@
+         GlassLevel.FOLDER_TINT -> PrefKeys.FOLDER_TINT
+         GlassLevel.ICON_TINT -> PrefKeys.ICONS_TINT
+         GlassLevel.LAUNCHER_SEARCH_TINT -> PrefKeys.LAUNCHER_SEARCH_TINT
++        GlassLevel.LAUNCHER_CLOCK_TINT -> PrefKeys.LAUNCHER_CLOCK_TINT
+         GlassLevel.LAUNCHER_SUGGESTIONS_TINT -> PrefKeys.LAUNCHER_SUGGESTIONS_TINT
+         GlassLevel.LAUNCHER_APP_LIBRARY_TINT -> PrefKeys.LAUNCHER_APP_LIBRARY_TINT
+         GlassLevel.LAUNCHER_SHADE_DIM -> PrefKeys.LAUNCHER_SHADE_DIM
+@@ -135,6 +137,7 @@
+         GlassLevel.FOLDER_TINT -> PrefKeys.DEFAULT_FOLDER_TINT
+         GlassLevel.ICON_TINT -> PrefKeys.DEFAULT_ICONS_TINT
+         GlassLevel.LAUNCHER_SEARCH_TINT -> PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT
++        GlassLevel.LAUNCHER_CLOCK_TINT -> PrefKeys.DEFAULT_LAUNCHER_CLOCK_TINT
+         GlassLevel.LAUNCHER_SUGGESTIONS_TINT -> PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT
+         GlassLevel.LAUNCHER_APP_LIBRARY_TINT -> PrefKeys.DEFAULT_LAUNCHER_APP_LIBRARY_TINT
+         GlassLevel.LAUNCHER_SHADE_DIM -> PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM
+@@ -227,6 +230,7 @@
+         GlassSurface.FOLDER -> PrefKeys.FOLDER
+         GlassSurface.ICONS -> PrefKeys.ICONS
+         GlassSurface.LAUNCHER_SEARCH -> PrefKeys.LAUNCHER_SEARCH
++        GlassSurface.LAUNCHER_CLOCK -> PrefKeys.LAUNCHER_CLOCK
+         GlassSurface.LAUNCHER_SUGGESTIONS -> PrefKeys.LAUNCHER_SUGGESTIONS
+         GlassSurface.LAUNCHER_APP_LIBRARY -> PrefKeys.LAUNCHER_APP_LIBRARY
+     }
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/data/source/PrefKeys.kt b/app/src/main/java/com/miko/glasslayer/transsion/data/source/PrefKeys.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/data/source/PrefKeys.kt	2026-12-06 11:02:51.405936391 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/data/source/PrefKeys.kt	2026-12-06 11:02:51.420033593 +0000
+@@ -39,6 +39,8 @@
+     const val ICONS_TINT = "launcher_icons_tint"
+     const val LAUNCHER_SEARCH = "launcher_search"
+     const val LAUNCHER_SEARCH_TINT = "launcher_search_tint"
++    const val LAUNCHER_CLOCK = "launcher_clock"
++    const val LAUNCHER_CLOCK_TINT = "launcher_clock_tint"
+     const val LAUNCHER_SUGGESTIONS = "launcher_suggestions"
+     const val LAUNCHER_SUGGESTIONS_TINT = "launcher_suggestions_tint"
+     const val LAUNCHER_SUGGESTIONS_CONTENT_BLUR = "launcher_suggestions_content_blur"
+@@ -148,6 +150,7 @@
+         FOLDER,
+         ICONS,
+         LAUNCHER_SEARCH,
++        LAUNCHER_CLOCK,
+         LAUNCHER_SUGGESTIONS,
+         LAUNCHER_APP_LIBRARY
+     )
+@@ -184,6 +187,7 @@
+     const val DEFAULT_LAUNCHER_RIM = 100f
+     const val DEFAULT_LAUNCHER_SHADOW = 100f
+     const val DEFAULT_LAUNCHER_SEARCH_TINT = 30f
++    const val DEFAULT_LAUNCHER_CLOCK_TINT = 50f
+     const val DEFAULT_LAUNCHER_SUGGESTIONS_TINT = 30f
+     const val DEFAULT_LAUNCHER_SUGGESTIONS_CONTENT_BLUR = true
+     const val DEFAULT_LAUNCHER_APP_LIBRARY_TINT = 30f
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassLevel.kt b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassLevel.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassLevel.kt	2026-12-06 11:02:51.406124291 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassLevel.kt	2026-12-06 11:02:51.420234158 +0000
+@@ -15,6 +15,7 @@
+     FOLDER_TINT,
+     ICON_TINT,
+     LAUNCHER_SEARCH_TINT,
++    LAUNCHER_CLOCK_TINT,
+     LAUNCHER_SUGGESTIONS_TINT,
+     LAUNCHER_APP_LIBRARY_TINT,
+     LAUNCHER_SHADE_DIM,
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassSettings.kt b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassSettings.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassSettings.kt	2026-12-06 11:02:51.406133269 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassSettings.kt	2026-12-06 11:02:51.420241725 +0000
+@@ -39,6 +39,7 @@
+             surface == GlassSurface.FOLDER ||
+             surface == GlassSurface.ICONS ||
+             surface == GlassSurface.LAUNCHER_SEARCH ||
++            surface == GlassSurface.LAUNCHER_CLOCK ||
+             surface == GlassSurface.LAUNCHER_SUGGESTIONS ||
+             surface == GlassSurface.LAUNCHER_APP_LIBRARY -> launcherDefault(GlassSurface.LAUNCHER, param)
+ 
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassSurface.kt b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassSurface.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassSurface.kt	2026-12-06 11:02:51.406143881 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassSurface.kt	2026-12-06 11:02:51.420249241 +0000
+@@ -32,6 +32,7 @@
+     FOLDER,
+     ICONS,
+     LAUNCHER_SEARCH,
++    LAUNCHER_CLOCK,
+     LAUNCHER_SUGGESTIONS,
+     LAUNCHER_APP_LIBRARY
+ }
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassToggle.kt b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassToggle.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassToggle.kt	2026-12-06 11:02:51.406154739 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassToggle.kt	2026-12-06 11:02:51.420257036 +0000
+@@ -38,6 +38,7 @@
+     LAUNCHER_FOLDER,
+     LAUNCHER_ICONS,
+     LAUNCHER_SEARCH,
++    LAUNCHER_CLOCK,
+     LAUNCHER_SUGGESTIONS,
+     LAUNCHER_APP_LIBRARY
+ }
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/GlassPage.kt b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/GlassPage.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/GlassPage.kt	2026-12-06 11:02:51.407830935 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/GlassPage.kt	2026-12-06 11:02:51.421145069 +0000
+@@ -332,6 +332,15 @@
+         true,
+         listOf(GlassLevel.LAUNCHER_SEARCH_TINT)
+     ),
++    LAUNCHER_CLOCK(
++        R.string.mod_launcher_clock,
++        R.string.page_launcher_clock_title,
++        R.string.mod_launcher_clock_summary,
++        GlassToggle.LAUNCHER_CLOCK,
++        GlassSurface.LAUNCHER_CLOCK,
++        true,
++        listOf(GlassLevel.LAUNCHER_CLOCK_TINT)
++    ),
+     LAUNCHER_SUGGESTIONS(
+         R.string.mod_launcher_suggestions,
+         R.string.page_launcher_suggestions_title,
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/LevelLabels.kt b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/LevelLabels.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/LevelLabels.kt	2026-12-06 11:02:51.407901920 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/LevelLabels.kt	2026-12-06 11:02:51.421221020 +0000
+@@ -22,6 +22,7 @@
+     GlassLevel.FOLDER_TINT -> R.string.level_folder_tint
+     GlassLevel.ICON_TINT -> R.string.level_icon_tint
+     GlassLevel.LAUNCHER_SEARCH_TINT -> R.string.level_launcher_search_tint
++    GlassLevel.LAUNCHER_CLOCK_TINT -> R.string.level_launcher_clock_tint
+     GlassLevel.LAUNCHER_SUGGESTIONS_TINT -> R.string.level_launcher_suggestions_tint
+     GlassLevel.LAUNCHER_APP_LIBRARY_TINT -> R.string.level_launcher_app_library_tint
+     GlassLevel.LAUNCHER_SHADE_DIM -> R.string.level_launcher_shade_dim
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/ModGroup.kt b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/ModGroup.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/ModGroup.kt	2026-12-06 11:02:51.407957028 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/ModGroup.kt	2026-12-06 11:02:51.421275973 +0000
+@@ -50,6 +50,7 @@
+             GlassPage.FOLDER,
+             GlassPage.ICONS,
+             GlassPage.LAUNCHER_SEARCH,
++            GlassPage.LAUNCHER_CLOCK,
+             GlassPage.LAUNCHER_SUGGESTIONS,
+             GlassPage.LAUNCHER_APP_LIBRARY
+         )
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherModule.kt b/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherModule.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherModule.kt	2026-12-06 11:02:51.409272149 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherModule.kt	2026-12-06 11:02:51.422369426 +0000
+@@ -34,6 +34,7 @@
+         "LauncherGlass" to LauncherGlass::install,
+         "LauncherIcons" to LauncherIcons::install,
+         "LauncherPanels" to LauncherPanels::install,
++        "LauncherWidgets" to LauncherWidgets::install,
+         "SurfaceProbe" to SurfaceProbe::install
+     )
+ 
+@@ -70,6 +71,7 @@
+             ViewGlassUnderlay.refresh()
+             LauncherIcons.refresh()
+             LauncherPanels.refresh()
++            LauncherWidgets.refresh()
+             ButtonGlass.refresh()
+             SliderGlass.refresh()
+             SwitchGlass.refresh()
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherPanels.kt b/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherPanels.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherPanels.kt	2026-12-06 11:02:51.409283115 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherPanels.kt	2026-12-06 11:02:51.422378238 +0000
+@@ -23,7 +23,7 @@
+ //   2. the App Library search pill          (OSLiquidSearchBar inside AZSearchBar)
+ //   3. the App Library category folders     (TrCategoryFolderIconContainer cards, and the opened
+ //                                            TrNewAZCategoryFolder panel)
+-//   4. the AI Suggestions folder            (kept from the earlier version, name based)
++//   (the AI Suggestions widget and the clock widget moved to LauncherWidgets.kt)
+ //
+ // Each one gets a GlassPills shape (LauncherPills.kt): liquid glass body as the view's background plus the
+ // GlassSheet edge as its foreground, the same two passes the dock and the folder tiles use.
+@@ -75,14 +75,7 @@
+     private const val TREE_DEPTH = 4
+     private const val MAX_ATTEMPTS = 6
+ 
+-    private enum class Kind { SEARCH_PILL, PAGE_INDICATOR, LIBRARY_BAR, LIBRARY_CARD, LIBRARY_PANEL, MOD_TOP, SUGGESTIONS }
+-
+-    private val SUGGESTIONS = arrayOf(
+-        "AiSuggestion",
+-        "SuggestionWidget",
+-        "SuggestionChildWidgetHostView",
+-        "SuggestionFolder"
+-    )
++    private enum class Kind { SEARCH_PILL, PAGE_INDICATOR, LIBRARY_BAR, LIBRARY_CARD, LIBRARY_PANEL, MOD_TOP }
+ 
+     private val attempts = WeakHashMap<View, Int>()
+     private val blurOff = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+@@ -318,7 +311,6 @@
+             type.isOrExtends(CATEGORY_FOLDER) -> Kind.LIBRARY_PANEL
+             type.isOrExtends(LIQUID_SEARCH_BAR) && azBarOf(view) != null -> Kind.LIBRARY_BAR
+             type.isOrExtends(MOD_TOP) -> Kind.MOD_TOP
+-            SUGGESTIONS.any { type.simpleName.contains(it) } -> Kind.SUGGESTIONS
+             run {
+                 val resName = try { view.resources.getResourceEntryName(view.id) } catch (_: Throwable) { null }
+                 resName != null && (resName.contains("indicator", ignoreCase = true))
+@@ -353,7 +345,6 @@
+         when (kind) {
+             Kind.SEARCH_PILL -> if (!GlassConfig.launcherSearch) return
+             Kind.LIBRARY_BAR, Kind.LIBRARY_CARD, Kind.LIBRARY_PANEL -> if (!GlassConfig.launcherAppLibrary) return
+-            Kind.SUGGESTIONS -> if (!GlassConfig.launcherSuggestions) return
+             else -> Unit
+         }
+         when (kind) {
+@@ -363,25 +354,6 @@
+             Kind.LIBRARY_CARD -> applyLibraryCard(view)
+             Kind.LIBRARY_PANEL -> applyLibraryPanel(view)
+             Kind.MOD_TOP -> { /* keep the built-in top blur strip; glass draws over it */ }
+-            Kind.SUGGESTIONS -> {
+-                // The AI Suggestions widget paints on a child that is smaller than its host; resolve the real
+-                // surface instead of glassing the whole host (which made the shape too big).
+-                // Lock the stock blur off on the host (and its ancestors) so the original background blur can no
+-                // longer pop in behind the glass; the content blur is gated by the user toggle below.
+-                stockBlurOff(view)
+-                var parent = view.parent
+-                repeat(3) {
+-                    (parent as? View)?.let { stockBlurOff(it) }
+-                    parent = (parent as? View)?.parent
+-                }
+-                val root = if (view is ViewGroup && view.childCount > 0) view.getChildAt(0) else null
+-                val surface = root?.let { surfaceIn(it) }
+-                    ?: (view.takeIf { it.background != null } ?: backgroundChild(view, 3))
+-                    ?: return
+-                stockBlurOff(surface)
+-                if (!GlassConfig.launcherSuggestionsContentBlur) stockBlurOff(surface)
+-                glassOn(surface, PrefKeys.LAUNCHER_SUGGESTIONS, { GlassConfig.launcherSuggestionsTint }, false)
+-            }
+         }
+     }
+ 
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherWidgets.kt b/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherWidgets.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherWidgets.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/xposed/launcher/LauncherWidgets.kt	2026-12-06 11:02:51.422422769 +0000
+@@ -0,0 +1,426 @@
++package com.miko.glasslayer.transsion.xposed.launcher
++
++import android.appwidget.AppWidgetHostView
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.RectF
++import android.graphics.drawable.ColorDrawable
++import android.graphics.drawable.Drawable
++import android.os.Handler
++import android.os.Looper
++import android.view.View
++import android.view.ViewGroup
++import com.miko.glasslayer.transsion.data.source.PrefKeys
++import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
++import com.miko.glasslayer.transsion.xposed.glass.LiquidGlassStyle
++import com.miko.glasslayer.transsion.xposed.hook.Guard
++import com.miko.glasslayer.transsion.xposed.hook.HookEnv
++import com.miko.glasslayer.transsion.xposed.hook.call
++import com.miko.glasslayer.transsion.xposed.hook.callStatic
++import com.miko.glasslayer.transsion.xposed.hook.field
++import com.miko.glasslayer.transsion.xposed.hook.intercept
++import com.miko.glasslayer.transsion.xposed.systemui.GlassConfig
++import io.github.libxposed.api.XposedInterface.Chain
++import java.lang.reflect.Method
++import java.util.Collections
++import java.util.WeakHashMap
++import java.util.concurrent.ConcurrentHashMap
++import java.util.concurrent.atomic.AtomicBoolean
++import kotlin.math.min
++import kotlin.math.roundToInt
++
++// Glass for two home-screen widgets that the launcher draws itself:
++//
++//   1. the analog clock widget   (provider ...clockweather.provider.AnalogClockWeatherWidgetProvider,
++//                                 AnalogClockWeatherWidget2Provider, DigitalAnalogClockWeatherWidgetProvider)
++//   2. the AI Suggestions widget (SuggestionLauncherAppWidgetHostView / SuggestionWidgetHostViewV2)
++//
++// Both widgets sit inside one com.transsion.launcher3.widgets.view.SmoothRoundWidgetLayout (the host's
++// getSmoothRoundWidgetLayout()), which is where XOS paints the card:
++//
++//   - AI Suggestions: getContentView() builds the layout with setGaussianEnable(true) + setLiquidEffectEnable(true),
++//     i.e. XOS's own union blur, its dynamic blend colour (widget_suggestion_bg_color) and its liquid rim
++//     (SmoothRoundLiquidDrawable, drawn in onDrawForeground). That is the stock "glass" the widget has today.
++//   - Clock: the layout is the same, but the rendered view (AnalogClockWeatherRender / AnalogClock2WeatherRender, root
++//     `clRoot`) paints an opaque cream ColorDrawable (color_analog_xos_clock_bg) over the whole card, so the
++//     layout's own effects are never seen and there is no glass at all.
++//
++// SmoothRoundWidgetLayout.dispatchDraw calls setBackgroundColor(mDefaultBgColor) on every frame while the gaussian
++// feature is off, so a background drawable on the layout would be replaced right away. The glass is therefore drawn
++// from a hook on SmoothRoundWidgetLayout.draw instead (the same method the dock overlay uses):
++//
++//   before the stock draw : liquid glass body (ComposeLiquidGlass.drawView) clipped to the layout's corner radius
++//   after the stock draw  : GlassSheet edge pass (bevel, sheen, glint), over the content
++//
++// and the stock look is switched off on the layout once: setDefaultBgColor(0), setGaussianEnable(false) (which also
++// clears the union render effect), refreshLiquidEffect(false) and the TrUnionGaussianBlurHelper disable calls. The
++// hooks below the draw hook keep XOS from switching those back on while the glass owns the layout. Switching the page
++// off hands everything back (default fill colour, gaussian flag, liquid rim, the cream clock fill).
++//
++// Which layouts are "owned" is decided once per layout, from its ancestors: the nearest widget host must be a
++// Suggestion host or a System host with one of the clock providers, and the layout must be that host's own
++// getSmoothRoundWidgetLayout(). The per-card layouts inside the Suggestions RecyclerView and the dock overlay are
++// SmoothRoundWidgetLayouts too and are never touched.
++//
++// Log lines (filter "LauncherWidgets"): which layout was taken, what was switched off, and the view tree of the first
++// rendered clock, so a leftover opaque layer can be located.
++object LauncherWidgets {
++
++    private const val TAG = "LauncherWidgets"
++    private const val TAG_BODY = "LauncherWidgets.body"
++    private const val TAG_EDGE = "LauncherWidgets.edge"
++    private const val TAG_PREPARE = "LauncherWidgets.prepare"
++    private const val TAG_RESTORE = "LauncherWidgets.restore"
++
++    private const val SMOOTH_ROUND = "com.transsion.launcher3.widgets.view.SmoothRoundWidgetLayout"
++    private const val SYSTEM_HOST = "com.transsion.launcher3.widgets.systemwidget.SystemLauncherAppWidgetHostView"
++    private const val SUGGESTION_HOST =
++        "com.transsion.launcher3.widgets.suggestion.SuggestionLauncherAppWidgetHostView"
++    private const val BLUR_HELPER = "com.transsion.launcher3.gaussian.TrUnionGaussianBlurHelper"
++    private const val STOCK_FILL_COLOR = "widget_suggestion_bg_color"
++
++    private val CLOCK_PROVIDERS = setOf(
++        "com.transsion.launcher3.systemwidget.clockweather.provider.AnalogClockWeatherWidgetProvider",
++        "com.transsion.launcher3.systemwidget.clockweather.provider.AnalogClockWeatherWidget2Provider",
++        "com.transsion.launcher3.systemwidget.clockweather.provider.DigitalAnalogClockWeatherWidgetProvider"
++    )
++
++    // The clock face is dark (black hands and numerals), so its wash is white and a bit stronger than the black
++    // wash of the other launcher surfaces. The slider is still 0..100.
++    private const val CLOCK_TINT_SCALE = 0.6f
++
++    // A rendered view (or a child of it) counts as "the cream fill" when it is a ColorDrawable and covers at least this
++    // share of the widget.
++    private const val FILL_COVERAGE = 0.9f
++    private const val FILL_DEPTH = 2
++    private const val FALLBACK_RADIUS_DP = 24f
++    private const val TREE_DEPTH = 4
++
++    private enum class Kind(val surfaceKey: String) {
++        CLOCK(PrefKeys.LAUNCHER_CLOCK),
++        SUGGESTIONS(PrefKeys.LAUNCHER_SUGGESTIONS)
++    }
++
++    private class Owner(val kind: Kind) {
++        val sheet = GlassSheet()
++        val rect = RectF()
++
++        // True while the stock gaussian / liquid rim / fill of the layout is switched off by us.
++        var prepared = false
++
++        // What the layout had before, to hand it back.
++        var wasGaussian: Boolean? = null
++        var hadLiquid = false
++
++        // Clock only: the rendered children that were already looked at, and the fills taken off them.
++        val stripped: MutableSet<View> = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
++        val stockFills = WeakHashMap<View, Drawable>()
++    }
++
++    private val owners: MutableMap<View, Owner> = Collections.synchronizedMap(WeakHashMap<View, Owner>())
++    private val rejected: MutableSet<View> =
++        Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
++    private val blurOff: MutableSet<View> = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
++    private val logged: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
++    private val treeLogged = AtomicBoolean(false)
++    private val main = Handler(Looper.getMainLooper())
++
++    fun install(): Int = installDraw() + installGates()
++
++    fun refresh() {
++        main.post {
++            val views = synchronized(owners) { owners.keys.toList() }
++            views.forEach { it.invalidate() }
++        }
++    }
++
++    // ----- hooks ------------------------------------------------------------------------------------------------
++
++    // Declared on the class itself or on a non-framework superclass, so a missing override never becomes a hook on
++    // View.draw (which would run for every view in the process).
++    private fun Class<*>.declaredIn(name: String, params: Int): Method? {
++        var current: Class<*>? = this
++        while (current != null && !current.name.startsWith("android.") && !current.name.startsWith("java.")) {
++            current.declaredMethods.firstOrNull { it.name == name && it.parameterTypes.size == params }?.let {
++                it.isAccessible = true
++                return it
++            }
++            current = current.superclass
++        }
++        return null
++    }
++
++    private fun installDraw(): Int {
++        val method = HookEnv.findClass(SMOOTH_ROUND)?.declaredIn("draw", 1) ?: return 0
++        return if (method.intercept { chain -> layoutDraw(chain) } != null) 1 else 0
++    }
++
++    // XOS switches the liquid rim and the gaussian blur back on from several places (the icon liquid setting, the
++    // theme, the page transitions). While the glass owns a layout those calls are forced to false.
++    private fun installGates(): Int {
++        val type = HookEnv.findClass(SMOOTH_ROUND) ?: return 0
++        var count = 0
++        for (name in arrayOf("setLiquidEffectEnable", "refreshLiquidEffect", "setGaussianEnable")) {
++            val method = type.declaredMethods.firstOrNull {
++                it.name == name && it.parameterTypes.size == 1 && it.parameterTypes[0] == java.lang.Boolean.TYPE
++            } ?: continue
++            method.isAccessible = true
++            val hooked = method.intercept { chain ->
++                val view = chain.thisObject as? View
++                val owner = view?.let { owners[it] }
++                if (owner != null && owner.prepared && enabled(owner.kind)) {
++                    chain.proceed(arrayOf<Any?>(false))
++                } else {
++                    chain.proceed()
++                }
++            }
++            if (hooked != null) count++
++        }
++        return count
++    }
++
++    // ----- draw -------------------------------------------------------------------------------------------------
++
++    private fun layoutDraw(chain: Chain): Any? {
++        val view = chain.thisObject as? View ?: return chain.proceed()
++        val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
++        val owner = ownerOf(view) ?: return chain.proceed()
++        if (!enabled(owner.kind)) {
++            restore(view, owner)
++            return chain.proceed()
++        }
++        if (view.width < 8 || view.height < 8) return chain.proceed()
++
++        prepare(view, owner)
++        if (owner.kind == Kind.CLOCK) stripClockFill(view, owner)
++
++        val rect = owner.rect
++        rect.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
++        val radius = radiusOf(view, rect)
++        val style = styleOf(view, owner, rect)
++        val drawn = Guard.run(TAG_BODY, false) {
++            drawBody(view, canvas, owner, rect, radius, style)
++            true
++        }
++        val result = chain.proceed()
++        if (drawn) {
++            // Thin edge like the folder tiles: no bevel ring, so a 2x2 widget does not get a heavier border than the
++            // folders next to it.
++            Guard.run(TAG_EDGE, Unit) {
++                owner.sheet.drawEdge(view, canvas, rect, radius, null, style, thin = true)
++            }
++        }
++        return result
++    }
++
++    private fun drawBody(
++        view: View,
++        canvas: Canvas,
++        owner: Owner,
++        rect: RectF,
++        radius: Float,
++        style: LiquidGlassStyle
++    ) {
++        val surface = GlassConfig.surface(owner.kind.surfaceKey)
++        val tint = when (owner.kind) {
++            Kind.CLOCK -> Color.argb(alphaOf(GlassConfig.launcherClockTint * CLOCK_TINT_SCALE), 255, 255, 255)
++            Kind.SUGGESTIONS ->
++                Color.argb(alphaOf(GlassConfig.launcherSuggestionsTint * LauncherShapes.TINT_SCALE), 0, 0, 0)
++        }
++        // The launcher is drawn straight over the wallpaper, so the backdrop has to keep refreshing while it is idle.
++        ComposeLiquidGlass.keepAlive(view, true)
++        val live = ComposeLiquidGlass.drawView(
++            view,
++            canvas,
++            rect.left,
++            rect.top,
++            rect.width(),
++            rect.height(),
++            // drawView wants 8 values (x and y per corner).
++            FloatArray(8) { radius },
++            surface.blurRadiusPx,
++            tint,
++            style,
++            key = "$TAG.${owner.kind.name}".hashCode(),
++            shape = null
++        )
++        if (!live) owner.sheet.drawBody(canvas, rect, radius, null)
++    }
++
++    private fun alphaOf(fraction: Float): Int = (fraction * 255f).roundToInt().coerceIn(0, 255)
++
++    private fun styleOf(view: View, owner: Owner, rect: RectF): LiquidGlassStyle {
++        val surface = GlassConfig.surface(owner.kind.surfaceKey)
++        val minSide = min(rect.width(), rect.height())
++        return surface.style.copy(rimWidth = LauncherShapes.rimScale(minSide, view.resources.displayMetrics.density))
++    }
++
++    // SmoothRoundWidgetLayout.getCornerRadius() is the radius the launcher clips the card to.
++    private fun radiusOf(view: View, rect: RectF): Float {
++        val stock = (view.call("getCornerRadius") as? Number)?.toFloat() ?: 0f
++        val half = min(rect.width(), rect.height()) * 0.5f
++        val value = if (stock > 0f) stock else FALLBACK_RADIUS_DP * view.resources.displayMetrics.density
++        return value.coerceIn(0f, half)
++    }
++
++    private fun enabled(kind: Kind): Boolean = LauncherShapes.active && when (kind) {
++        Kind.CLOCK -> GlassConfig.launcherClock
++        Kind.SUGGESTIONS -> GlassConfig.launcherSuggestions
++    }
++
++    // ----- ownership --------------------------------------------------------------------------------------------
++
++    private fun ownerOf(view: View): Owner? {
++        owners[view]?.let { return it }
++        if (rejected.contains(view)) return null
++        val owner = classify(view)
++        if (owner == null) {
++            rejected.add(view)
++        } else {
++            owners[view] = owner
++            note("${owner.kind} widget: glass owns ${view.javaClass.name} ${view.width}x${view.height}")
++        }
++        return owner
++    }
++
++    private fun classify(view: View): Owner? {
++        var parent = view.parent
++        var depth = 0
++        while (parent is View && depth < 8) {
++            val host: View = parent
++            val type = host.javaClass
++            if (type.isOrExtends(SUGGESTION_HOST)) {
++                return if (host.call("getSmoothRoundWidgetLayout") === view) Owner(Kind.SUGGESTIONS) else null
++            }
++            if (type.isOrExtends(SYSTEM_HOST)) {
++                if (host.call("getSmoothRoundWidgetLayout") !== view) return null
++                val provider = (host as? AppWidgetHostView)?.appWidgetInfo?.provider?.className
++                return if (provider != null && provider in CLOCK_PROVIDERS) Owner(Kind.CLOCK) else null
++            }
++            parent = host.parent
++            depth++
++        }
++        return null
++    }
++
++    private fun Class<*>.isOrExtends(name: String): Boolean {
++        var current: Class<*>? = this
++        while (current != null && current != View::class.java) {
++            if (current.name == name) return true
++            current = current.superclass
++        }
++        return false
++    }
++
++    // ----- stock look off / on ----------------------------------------------------------------------------------
++
++    private fun prepare(view: View, owner: Owner) {
++        if (!owner.prepared) {
++            owner.prepared = true
++            owner.wasGaussian = view.field("mEnableGaussian") as? Boolean
++            owner.hadLiquid = view.field("mLiquidDrawable") != null
++            Guard.run(TAG_PREPARE, Unit) {
++                view.call("setDefaultBgColor", Color.TRANSPARENT)
++                // Also clears the union render effect when the gaussian flag was on.
++                view.call("setGaussianEnable", false)
++                view.call("refreshLiquidEffect", false)
++                stockBlurOff(view)
++                note("${owner.kind} widget: stock gaussian, liquid rim and fill switched off on ${view.javaClass.simpleName}")
++            }
++        }
++        // SmoothRoundWidgetLayout.Companion.onResume paints widget_suggestion_bg_color back on the layout. It is
++        // cleared before the stock draw so the same frame already starts without it.
++        val fill = view.background
++        if (fill is ColorDrawable && fill.color != Color.TRANSPARENT) view.setBackgroundColor(Color.TRANSPARENT)
++    }
++
++    private fun restore(view: View, owner: Owner) {
++        if (!owner.prepared && owner.stockFills.isEmpty()) return
++        Guard.run(TAG_RESTORE, Unit) {
++            if (owner.prepared) {
++                owner.prepared = false
++                val id = view.resources.getIdentifier(STOCK_FILL_COLOR, "color", view.context.packageName)
++                if (id != 0) view.call("setDefaultBgColor", view.context.getColor(id))
++                if (owner.wasGaussian == true) view.call("setGaussianEnable", true)
++                if (owner.hadLiquid) view.call("refreshLiquidEffect", true)
++                blurOff.remove(view)
++                note("${owner.kind} widget: stock look handed back on ${view.javaClass.simpleName}")
++            }
++            for (child in owner.stockFills.keys.toList()) {
++                owner.stockFills[child]?.let { child.background = it }
++            }
++            owner.stockFills.clear()
++            owner.stripped.clear()
++        }
++    }
++
++    // XOS's union blur is a RenderEffect / cross-window blur on the view itself. It would sit behind the glass and
++    // read as a second, grey panel. Once per view.
++    private fun stockBlurOff(view: View) {
++        if (!blurOff.add(view)) return
++        Guard.run("$TAG.blur", Unit) {
++            val helper = HookEnv.findClass(BLUR_HELPER) ?: return@run
++            helper.callStatic("disableCrossWindowBlur", view)
++            helper.callStatic("disableUnionBlur", view)
++            helper.callStatic("clearUnionRenderEffect", view)
++            view.setRenderEffect(null)
++        }
++    }
++
++    // ----- clock fill -------------------------------------------------------------------------------------------
++
++    // The rendered clock (a new view on every refresh: date, weather, theme) is added to the layout after the layout
++    // was drawn for the first time, so it is checked on every draw of the layout. A child that was already looked at
++    // costs one set lookup. Only solid ColorDrawable fills are removed; a dial drawn as a drawable resource (the themed
++    // clocks) is artwork and stays.
++    private fun stripClockFill(layout: View, owner: Owner) {
++        val group = layout as? ViewGroup ?: return
++        val area = layout.width.toFloat() * layout.height.toFloat()
++        for (index in 0 until group.childCount) {
++            val child = group.getChildAt(index) ?: continue
++            if (child.width <= 0 || child.height <= 0) continue
++            if (!owner.stripped.add(child)) continue
++            logTreeOnce(child)
++            stripFill(child, 0, area, owner)
++        }
++    }
++
++    private fun stripFill(view: View, depth: Int, area: Float, owner: Owner) {
++        val fill = view.background
++        if (fill is ColorDrawable &&
++            Color.alpha(fill.color) > 0 &&
++            view.width.toFloat() * view.height.toFloat() >= area * FILL_COVERAGE
++        ) {
++            owner.stockFills[view] = fill
++            view.background = null
++            note("clock: stock fill #${Integer.toHexString(fill.color)} removed from ${view.javaClass.name}")
++        }
++        if (depth >= FILL_DEPTH || view !is ViewGroup) return
++        for (index in 0 until view.childCount) {
++            view.getChildAt(index)?.let { stripFill(it, depth + 1, area, owner) }
++        }
++    }
++
++    private fun logTreeOnce(root: View) {
++        if (!treeLogged.compareAndSet(false, true)) return
++        val out = StringBuilder("$TAG: clock view tree of ${root.javaClass.name} ${root.width}x${root.height}")
++        fun walk(view: View, depth: Int) {
++            if (depth > TREE_DEPTH) return
++            out.append('\n').append("  ".repeat(depth + 1))
++                .append(view.javaClass.name).append(' ')
++                .append(view.width).append('x').append(view.height)
++            val background = view.background
++            out.append(" bg=").append(background?.javaClass?.simpleName)
++            if (background is ColorDrawable) out.append(" #").append(Integer.toHexString(background.color))
++            if (view is ViewGroup) {
++                for (index in 0 until view.childCount) view.getChildAt(index)?.let { walk(it, depth + 1) }
++            }
++        }
++        walk(root, 0)
++        HookEnv.log(out.toString())
++    }
++
++    private fun note(message: String) {
++        if (logged.add(message)) HookEnv.log("$TAG: $message")
++    }
++}
+diff -ruN a/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/GlassConfig.kt b/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/GlassConfig.kt
+--- a/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/GlassConfig.kt	2026-12-06 11:02:51.409793366 +0000
++++ b/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/GlassConfig.kt	2026-12-06 11:02:51.422749616 +0000
+@@ -61,6 +61,8 @@
+         private set
+     var launcherSearchTint = PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT / 100f
+         private set
++    var launcherClockTint = PrefKeys.DEFAULT_LAUNCHER_CLOCK_TINT / 100f
++        private set
+     var launcherSuggestionsTint = PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT / 100f
+         private set
+     var launcherSuggestionsContentBlur = PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_CONTENT_BLUR
+@@ -77,6 +79,8 @@
+         private set
+     var launcherSearch = PrefKeys.DEFAULT_MODULE
+         private set
++    var launcherClock = PrefKeys.DEFAULT_MODULE
++        private set
+     var launcherSuggestions = PrefKeys.DEFAULT_MODULE
+         private set
+     var launcherAppLibrary = PrefKeys.DEFAULT_MODULE
+@@ -356,6 +360,7 @@
+                 PrefKeys.FOLDER,
+                 PrefKeys.ICONS,
+                 PrefKeys.LAUNCHER_SEARCH,
++                PrefKeys.LAUNCHER_CLOCK,
+                 PrefKeys.LAUNCHER_SUGGESTIONS,
+                 PrefKeys.LAUNCHER_APP_LIBRARY -> launcher.mapIndexed { index, value ->
+                     override(surface, PrefKeys.STYLE_PARAMS[index], value)
+@@ -387,6 +392,7 @@
+         launcherDockCorner = ModulePrefs.float(PrefKeys.DOCK_CORNER, PrefKeys.DEFAULT_DOCK_CORNER)
+         folderTint = percent(PrefKeys.FOLDER_TINT, PrefKeys.DEFAULT_FOLDER_TINT)
+         launcherSearchTint = percent(PrefKeys.LAUNCHER_SEARCH_TINT, PrefKeys.DEFAULT_LAUNCHER_SEARCH_TINT)
++        launcherClockTint = percent(PrefKeys.LAUNCHER_CLOCK_TINT, PrefKeys.DEFAULT_LAUNCHER_CLOCK_TINT)
+         launcherSuggestionsTint =
+             percent(PrefKeys.LAUNCHER_SUGGESTIONS_TINT, PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT)
+         launcherSuggestionsContentBlur =
+@@ -398,6 +404,7 @@
+         launcherIcons = ModulePrefs.boolean(PrefKeys.ICONS, PrefKeys.DEFAULT_MODULE)
+         launcherIconsTint = percent(PrefKeys.ICONS_TINT, PrefKeys.DEFAULT_ICONS_TINT)
+         launcherSearch = ModulePrefs.boolean(PrefKeys.LAUNCHER_SEARCH, PrefKeys.DEFAULT_MODULE)
++        launcherClock = ModulePrefs.boolean(PrefKeys.LAUNCHER_CLOCK, PrefKeys.DEFAULT_MODULE)
+         launcherSuggestions = ModulePrefs.boolean(PrefKeys.LAUNCHER_SUGGESTIONS, PrefKeys.DEFAULT_MODULE)
+         launcherAppLibrary = ModulePrefs.boolean(PrefKeys.LAUNCHER_APP_LIBRARY, PrefKeys.DEFAULT_MODULE)
+         launcherShadeDim = percent(PrefKeys.LAUNCHER_SHADE_DIM, PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM)
+diff -ruN a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+--- a/app/src/main/res/values/strings.xml	2026-12-06 11:02:51.411925616 +0000
++++ b/app/src/main/res/values/strings.xml	2026-12-06 11:02:51.424294313 +0000
+@@ -359,13 +359,17 @@
+     <string name="mod_launcher_search">Home search</string>
+     <string name="mod_launcher_search_summary">Glass behind the search button on the home screen</string>
+     <string name="page_launcher_search_title">Home search</string>
++    <string name="mod_launcher_clock">Clock widget</string>
++    <string name="mod_launcher_clock_summary">Glass behind the analog clock widget on the home screen</string>
++    <string name="page_launcher_clock_title">Clock widget</string>
+     <string name="mod_launcher_suggestions">AI Suggestions</string>
+-    <string name="mod_launcher_suggestions_summary">Glass behind the AI Suggestions folder</string>
++    <string name="mod_launcher_suggestions_summary">Glass behind the AI Suggestions widget</string>
+     <string name="page_launcher_suggestions_title">AI Suggestions</string>
+     <string name="mod_launcher_app_library">App Library</string>
+     <string name="mod_launcher_app_library_summary">Glass behind the App Library search bar</string>
+     <string name="page_launcher_app_library_title">App Library</string>
+     <string name="level_launcher_search_tint">Search tint</string>
++    <string name="level_launcher_clock_tint">Clock tint</string>
+     <string name="level_launcher_suggestions_tint">Suggestions tint</string>
+     <string name="level_launcher_app_library_tint">App Library tint</string>
+     <string name="level_launcher_shade_dim">Dim behind the shade</string>
