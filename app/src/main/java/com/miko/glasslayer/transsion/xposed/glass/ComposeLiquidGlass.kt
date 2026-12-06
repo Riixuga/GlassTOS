@@ -647,8 +647,15 @@ object ComposeLiquidGlass : BackdropClient {
                 is GateVerdict.Cover -> {
                     launcherCovered = true
                     val rollback = verdict.rollback
-                    if (rollback != null) {
-                        frames[key] = rollback
+                    // `stable` is only populated after LOOKBACK_MS of clean frames; on a very early cover it is
+                    // still null. Dropping the frame then made frameFor() fall back to the global capture, which
+                    // during a shade open holds the shade itself, so the glass sampled it for a frame and flickered.
+                    // Keep (and freeze) the last accepted wallpaper frame instead, or the previous frozen one.
+                    val frozenFrame = rollback
+                        ?: frames[key]?.let { frozen(it) }
+                        ?: previousFrames[key]
+                    if (frozenFrame != null) {
+                        frames[key] = frozenFrame
                     } else {
                         frames.remove(key)
                     }
@@ -839,7 +846,12 @@ object ComposeLiquidGlass : BackdropClient {
     // glass coming back. The last accepted frame is used instead of failing the draw.
     private fun frameFor(surface: GlassSurface): BackdropFrame? {
         val root = surface.root?.get() ?: return frame
-        return frames[root] ?: frame
+        // While the launcher is covered the global capture holds the shade, so a missing per-root frame must not
+        // fall back to it (that is the one-frame flicker). Prefer any frozen frame we kept for the root.
+        val perRoot = frames[root] ?: previousFrames[root]
+        if (perRoot != null) return perRoot
+        if (launcherCovered && isLauncherRoot(root)) return null
+        return frame
     }
 
     private fun isLive(surface: GlassSurface, now: Long): Boolean =

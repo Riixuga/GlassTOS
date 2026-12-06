@@ -17,6 +17,13 @@ object IosLockGlass {
 
     private val savedRenderEffects = java.util.WeakHashMap<View, RenderEffect?>()
 
+    private fun renderEffectOf(view: View): RenderEffect? =
+        try { view.javaClass.getMethod("getRenderEffect").invoke(view) as? RenderEffect } catch (_: Throwable) { null }
+
+    private fun setRenderEffectOf(view: View, effect: RenderEffect?) {
+        try { view.javaClass.getMethod("setRenderEffect", RenderEffect::class.java).invoke(view, effect) } catch (_: Throwable) { }
+    }
+
     private fun isPill(view: View?): Boolean {
         val name = view?.javaClass?.name ?: return false
         return name == PILL_VIEW || name.endsWith(".PillView") || name.endsWith("PillView")
@@ -33,8 +40,8 @@ object IosLockGlass {
 
     private fun attachGlass(view: View) {
         // Keep the view's own render effect (XOS pill blur) so it can be restored when glass is turned off.
-        if (!savedRenderEffects.containsKey(view)) savedRenderEffects[view] = view.renderEffect
-        view.setRenderEffect(null)
+        if (!savedRenderEffects.containsKey(view)) savedRenderEffects[view] = renderEffectOf(view)
+        setRenderEffectOf(view, null)
         ViewGlassUnderlay.attach(
             view,
             PrefKeys.LOCKSCREEN_PILL,
@@ -101,7 +108,7 @@ object IosLockGlass {
                         // Glass off: restore XOS's built-in pill blur instead of leaving it nulled.
                         val nonNullView = view!!
                         val original = savedRenderEffects[nonNullView]
-                        if (original !== nonNullView.renderEffect) nonNullView.setRenderEffect(original)
+                        if (original !== renderEffectOf(nonNullView)) setRenderEffectOf(nonNullView, original)
                         if (ViewGlassUnderlay.isAttached(nonNullView)) ViewGlassUnderlay.detach(nonNullView)
                     }
                 }
