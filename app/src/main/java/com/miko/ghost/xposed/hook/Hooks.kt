@@ -60,6 +60,21 @@ fun Class<*>?.hookMatchingAfter(pattern: Regex, block: (Chain, Any?) -> Unit): I
         result
     }
 
+/**
+ * Runs [block] after every declared constructor of the class. [hookAll] and friends cannot do this: they walk
+ * `Class.declaredMethods`, which never contains constructors, so `hookAllAfter("<init>")` matches nothing.
+ */
+fun Class<*>?.hookConstructorsAfter(block: (Chain) -> Unit): Int {
+    val type = this ?: return 0
+    return type.declaredConstructors.count { constructor ->
+        constructor.intercept { chain ->
+            val result = chain.proceed()
+            block(chain)
+            result
+        } != null
+    }
+}
+
 fun Class<*>?.hookAllBefore(name: String, block: (Chain) -> Unit): Int =
     hookMatchingBefore(Regex.fromLiteral(name), block)
 
