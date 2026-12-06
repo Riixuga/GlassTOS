@@ -1,7 +1,9 @@
 package com.miko.ghost.xposed.glass
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -37,6 +39,7 @@ object ComposeLiquidGlass : BackdropClient {
     private const val OWNER = "owner"
     private const val SCALE_BLUR_PX = 10f
     private const val OPEN_EDGE_RATIO = 0.5f
+    private const val OVER_MARGIN_MAX = 90
     private const val LAYER_REFRESH_MS = 150L
     private const val MAX_BACKDROP_NODES = 8
     private const val MIN_SCREEN_SCALE = 0.01f
@@ -44,10 +47,6 @@ object ComposeLiquidGlass : BackdropClient {
     private const val LAYOUT_COORDINATES_CLASS = "androidx.compose.ui.layout.LayoutCoordinates"
     private const val INT_STATE_CLASS = "androidx.compose.runtime.ParcelableSnapshotMutableIntState"
     private const val AMBIENT_REFRESH_RATE = 30f
-    // Launcher glass (dock, folders, icons) repaints from a full-display capture plus a blur on every frame. At the
-    // panel refresh rate (90/120/144Hz) that capture queue cannot keep up, so frames arrive late and the home screen
-    // animations stutter. 60 is smooth for wallpaper glass and leaves the frame budget to the animation.
-    private const val LAUNCHER_REFRESH_RATE = 60f
     private const val FREEZE_INTERVAL_MS = 350L
 
     private val surfaces = WeakHashMap<Any, GlassSurface>()
@@ -107,6 +106,17 @@ object ComposeLiquidGlass : BackdropClient {
     private var lastFrameAt = 0L
     private var frame: BackdropFrame? = null
     private val backdropPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    // paintOver state: the recorded wallpaper + content node per window root, the wallpaper frame shader, the blur.
+    private val overNodes = WeakHashMap<View, RenderNode>()
+    private val overMatrix = Matrix()
+    private val overPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var overBitmap: Bitmap? = null
+    private var overShader: BitmapShader? = null
+    private var overBlurRadius = -1f
+    private var overBlur: RenderEffect? = null
+    private var overFailureLogged = false
+    private val rootLocation = IntArray(2)
     private val backdrops = WeakHashMap<Any, HashMap<Float, SharedBackdrop>>()
     private var backdropCount = 0
     private var frameCount = 0
@@ -126,25 +136,14 @@ object ComposeLiquidGlass : BackdropClient {
     override val preferredBlur: Float
         get() = blurHint
 
-    // The launcher (excludeOwnWindows) draws glass on a handful of small tiles, so its backdrop is captured as the
-    // union of those tile rects instead of the whole display. BackdropCapture unions the rect of every drawView call
-    // and crops the capture to that plus a margin; the renderer maps a cropped frame through frame.screenRect, which
-    // is the same path SystemUI glass already uses. Capturing and blurring a full 1080x2400 frame per frame was the
-    // bulk of the cost behind the glass folder slowdown.
     override val wantsFullDisplay: Boolean
-        get() = !ambientCapture && !excludeOwnWindows
+        get() = !ambientCapture
 
     @Volatile
     private var displayRefreshRate = DEFAULT_REFRESH_RATE
 
     override val refreshRate: Float
-        get() = when {
-            launcherCovered -> 1f
-            ambientCapture -> minOf(AMBIENT_REFRESH_RATE, displayRefreshRate)
-            // Only the launcher process (excludeOwnWindows) is paced: SystemUI glass keeps the panel rate.
-            excludeOwnWindows -> minOf(LAUNCHER_REFRESH_RATE, displayRefreshRate.coerceAtLeast(1f))
-            else -> displayRefreshRate
-        }
+        get() = if (launcherCovered) 1f else if (ambientCapture) minOf(AMBIENT_REFRESH_RATE, displayRefreshRate) else displayRefreshRate
 
     val isAvailable: Boolean
         get() = BackdropCapture.isAvailable && localToScreen != null
@@ -182,9 +181,6 @@ object ComposeLiquidGlass : BackdropClient {
 
     override val captureToken: Any?
         get() = inFlightRoot
-
-    override val allowsIdleBackoff: Boolean
-        get() = !excludeOwnWindows
 
     fun draw(
         drawScope: Any,
@@ -252,7 +248,11 @@ object ComposeLiquidGlass : BackdropClient {
         // View-local bounds (px) the backdrop capture must cover. A view that paints several tiles through
         // separate calls (the launcher's per-icon glass) passes the union of all of them, otherwise the capture
         // area would shrink to whichever tile was drawn last and the other tiles would sample outside the frame.
-        captureBounds: Rect? = null
+        captureBounds: Rect? = null,
+        // Records what should sit BEHIND this glass besides the captured wallpaper, in window coordinates (the
+        // launcher's own icons and folders, which the capture leaves out). The glass then blurs and refracts
+        // wallpaper + that content together. Null = wallpaper only, as before.
+        content: ((Canvas) -> Unit)? = null
     ): Boolean {
         if (width <= 0f || height <= 0f || !view.isAttachedToWindow) return false
 
@@ -339,29 +339,123 @@ object ComposeLiquidGlass : BackdropClient {
         renderer.setLight(light[0], light[1])
         canvas.save()
         canvas.translate(left, top)
-        val drawn = paint(
-            renderer,
-            canvas,
-            path,
-            current,
-            surface.root?.get() ?: this,
-            screenLeft,
-            screenTop,
-            width,
-            height,
-            corners,
-            blurRadius,
-            tint,
-            style,
-            alpha,
-            topExtend,
-            bottomExtend,
-            scaleX,
-            scaleY,
-            join
-        )
+        val over = content
+        // With content the glass samples wallpaper + that content; if that cannot be built (no hardware canvas,
+        // the content threw) it falls back to the plain wallpaper backdrop below.
+        val drawn = (over != null && ghostRoot == null &&
+            paintOver(renderer, canvas, path, current, root, screenLeft, screenTop, width, height, corners, blurRadius, tint, style, alpha, over)) ||
+            paint(
+                renderer,
+                canvas,
+                path,
+                current,
+                surface.root?.get() ?: this,
+                screenLeft,
+                screenTop,
+                width,
+                height,
+                corners,
+                blurRadius,
+                tint,
+                style,
+                alpha,
+                topExtend,
+                bottomExtend,
+                scaleX,
+                scaleY,
+                join
+            )
         canvas.restore()
         return drawn
+    }
+
+    // Glass over wallpaper + live view content. The backdrop frame excludes the launcher's own window (so the
+    // glass never samples itself), which is why icons and folders were missing from it. Here a RenderNode is
+    // recorded around the glass box in window coordinates: the wallpaper frame first, then `content` (the views
+    // that sit under the glass, not the glass's own layer), blurred as one picture, and handed to the shader as
+    // its source. Must run on the UI thread, inside a draw pass.
+    private fun paintOver(
+        renderer: LiquidGlassRenderer,
+        canvas: Canvas,
+        path: Path,
+        frame: BackdropFrame,
+        root: View,
+        screenLeft: Float,
+        screenTop: Float,
+        width: Float,
+        height: Float,
+        radii: FloatArray,
+        blurRadius: Float,
+        tint: Int,
+        style: LiquidGlassStyle,
+        alpha: Float,
+        content: (Canvas) -> Unit
+    ): Boolean {
+        if (!canvas.isHardwareAccelerated || frame.bitmap.isRecycled) return false
+        root.getLocationOnScreen(rootLocation)
+        val rootX = rootLocation[0]
+        val rootY = rootLocation[1]
+        // Glass box in window coordinates.
+        val boxLeft = screenLeft - rootX
+        val boxTop = screenTop - rootY
+        // What the shader can reach: the box plus its refraction pad plus the blur kernel. Kept inside the
+        // capture margin so the wallpaper frame still covers it.
+        val margin = ceil(blurRadius * 2f + minOf(width, height) * 0.3f).toInt().coerceIn(24, OVER_MARGIN_MAX)
+        val regionLeft = floor(boxLeft).toInt() - margin
+        val regionTop = floor(boxTop).toInt() - margin
+        val regionWidth = ceil(width).toInt() + margin * 2
+        val regionHeight = ceil(height).toInt() + margin * 2
+        if (regionWidth <= 0 || regionHeight <= 0) return false
+
+        val node = overNodes.getOrPut(root) { RenderNode("GlassLayerOverBackdrop") }
+        node.setPosition(0, 0, regionWidth, regionHeight)
+
+        // Wallpaper frame -> window coordinates.
+        overMatrix.setScale(1f / frame.scale, 1f / frame.scale)
+        overMatrix.postTranslate((frame.screenRect.left - rootX).toFloat(), (frame.screenRect.top - rootY).toFloat())
+        if (overBitmap !== frame.bitmap) {
+            overBitmap = frame.bitmap
+            overShader = BitmapShader(frame.bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            overPaint.shader = overShader
+        }
+        overShader?.setLocalMatrix(overMatrix)
+
+        var recorded = false
+        val recording = node.beginRecording(regionWidth, regionHeight)
+        try {
+            recording.translate(-regionLeft.toFloat(), -regionTop.toFloat())
+            recording.drawRect(
+                regionLeft.toFloat(),
+                regionTop.toFloat(),
+                (regionLeft + regionWidth).toFloat(),
+                (regionTop + regionHeight).toFloat(),
+                overPaint
+            )
+            content(recording)
+            recorded = true
+        } catch (throwable: Throwable) {
+            if (!overFailureLogged) {
+                overFailureLogged = true
+                HookEnv.log("ComposeLiquidGlass over-content failed", throwable)
+            }
+        } finally {
+            node.endRecording()
+        }
+        if (!recorded) return false
+
+        if (overBlurRadius != blurRadius || overBlur == null) {
+            overBlurRadius = blurRadius
+            overBlur = if (blurRadius > 0f) {
+                RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
+            } else {
+                null
+            }
+        }
+        node.setRenderEffect(overBlur)
+        // Source coordinates are the node's (window minus the region origin); the glass wants them relative to
+        // its own box.
+        overMatrix.setTranslate(regionLeft - boxLeft, regionTop - boxTop)
+        return renderer.drawSource(canvas, path, node, overMatrix, width, height, radii, tint, style, alpha)
     }
 
     private inline fun render(
@@ -650,15 +744,8 @@ object ComposeLiquidGlass : BackdropClient {
                 is GateVerdict.Cover -> {
                     launcherCovered = true
                     val rollback = verdict.rollback
-                    // `stable` is only populated after LOOKBACK_MS of clean frames; on a very early cover it is
-                    // still null. Dropping the frame then made frameFor() fall back to the global capture, which
-                    // during a shade open holds the shade itself, so the glass sampled it for a frame and flickered.
-                    // Keep (and freeze) the last accepted wallpaper frame instead, or the previous frozen one.
-                    val frozenFrame = rollback
-                        ?: frames[key]?.let { frozen(it) }
-                        ?: previousFrames[key]
-                    if (frozenFrame != null) {
-                        frames[key] = frozenFrame
+                    if (rollback != null) {
+                        frames[key] = rollback
                     } else {
                         frames.remove(key)
                     }
@@ -739,12 +826,10 @@ object ComposeLiquidGlass : BackdropClient {
             }
         }
         if (movedViews.isNotEmpty()) {
-            BackdropCapture.wake()
             movedViews.forEach { it.invalidate() }
             movedViews.clear()
         }
         if (composeMoved) {
-            BackdropCapture.wake()
             frameCount++
             frameState?.call("setIntValue", frameCount)
         }
@@ -851,12 +936,7 @@ object ComposeLiquidGlass : BackdropClient {
     // glass coming back. The last accepted frame is used instead of failing the draw.
     private fun frameFor(surface: GlassSurface): BackdropFrame? {
         val root = surface.root?.get() ?: return frame
-        // While the launcher is covered the global capture holds the shade, so a missing per-root frame must not
-        // fall back to it (that is the one-frame flicker). Prefer any frozen frame we kept for the root.
-        val perRoot = frames[root] ?: previousFrames[root]
-        if (perRoot != null) return perRoot
-        if (launcherCovered && isLauncherRoot(root)) return null
-        return frame
+        return frames[root] ?: frame
     }
 
     private fun isLive(surface: GlassSurface, now: Long): Boolean =
