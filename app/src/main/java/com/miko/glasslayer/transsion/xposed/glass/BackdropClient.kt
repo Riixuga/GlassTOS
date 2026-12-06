@@ -25,6 +25,12 @@ interface BackdropClient {
     val captureToken: Any?
         get() = null
 
+    // True when this client can be served from the previous capture while the screen behind it is not changing
+    // (BackdropCapture then slows its polling down and skips the blur). Off by default: the launcher gate watches
+    // consecutive captures to notice the shade covering the launcher, so it must keep seeing every one.
+    val allowsIdleBackoff: Boolean
+        get() = false
+
     fun captureRect(out: Rect): Boolean
 
     fun excludeLayers(out: MutableCollection<SurfaceControl>)

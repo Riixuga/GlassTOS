@@ -183,6 +183,9 @@ object ComposeLiquidGlass : BackdropClient {
     override val captureToken: Any?
         get() = inFlightRoot
 
+    override val allowsIdleBackoff: Boolean
+        get() = !excludeOwnWindows
+
     fun draw(
         drawScope: Any,
         shape: Any,
@@ -736,10 +739,12 @@ object ComposeLiquidGlass : BackdropClient {
             }
         }
         if (movedViews.isNotEmpty()) {
+            BackdropCapture.wake()
             movedViews.forEach { it.invalidate() }
             movedViews.clear()
         }
         if (composeMoved) {
+            BackdropCapture.wake()
             frameCount++
             frameState?.call("setIntValue", frameCount)
         }

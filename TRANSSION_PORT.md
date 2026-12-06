@@ -312,6 +312,32 @@ New file `xposed/launcher/LauncherWidgets.kt`; the old name-based Suggestions br
   liquid rim and fill switched off`, `clock: stock fill #.. removed from <class>`, and one `clock view tree` dump. If the
   clock still shows an opaque layer, the tree dump names the view that carries it.
 
+## `1.3.0-transsion.19`
+
+Shade / notification lag, without changing how anything looks. Three independent parts:
+
+- `LiquidGlassShader`: pixels deeper inside a card than both the refraction band and the rim reach are the plain
+  backdrop sample (offset, rim, lift and shade are exactly zero there), so the shader now returns that right after the
+  first `shape()` call instead of running four more `shape()` evaluations and three more image samples. About 55-60%
+  of a notification card or tile takes that path. The band keeps the full path (one sample fewer: green and alpha used
+  to be two identical `image.eval` calls). Checked against a port of the old shader on random shapes and styles: output
+  identical.
+- `CapturePacing`: "Full" no longer means one backdrop capture per panel refresh. Each capture is a window-manager call,
+  a compositor screen capture and a blur, and it invalidates every glass view, so at 90/120 Hz the shade was spending
+  its frame budget on capturing a wallpaper that does not move. Full is now capped at 60; Balanced / Saver / Ultra are
+  unchanged.
+- `BackdropCapture`: idle backoff (SystemUI and other non-launcher clients only, `BackdropClient.allowsIdleBackoff`).
+  The full rate is kept for 600 ms after any touch (`TouchTracker`), any glass view moving (`ComposeLiquidGlass.checkMoved`),
+  a changed capture area or a new client. After that each capture is checksummed (CRC32 of a read-back copy, never on the
+  full-rate path); while the screen behind the glass is identical the previous frame and its blur are re-sent and the
+  next capture is delayed 50, 100, then 150 ms. 150 ms stays under the 400 ms a glass view counts as alive, so views keep
+  repainting and nothing drops out. Any difference, touch or movement goes straight back to the full rate. If the
+  read-back is not possible the backoff switches itself off. The launcher process is excluded on purpose: its gate watches
+  consecutive captures to notice the shade covering it.
+- Not measured on a device. If something behind the glass looks one step late, lower `MAX_IDLE_MS` or `IDLE_STEP_MS` in
+  `BackdropCapture` (or raise `ACTIVE_WINDOW_MS`); setting `allowsIdleBackoff` to `false` in `ComposeLiquidGlass`
+  turns the backoff off completely.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,

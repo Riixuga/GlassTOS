@@ -56,8 +56,25 @@ object LiquidGlassShader {
         }
 
         half4 main(float2 coord) {
-            float2 e = float2(1.0, 0.0);
             float d = shape(coord);
+            // Deeper inside the shape than both the refraction band and the rim reach, nothing bends the image or
+            // lights it, so the result is the plain backdrop sample. Most of a card is like that: it skips the four
+            // extra shape() evaluations and three of the four image samples. The pixels are the same as the full
+            // path below (offset, rim, lift and shade are all exactly zero there).
+            float reach = max(max(edge, 1.0), rimWidth);
+            if (d <= -reach) {
+                if (overlay > 0.5) return half4(0.0);
+                half4 plain = image.eval(coord);
+                half plainLuma = dot(plain.rgb, half3(0.2126, 0.7152, 0.0722));
+                plain.rgb = clamp(mix(half3(plainLuma), plain.rgb, half(saturation)), 0.0, 1.0);
+                plain.rgb = mix(plain.rgb, half3(dim.rgb), half(dim.a));
+                plain.a = clamp(plain.a, 0.0, 1.0);
+                plain.rgb = clamp(plain.rgb, 0.0, plain.a);
+                if (plain.a < 0.02) return half4(0.0);
+                return plain;
+            }
+
+            float2 e = float2(1.0, 0.0);
             float2 normal = float2(
                 shape(coord + e.xy) - shape(coord - e.xy),
                 shape(coord + e.yx) - shape(coord - e.yx)
@@ -81,11 +98,13 @@ object LiquidGlassShader {
                 return half4(highlight, highlight, highlight, clamp(highlight + darken, 0.0, 1.0));
             }
 
+            // One sample serves both green and alpha (they were two identical image.eval calls).
+            half4 centre = image.eval(coord + offset);
             half4 color;
             color.r = image.eval(coord + offset * (1.0 + dispersion)).r;
-            color.g = image.eval(coord + offset).g;
+            color.g = centre.g;
             color.b = image.eval(coord + offset * (1.0 - dispersion)).b;
-            color.a = image.eval(coord + offset).a;
+            color.a = centre.a;
             half luma = dot(color.rgb, half3(0.2126, 0.7152, 0.0722));
             color.rgb = clamp(mix(half3(luma), color.rgb, half(saturation)), 0.0, 1.0);
             color.rgb = mix(color.rgb, half3(dim.rgb), half(dim.a));

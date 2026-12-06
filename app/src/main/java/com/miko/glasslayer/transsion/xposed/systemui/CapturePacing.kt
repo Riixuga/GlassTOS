@@ -24,6 +24,12 @@ object CapturePacing {
     private const val HOT_TENTHS = 400
     private const val COOL_TENTHS = 380
 
+    // "Full" used to mean one backdrop capture per panel refresh (90/120 Hz). Every capture is a window-manager call,
+    // a screen-capture on the compositor and a blur, and it invalidates every glass view, which is what made the
+    // shade stutter while it opened. The picture behind the glass does not move faster than this, so Full follows
+    // the panel only up to this rate.
+    private const val FULL_RATE_CAP_FPS = 60
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private var attempts = 0
     private var registered = false
@@ -110,6 +116,7 @@ object CapturePacing {
         val saver = if (powerSave) GlassConfig.batterySaverAction else BatterySaverAction.NONE
         val thermal = if (hot) GlassConfig.thermalAction else ThermalAction.NONE
         var fps = GlassConfig.captureFps
+        if (fps == 0 || fps > FULL_RATE_CAP_FPS) fps = FULL_RATE_CAP_FPS
         saver.mode?.let { fps = capped(fps, it.maxFps) }
         thermal.mode?.let { fps = capped(fps, it.maxFps) }
         BackdropCapture.maxFps = fps

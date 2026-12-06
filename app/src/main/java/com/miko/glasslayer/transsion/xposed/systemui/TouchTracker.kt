@@ -1,6 +1,7 @@
 package com.miko.glasslayer.transsion.xposed.systemui
 
 import android.view.MotionEvent
+import com.miko.glasslayer.transsion.xposed.glass.BackdropCapture
 import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.hook.hookAllBefore
@@ -42,6 +43,7 @@ internal object TouchTracker {
         }
         x = event.rawX
         y = event.rawY
+        BackdropCapture.wake()
         if (listening) ComposeLiquidGlass.requestFrame()
     }
 }
