@@ -64,7 +64,10 @@ object NotificationUnionBlur {
      * the media player keep the XOS look, and a build without the capture bridge keeps it through [GlassConfig].
      */
     private fun pageActive(page: Int): Boolean = GlassConfig.enabled && when (page) {
-        ROW -> GlassConfig.notificationsActive
+        // The lockscreen notification rows reuse the same ROW callers, so the stock (built-in) union blur is
+        // only switched off while glass is actually drawn on either the shade or the lockscreen. With both pages
+        // off the recorded XOS radius is put back, restoring the built-in blur instead of leaving the row dark.
+        ROW -> GlassConfig.notificationsActive || GlassConfig.lockscreenNotificationsActive
         MEDIA -> GlassConfig.mediaActive
         else -> false
     }

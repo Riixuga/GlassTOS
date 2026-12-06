@@ -1,6 +1,7 @@
 package com.miko.glasslayer.transsion.xposed.ioslock
 
 import android.graphics.Color
+import android.graphics.RenderEffect
 import android.graphics.drawable.GradientDrawable
 import android.view.View
 import com.miko.glasslayer.transsion.data.source.PrefKeys
@@ -13,6 +14,8 @@ import com.miko.glasslayer.transsion.xposed.systemui.ViewGlassUnderlay
 object IosLockGlass {
 
     private const val PILL_VIEW = "com.miko.ioslock.ui.PillView"
+
+    private val savedRenderEffects = java.util.WeakHashMap<View, RenderEffect?>()
 
     private fun isPill(view: View?): Boolean {
         val name = view?.javaClass?.name ?: return false
@@ -29,6 +32,8 @@ object IosLockGlass {
     }
 
     private fun attachGlass(view: View) {
+        // Keep the view's own render effect (XOS pill blur) so it can be restored when glass is turned off.
+        if (!savedRenderEffects.containsKey(view)) savedRenderEffects[view] = view.renderEffect
         view.setRenderEffect(null)
         ViewGlassUnderlay.attach(
             view,
@@ -52,7 +57,9 @@ object IosLockGlass {
                 method.isAccessible = true
                 method.intercept { chain ->
                     val pill = chain.args.getOrNull(0) as? View
-                    if (isPill(pill)) {
+                    // Only suppress XOS's own blur while our glass is actually active. When the lockscreen pill glass
+                    // is disabled, let XOS keep its built-in blur so the pill is not left blank.
+                    if (isPill(pill) && GlassConfig.lockscreenPillActive) {
                         if (method.returnType == Boolean::class.javaPrimitiveType || method.returnType == Boolean::class.java) {
                             false
                         } else {
@@ -73,7 +80,7 @@ object IosLockGlass {
             attached.intercept { chain ->
                 val result = chain.proceed()
                 val view = chain.thisObject as? View
-                if (isPill(view) && GlassConfig.lockscreenPill) {
+                if (isPill(view) && GlassConfig.lockscreenPillActive) {
                     Guard.run("IosLockGlass.pill", Unit) { attachGlass(view!!) }
                 }
                 result
@@ -87,8 +94,16 @@ object IosLockGlass {
             val draw = View::class.java.getDeclaredMethod("draw", android.graphics.Canvas::class.java).apply { isAccessible = true }
             draw.intercept { chain ->
                 val view = chain.thisObject as? View
-                if (isPill(view) && GlassConfig.lockscreenPill) {
-                    Guard.run("IosLockGlass.pill", Unit) { attachGlass(view!!) }
+                if (isPill(view)) {
+                    if (GlassConfig.lockscreenPillActive) {
+                        Guard.run("IosLockGlass.pill", Unit) { attachGlass(view!!) }
+                    } else {
+                        // Glass off: restore XOS's built-in pill blur instead of leaving it nulled.
+                        val nonNullView = view!!
+                        val original = savedRenderEffects[nonNullView]
+                        if (original !== nonNullView.renderEffect) nonNullView.setRenderEffect(original)
+                        if (ViewGlassUnderlay.isAttached(nonNullView)) ViewGlassUnderlay.detach(nonNullView)
+                    }
                 }
                 chain.proceed()
             }
