@@ -1,0 +1,28 @@
+name: Apply patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Apply glass-widgets.patch
+        run: |
+          test -f glass-widgets.patch
+          patch -p1 < glass-widgets.patch
+          rm glass-widgets.patch
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Glass for clock widget and AI Suggestions widget"
+          git push
