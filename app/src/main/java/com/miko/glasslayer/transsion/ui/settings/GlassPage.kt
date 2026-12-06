@@ -291,7 +291,6 @@ enum class GlassPage(
         true,
         // Dimming of the home screen while the notification shade is open, never on the lockscreen.
         listOf(GlassLevel.LAUNCHER_SHADE_DIM),
-        options = listOf(GlassToggle.LAUNCHER_ICONS)
     ),
     DOCK(
         R.string.mod_dock,
