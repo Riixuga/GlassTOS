@@ -1,0 +1,678 @@
+# Revert the IOSLock-style UI redesign (home hero, About, red accent, Beta version).
+# Run from the repo root:
+#   git apply revert-ioslock-ui.patch
+# Generated with: git diff -R d3d8358 HEAD
+diff --git b/app/build.gradle.kts a/app/build.gradle.kts
+index ec6e66f..00880a6 100644
+--- b/app/build.gradle.kts
++++ a/app/build.gradle.kts
+@@ -18,8 +18,8 @@ android {
+         applicationId = "com.miko.ghost"
+         minSdk = 36
+         targetSdk = 37
+-        versionCode = 18
+-        versionName = "1.19 Beta"
++        versionCode = 17
++        versionName = "1.19.beta"
+     }
+ 
+     val keystorePropertiesFile = rootProject.file("keystore.properties")
+diff --git b/app/src/main/java/com/miko/ghost/ui/about/AboutScreen.kt a/app/src/main/java/com/miko/ghost/ui/about/AboutScreen.kt
+index 8fa368b..2dd80a1 100644
+--- b/app/src/main/java/com/miko/ghost/ui/about/AboutScreen.kt
++++ a/app/src/main/java/com/miko/ghost/ui/about/AboutScreen.kt
+@@ -1,7 +1,6 @@
+ package com.miko.ghost.ui.about
+ 
+ import androidx.annotation.DrawableRes
+-import androidx.annotation.StringRes
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+ import androidx.compose.foundation.layout.Box
+@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.width
+@@ -28,10 +28,10 @@ import androidx.compose.ui.tooling.preview.Preview
+ import androidx.compose.ui.unit.dp
+ import com.miko.ghost.BuildConfig
+ import com.miko.ghost.R
++import com.miko.ghost.ui.components.AndroidGlassScene
+ import com.miko.ghost.ui.components.AppIcon
+ import com.miko.ghost.ui.components.GlassContainer
+ import com.miko.ghost.ui.components.PageScaffold
+-import com.miko.ghost.ui.components.PillButton
+ import com.miko.ghost.ui.components.openUrl
+ import com.miko.ghost.ui.components.pressable
+ import com.miko.ghost.ui.settings.RowDivider
+@@ -42,40 +42,15 @@ import com.miko.ghost.ui.theme.Hairline
+ import com.miko.ghost.ui.theme.OnInk
+ import com.miko.ghost.ui.theme.OnInkFaint
+ import com.miko.ghost.ui.theme.OnInkMuted
+-import com.miko.ghost.ui.theme.Surface
+ import com.kyant.shapes.Capsule
+ 
+ @Composable
+-fun AboutScreen(onBack: () -> Unit) {
+-    val context = LocalContext.current
+-    val telegramUrl = stringResource(R.string.telegram_url)
+-    val donateUrl = stringResource(R.string.donate_url)
+-    PageScaffold(stringResource(R.string.about_title), onBack, largeTitle = false) {
+-        item(key = "hero") { Identity() }
+-        item(key = "description") { Description() }
+-        item(key = "information_label") { SectionLabel(stringResource(R.string.about_information)) }
+-        item(key = "information") {
++fun AboutScreen(onBack: () -> Unit, onOpenLicenses: () -> Unit) {
++    PageScaffold(stringResource(R.string.about_title), onBack) {
++        item(key = "identity") { Identity() }
++        item(key = "licenses") {
+             GlassContainer(CardShape, Modifier.fillMaxWidth()) {
+-                InfoRow(R.drawable.ic_document, stringResource(R.string.about_version), BuildConfig.VERSION_NAME)
+-                RowDivider()
+-                InfoRow(R.drawable.ic_person, stringResource(R.string.about_author), stringResource(R.string.about_author_name))
+-                RowDivider()
+-                LinkRow(
+-                    R.drawable.ic_telegram,
+-                    stringResource(R.string.about_telegram),
+-                    stringResource(R.string.about_telegram_value),
+-                    accent = true
+-                ) { openUrl(context, telegramUrl) }
+-                RowDivider()
+-                DonateRow { openUrl(context, donateUrl) }
+-            }
+-        }
+-        item(key = "support_label") { SectionLabel(stringResource(R.string.about_support_section)) }
+-        item(key = "support") {
+-            GlassContainer(CardShape, Modifier.fillMaxWidth()) {
+-                LinkRow(R.drawable.ic_alert, stringResource(R.string.about_bug_report), stringResource(R.string.about_bug_report_hint)) {
+-                    openUrl(context, telegramUrl)
+-                }
++                LinkRow(R.drawable.ic_document, stringResource(R.string.licenses), stringResource(R.string.about_licenses_hint), onOpenLicenses)
+             }
+         }
+         item(key = "footer") {
+@@ -95,135 +70,49 @@ fun AboutScreen(onBack: () -> Unit) {
+ @Composable
+ private fun Identity() {
+     GlassContainer(CardShape, Modifier.fillMaxWidth()) {
++        AndroidGlassScene(
++            Modifier
++                .fillMaxWidth()
++                .height(SCENE_HEIGHT)
++                .padding(8.dp)
++                .clip(InnerShape)
++                .background(OnInk.copy(alpha = INNER_FILL))
++                .border(1.dp, Hairline, InnerShape)
++        )
+         Column(
+             Modifier
+                 .fillMaxWidth()
+-                .padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 26.dp),
++                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 22.dp),
+             horizontalAlignment = Alignment.CenterHorizontally
+         ) {
+-            Box(
+-                Modifier
+-                    .size(ICON_SIZE)
+-                    .clip(IconShape)
+-                    .background(Accent.copy(alpha = ICON_FILL)),
+-                contentAlignment = Alignment.Center
+-            ) {
+-                AppIcon(R.drawable.ic_launcher_monochrome, tint = Accent, size = 48.dp)
+-            }
+             Text(
+                 stringResource(R.string.app_name),
+                 style = MaterialTheme.typography.headlineLarge,
+-                color = OnInk,
+-                modifier = Modifier.padding(top = 16.dp)
+-            )
+-            Text(
+-                stringResource(R.string.version_label, BuildConfig.VERSION_NAME),
+-                style = MaterialTheme.typography.labelMedium,
+-                color = Accent,
+-                modifier = Modifier
+-                    .padding(top = 10.dp)
+-                    .clip(Capsule())
+-                    .background(Accent.copy(alpha = VERSION_FILL))
+-                    .padding(horizontal = 14.dp, vertical = 5.dp)
++                color = OnInk
+             )
+             Text(
+                 stringResource(R.string.about_tagline),
+                 style = MaterialTheme.typography.bodyMedium,
+                 color = OnInkMuted,
+                 textAlign = TextAlign.Center,
+-                modifier = Modifier.padding(top = 12.dp)
++                modifier = Modifier.padding(top = 4.dp)
+             )
+-        }
+-    }
+-}
+-
+-@Composable
+-private fun Description() {
+-    GlassContainer(CardShape, Modifier.fillMaxWidth()) {
+-        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 20.dp)) {
+             Text(
+-                stringResource(R.string.about_description),
+-                style = MaterialTheme.typography.bodyMedium,
+-                color = OnInkMuted
+-            )
+-            Text(
+-                stringResource(R.string.about_highlights),
+-                style = MaterialTheme.typography.titleSmall,
+-                color = OnInk,
+-                modifier = Modifier.padding(top = 18.dp, bottom = 2.dp)
++                stringResource(R.string.version_label, BuildConfig.VERSION_NAME),
++                style = MaterialTheme.typography.labelMedium,
++                color = Accent,
++                modifier = Modifier
++                    .padding(top = 14.dp)
++                    .clip(Capsule())
++                    .background(Accent.copy(alpha = VERSION_FILL))
++                    .padding(horizontal = 12.dp, vertical = 5.dp)
+             )
+-            Highlight(R.string.about_highlight_shade)
+-            Highlight(R.string.about_highlight_lockscreen)
+-            Highlight(R.string.about_highlight_media)
+-            Highlight(R.string.about_highlight_style)
+-            Column(
+-                Modifier
+-                    .fillMaxWidth()
+-                    .padding(top = 18.dp)
+-                    .clip(InnerShape)
+-                    .background(Surface)
+-                    .border(1.dp, Hairline, InnerShape)
+-                    .padding(14.dp)
+-            ) {
+-                Row(verticalAlignment = Alignment.CenterVertically) {
+-                    AppIcon(R.drawable.ic_info, tint = Accent, size = 16.dp)
+-                    Spacer(Modifier.width(8.dp))
+-                    Text(stringResource(R.string.about_requirements), style = MaterialTheme.typography.titleSmall, color = Accent)
+-                }
+-                Text(
+-                    stringResource(R.string.about_requirements_body),
+-                    style = MaterialTheme.typography.bodySmall,
+-                    color = OnInkMuted,
+-                    modifier = Modifier.padding(top = 8.dp)
+-                )
+-            }
+         }
+     }
+ }
+ 
+ @Composable
+-private fun Highlight(@StringRes text: Int) {
+-    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.Top) {
+-        Box(
+-            Modifier
+-                .size(CHECK_SIZE)
+-                .clip(CircleShape)
+-                .background(Accent.copy(alpha = ICON_FILL)),
+-            contentAlignment = Alignment.Center
+-        ) {
+-            AppIcon(R.drawable.ic_check, tint = Accent, size = 13.dp)
+-        }
+-        Spacer(Modifier.width(10.dp))
+-        Text(
+-            stringResource(text),
+-            style = MaterialTheme.typography.bodySmall,
+-            color = OnInk,
+-            modifier = Modifier
+-                .weight(1f)
+-                .padding(top = 2.dp)
+-        )
+-    }
+-}
+-
+-@Composable
+-private fun InfoRow(@DrawableRes icon: Int, title: String, value: String) {
+-    Row(
+-        Modifier
+-            .fillMaxWidth()
+-            .padding(start = 16.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
+-        verticalAlignment = Alignment.CenterVertically
+-    ) {
+-        IconBadge(icon)
+-        Spacer(Modifier.width(14.dp))
+-        Column(Modifier.weight(1f)) {
+-            Text(title, style = MaterialTheme.typography.labelMedium, color = OnInkMuted, maxLines = 1)
+-            Text(value, style = MaterialTheme.typography.titleSmall, color = OnInk, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+-        }
+-    }
+-}
+-
+-@Composable
+-private fun LinkRow(@DrawableRes icon: Int, title: String, subtitle: String, accent: Boolean = false, onClick: () -> Unit) {
++private fun LinkRow(@DrawableRes icon: Int, title: String, subtitle: String, onClick: () -> Unit) {
+     Row(
+         Modifier
+             .fillMaxWidth()
+@@ -231,64 +120,35 @@ private fun LinkRow(@DrawableRes icon: Int, title: String, subtitle: String, acc
+             .padding(start = 16.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
+         verticalAlignment = Alignment.CenterVertically
+     ) {
+-        IconBadge(icon)
++        Box(
++            Modifier
++                .size(40.dp)
++                .clip(CircleShape)
++                .background(Accent.copy(alpha = ICON_FILL)),
++            contentAlignment = Alignment.Center
++        ) {
++            AppIcon(icon, tint = Accent, size = 20.dp)
++        }
+         Spacer(Modifier.width(14.dp))
+         Column(Modifier.weight(1f)) {
+-            Text(title, style = MaterialTheme.typography.labelMedium, color = OnInkMuted, maxLines = 1)
+-            Text(subtitle, style = MaterialTheme.typography.titleSmall, color = if (accent) Accent else OnInkMuted, maxLines = 2)
++            Text(title, style = MaterialTheme.typography.titleSmall, color = OnInk, maxLines = 1)
++            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = OnInkMuted, maxLines = 1)
+         }
+         AppIcon(R.drawable.ic_chevron, tint = OnInkMuted, size = 18.dp)
+     }
+ }
+ 
+-@Composable
+-private fun DonateRow(onClick: () -> Unit) {
+-    Row(
+-        Modifier
+-            .fillMaxWidth()
+-            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
+-        verticalAlignment = Alignment.CenterVertically
+-    ) {
+-        IconBadge(R.drawable.ic_coffee)
+-        Spacer(Modifier.width(14.dp))
+-        Text(
+-            stringResource(R.string.about_donate),
+-            style = MaterialTheme.typography.titleSmall,
+-            color = OnInk,
+-            maxLines = 1,
+-            modifier = Modifier.weight(1f)
+-        )
+-        PillButton(stringResource(R.string.about_donate_button), Accent, onClick, icon = R.drawable.ic_coffee)
+-    }
+-}
+-
+-@Composable
+-private fun IconBadge(@DrawableRes icon: Int) {
+-    Box(
+-        Modifier
+-            .size(BADGE_SIZE)
+-            .clip(BadgeShape)
+-            .background(Accent.copy(alpha = ICON_FILL)),
+-        contentAlignment = Alignment.Center
+-    ) {
+-        AppIcon(icon, tint = Accent, size = 18.dp)
+-    }
+-}
+-
+ @Preview(showSystemUi = true, device = "spec:width=411dp,height=891dp")
+ @Composable
+ private fun AboutPreview() {
+     GlassLayerTheme(dark = true) {
+-        AboutScreen(onBack = {})
++        AboutScreen(onBack = {}, onOpenLicenses = {})
+     }
+ }
+ 
+ private val CardShape = RoundedCornerShape(28.dp)
+-private val InnerShape = RoundedCornerShape(18.dp)
+-private val IconShape = RoundedCornerShape(22.dp)
+-private val BadgeShape = RoundedCornerShape(13.dp)
+-private val ICON_SIZE = 80.dp
+-private val BADGE_SIZE = 38.dp
+-private val CHECK_SIZE = 22.dp
++private val InnerShape = RoundedCornerShape(22.dp)
++private val SCENE_HEIGHT = 180.dp
+ private const val VERSION_FILL = 0.16f
++private const val INNER_FILL = 0.05f
+ private const val ICON_FILL = 0.16f
+diff --git b/app/src/main/java/com/miko/ghost/ui/components/PageScaffold.kt a/app/src/main/java/com/miko/ghost/ui/components/PageScaffold.kt
+index bb124ad..45fd416 100644
+--- b/app/src/main/java/com/miko/ghost/ui/components/PageScaffold.kt
++++ a/app/src/main/java/com/miko/ghost/ui/components/PageScaffold.kt
+@@ -45,7 +45,6 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+ fun PageScaffold(
+     title: String,
+     onBack: (() -> Unit)? = null,
+-    largeTitle: Boolean = true,
+     overlay: @Composable BoxScope.() -> Unit = {},
+     actions: @Composable RowScope.() -> Unit = {},
+     pinned: (@Composable () -> Unit)? = null,
+@@ -90,9 +89,7 @@ fun PageScaffold(
+                 ),
+                 verticalArrangement = Arrangement.spacedBy(12.dp)
+             ) {
+-                if (largeTitle) {
+-                    item(key = TITLE_KEY) { ScreenTitle(title, Modifier.graphicsLayer { alpha = 1f - collapse }) }
+-                }
++                item(key = TITLE_KEY) { ScreenTitle(title, Modifier.graphicsLayer { alpha = 1f - collapse }) }
+                 if (pinned != null) {
+                     item(key = PINNED_KEY) {
+                         Spacer(
+diff --git b/app/src/main/java/com/miko/ghost/ui/navigation/AppNavigation.kt a/app/src/main/java/com/miko/ghost/ui/navigation/AppNavigation.kt
+index 9b794bc..3d3eacc 100644
+--- b/app/src/main/java/com/miko/ghost/ui/navigation/AppNavigation.kt
++++ a/app/src/main/java/com/miko/ghost/ui/navigation/AppNavigation.kt
+@@ -13,6 +13,8 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+ import androidx.navigation3.ui.NavDisplay
+ import com.miko.ghost.di.AppContainer
+ import com.miko.ghost.ui.about.AboutScreen
++import com.miko.ghost.ui.licenses.LicensesScreen
++import com.miko.ghost.ui.licenses.licensesViewModelFactory
+ import com.miko.ghost.ui.onboarding.OnboardingScreen
+ import com.miko.ghost.ui.onboarding.onboardingViewModelFactory
+ import com.miko.ghost.ui.settings.GlassPageScreen
+@@ -71,7 +73,10 @@ fun AppNavigation(container: AppContainer) {
+                 StatusScreen(viewModel(factory = statusViewModelFactory(container)), onBack = { back() })
+             }
+             entry<AboutRoute> {
+-                AboutScreen(onBack = { back() })
++                AboutScreen(onBack = { back() }, onOpenLicenses = { backStack.add(LicensesRoute) })
++            }
++            entry<LicensesRoute> {
++                LicensesScreen(viewModel(factory = licensesViewModelFactory(container)), onBack = { back() })
+             }
+         }
+     )
+diff --git b/app/src/main/java/com/miko/ghost/ui/settings/HeroCard.kt a/app/src/main/java/com/miko/ghost/ui/settings/HeroCard.kt
+deleted file mode 100644
+index 20a4500..0000000
+--- b/app/src/main/java/com/miko/ghost/ui/settings/HeroCard.kt
++++ /dev/null
+@@ -1,131 +0,0 @@
+-package com.miko.ghost.ui.settings
+-
+-import androidx.compose.foundation.background
+-import androidx.compose.foundation.layout.Box
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.Spacer
+-import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.layout.size
+-import androidx.compose.foundation.layout.width
+-import androidx.compose.foundation.shape.CircleShape
+-import androidx.compose.foundation.shape.RoundedCornerShape
+-import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.Text
+-import androidx.compose.runtime.Composable
+-import androidx.compose.ui.Alignment
+-import androidx.compose.ui.Modifier
+-import androidx.compose.ui.draw.clip
+-import androidx.compose.ui.graphics.Color
+-import androidx.compose.ui.res.stringResource
+-import androidx.compose.ui.unit.dp
+-import com.miko.ghost.BuildConfig
+-import com.miko.ghost.R
+-import com.miko.ghost.domain.model.ModuleStatus
+-import com.miko.ghost.ui.components.AppIcon
+-import com.miko.ghost.ui.components.GlassContainer
+-import com.miko.ghost.ui.theme.Accent
+-import com.miko.ghost.ui.theme.LocalPalette
+-import com.miko.ghost.ui.theme.Negative
+-import com.miko.ghost.ui.theme.OnInk
+-import com.miko.ghost.ui.theme.OnInkMuted
+-import com.miko.ghost.ui.theme.Positive
+-import com.miko.ghost.ui.theme.Surface
+-import com.miko.ghost.ui.theme.Warning
+-import com.kyant.shapes.Capsule
+-
+-@Composable
+-internal fun HeroCard(status: ModuleStatus, modifier: Modifier = Modifier) {
+-    val tint = if (LocalPalette.current.isDark) HERO_TINT_DARK else HERO_TINT_LIGHT
+-    GlassContainer(HeroShape, modifier.fillMaxWidth(), tint = { tint }) {
+-        Row(
+-            Modifier
+-                .fillMaxWidth()
+-                .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 20.dp),
+-            verticalAlignment = Alignment.CenterVertically
+-        ) {
+-            Box(
+-                Modifier
+-                    .size(ICON_SIZE)
+-                    .clip(IconShape)
+-                    .background(Accent.copy(alpha = ICON_FILL)),
+-                contentAlignment = Alignment.Center
+-            ) {
+-                AppIcon(R.drawable.ic_launcher_monochrome, tint = Accent, size = 40.dp)
+-            }
+-            Spacer(Modifier.width(16.dp))
+-            Column(Modifier.weight(1f)) {
+-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium, color = OnInk)
+-                Text(
+-                    stringResource(R.string.about_tagline),
+-                    style = MaterialTheme.typography.bodySmall,
+-                    color = OnInkMuted,
+-                    modifier = Modifier.padding(top = 2.dp)
+-                )
+-            }
+-        }
+-        Row(
+-            Modifier
+-                .fillMaxWidth()
+-                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+-            verticalAlignment = Alignment.CenterVertically
+-        ) {
+-            StatusPill(status)
+-            Spacer(Modifier.weight(1f))
+-            VersionPill(stringResource(R.string.hero_version, BuildConfig.VERSION_NAME))
+-        }
+-    }
+-}
+-
+-@Composable
+-private fun StatusPill(status: ModuleStatus) {
+-    val label = when {
+-        status.safeMode -> stringResource(R.string.hero_paused)
+-        !status.frameworkActive -> stringResource(R.string.hero_detached)
+-        status.restartNeeded -> stringResource(R.string.hero_restart)
+-        else -> stringResource(R.string.hero_running)
+-    }
+-    val dot = when {
+-        status.safeMode || !status.frameworkActive -> Negative
+-        status.restartNeeded -> Warning
+-        else -> Positive
+-    }
+-    Row(
+-        Modifier
+-            .clip(Capsule())
+-            .background(Surface)
+-            .padding(horizontal = 14.dp, vertical = 8.dp),
+-        verticalAlignment = Alignment.CenterVertically
+-    ) {
+-        Box(
+-            Modifier
+-                .size(DOT_SIZE)
+-                .background(dot, CircleShape)
+-        )
+-        Spacer(Modifier.width(8.dp))
+-        Text(label, style = MaterialTheme.typography.labelLarge, color = OnInk, maxLines = 1)
+-    }
+-}
+-
+-@Composable
+-private fun VersionPill(text: String) {
+-    Text(
+-        text,
+-        style = MaterialTheme.typography.labelLarge,
+-        color = OnInk,
+-        maxLines = 1,
+-        modifier = Modifier
+-            .clip(Capsule())
+-            .background(Surface)
+-            .padding(horizontal = 14.dp, vertical = 8.dp)
+-    )
+-}
+-
+-private val HeroShape = RoundedCornerShape(30.dp)
+-private val IconShape = RoundedCornerShape(20.dp)
+-private val ICON_SIZE = 64.dp
+-private val DOT_SIZE = 8.dp
+-private const val ICON_FILL = 0.18f
+-private val HERO_TINT_DARK = Color(0xFF0A1C4A).copy(alpha = 0.55f)
+-private val HERO_TINT_LIGHT = Color(0xFF2F5FD0).copy(alpha = 0.3f)
+diff --git b/app/src/main/java/com/miko/ghost/ui/settings/SectionLabel.kt a/app/src/main/java/com/miko/ghost/ui/settings/SectionLabel.kt
+index 88837dd..8809fd7 100644
+--- b/app/src/main/java/com/miko/ghost/ui/settings/SectionLabel.kt
++++ a/app/src/main/java/com/miko/ghost/ui/settings/SectionLabel.kt
+@@ -11,7 +11,7 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.unit.dp
+ import com.miko.ghost.ui.components.AppIcon
+-import com.miko.ghost.ui.theme.Accent
++import com.miko.ghost.ui.theme.OnInkMuted
+ 
+ @Composable
+ internal fun SectionLabel(text: String, modifier: Modifier = Modifier, @DrawableRes icon: Int? = null) {
+@@ -20,7 +20,7 @@ internal fun SectionLabel(text: String, modifier: Modifier = Modifier, @Drawable
+         verticalAlignment = Alignment.CenterVertically,
+         horizontalArrangement = Arrangement.spacedBy(8.dp)
+     ) {
+-        if (icon != null) AppIcon(icon, tint = Accent, size = 16.dp)
+-        Text(text, style = MaterialTheme.typography.labelLarge, color = Accent)
++        if (icon != null) AppIcon(icon, tint = OnInkMuted, size = 16.dp)
++        Text(text, style = MaterialTheme.typography.labelLarge, color = OnInkMuted)
+     }
+ }
+diff --git b/app/src/main/java/com/miko/ghost/ui/settings/SettingsScreen.kt a/app/src/main/java/com/miko/ghost/ui/settings/SettingsScreen.kt
+index fefef35..0763169 100644
+--- b/app/src/main/java/com/miko/ghost/ui/settings/SettingsScreen.kt
++++ a/app/src/main/java/com/miko/ghost/ui/settings/SettingsScreen.kt
+@@ -39,9 +39,7 @@ fun SettingsScreen(
+         .graphicsLayer { alpha = dim }
+ 
+     PageScaffold(
+-        // The hero card carries the app name, so the bar stays empty on the home screen.
+-        title = "",
+-        largeTitle = false,
++        title = stringResource(R.string.app_name),
+         overlay = {
+             HomeMenu(
+                 visible = menuOpen,
+@@ -59,9 +57,6 @@ fun SettingsScreen(
+             item(key = "restart") { RestartBanner(state.restart, state.status.safeMode, viewModel::onRestart, Modifier.animateItem()) }
+         }
+         if (!state.loaded) return@PageScaffold
+-        item(key = "hero") {
+-            HeroCard(state.status, Modifier.animateItem())
+-        }
+         item(key = "master") {
+             MasterCard(enabled) { viewModel.onToggle(GlassToggle.ENABLED, it) }
+         }
+diff --git b/app/src/main/java/com/miko/ghost/ui/theme/Palettes.kt a/app/src/main/java/com/miko/ghost/ui/theme/Palettes.kt
+index aab786d..8454036 100644
+--- b/app/src/main/java/com/miko/ghost/ui/theme/Palettes.kt
++++ a/app/src/main/java/com/miko/ghost/ui/theme/Palettes.kt
+@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
+ 
+ val LightPalette = Palette(
+     isDark = false,
+-    ink = Color(0xFFF2F5FB),
++    ink = Color(0xFFF2F2F7),
+     onInk = Color(0xFF000000),
+     onInkMuted = Color(0x993C3C43),
+     onInkFaint = Color(0x4D3C3C43),
+@@ -13,12 +13,12 @@ val LightPalette = Palette(
+     accent = Color(0xFFFF0038),
+     toggleTrack = Color(0xFF787878).copy(alpha = 0.2f),
+     toggleOn = Color(0xFFFF0038),
+-    mesh = listOf(Color(0xFFF1F5FC), Color(0xFFC6D8F0), Color(0xFFCBD3F2), Color(0xFFD2E6F2))
++    mesh = listOf(Color(0xFFF5F6F8), Color(0xFFCFE8EC), Color(0xFFD6E2F3), Color(0xFFD2EEE0))
+ )
+ 
+ val DarkPalette = Palette(
+     isDark = true,
+-    ink = Color(0xFF01030A),
++    ink = Color(0xFF050816),
+     onInk = Color(0xFFF2F2F7),
+     onInkMuted = Color(0x99EBEBF5),
+     onInkFaint = Color(0x4DEBEBF5),
+@@ -27,5 +27,5 @@ val DarkPalette = Palette(
+     accent = Color(0xFFFF0038),
+     toggleTrack = Color(0xFF787880).copy(alpha = 0.36f),
+     toggleOn = Color(0xFFFF0038),
+-    mesh = listOf(Color(0xFF01030C), Color(0xFF02091D), Color(0xFF03102F), Color(0xFF010208))
++    mesh = listOf(Color(0xFF050816), Color(0xFF0A1230), Color(0xFF0F1B4A), Color(0xFF140A1F))
+ )
+diff --git b/app/src/main/res/drawable/ic_telegram.xml a/app/src/main/res/drawable/ic_telegram.xml
+deleted file mode 100644
+index bc6c8ac..0000000
+--- b/app/src/main/res/drawable/ic_telegram.xml
++++ /dev/null
+@@ -1,13 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="24dp"
+-    android:height="24dp"
+-    android:viewportWidth="24"
+-    android:viewportHeight="24">
+-    <path
+-        android:pathData="M3.2,4.2l17.4,7.8l-17.4,7.8l0.1,-6l11,-1.8l-11,-1.8z"
+-        android:strokeWidth="1.8"
+-        android:strokeColor="#FFFFFFFF"
+-        android:strokeLineCap="round"
+-        android:strokeLineJoin="round" />
+-</vector>
+diff --git b/app/src/main/res/values/colors.xml a/app/src/main/res/values/colors.xml
+index 6ac452a..ddbf0ee 100644
+--- b/app/src/main/res/values/colors.xml
++++ a/app/src/main/res/values/colors.xml
+@@ -1,5 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <color name="ink">#FF01030A</color>
+-    <color name="splash_icon_background">#FF0A1C4A</color>
++    <color name="ink">#FF0E1014</color>
++    <color name="splash_icon_background">#FF111111</color>
+ </resources>
+diff --git b/app/src/main/res/values/strings.xml a/app/src/main/res/values/strings.xml
+index 590accb..a2bf151 100644
+--- b/app/src/main/res/values/strings.xml
++++ a/app/src/main/res/values/strings.xml
+@@ -330,7 +330,7 @@
+     <string name="about_developer">Developer</string>
+     <string name="about_developer_name">DrDisagree</string>
+     <string name="about_licenses_hint">Open source notices</string>
+-    <string name="about_footer">© 2026 Miko Batagor</string>
++    <string name="about_footer">Free and open source</string>
+     <string name="version_label">Version %1$s</string>
+     <string name="licenses">Licenses</string>
+     <string name="license_liquid_glass">AndroidLiquidGlass / Backdrop</string>
+@@ -383,31 +383,4 @@
+     <string name="section_position">Position</string>
+     <string name="level_island_offset">Vertical position</string>
+     <string name="value_dp">%1$.1f dp</string>
+-    <string name="hero_version">v%1$s</string>
+-    <string name="hero_running">Glass is running</string>
+-    <string name="hero_restart">Restart needed</string>
+-    <string name="hero_detached">Framework not detected</string>
+-    <string name="hero_paused">Glass paused</string>
+-
+-    <string name="about_description">Ghost brings real liquid glass to the notification shade, quick settings and lock screen of Transsion devices. Every surface refracts, blurs and reflects whatever sits behind it, so menus, tiles and notifications feel like part of the wallpaper instead of layers above it.</string>
+-    <string name="about_highlights">Highlights</string>
+-    <string name="about_highlight_shade">Glass notification shade, quick settings tiles and footer buttons</string>
+-    <string name="about_highlight_lockscreen">Lockscreen notifications, pill, shortcuts and PIN pad in glass</string>
+-    <string name="about_highlight_media">Media player, volume panel and dialogs that refract the backdrop</string>
+-    <string name="about_highlight_style">Per-surface tint and glass style, applied live without a restart</string>
+-    <string name="about_requirements">Requirements</string>
+-    <string name="about_requirements_body">Root access and an Xposed framework (LSPosed or Vector) with SystemUI in scope. After enabling the module, restart SystemUI.</string>
+-    <string name="about_information">Information</string>
+-    <string name="about_version">Version</string>
+-    <string name="about_author">Author</string>
+-    <string name="about_author_name">Miko Batagor</string>
+-    <string name="about_telegram">Telegram channel</string>
+-    <string name="about_telegram_value">Batagor stuff</string>
+-    <string name="about_donate">Donate</string>
+-    <string name="about_donate_button">Buy me a coffee</string>
+-    <string name="about_support_section">Support</string>
+-    <string name="about_bug_report">Bug report</string>
+-    <string name="about_bug_report_hint">Send a report to the developer via Telegram</string>
+-    <string name="telegram_url" translatable="false">https://t.me/jstzrvxstuff</string>
+-    <string name="donate_url" translatable="false">https://sociabuzz.com/mikobatagore</string>
+ </resources>
