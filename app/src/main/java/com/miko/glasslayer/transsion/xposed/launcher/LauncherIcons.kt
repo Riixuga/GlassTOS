@@ -14,6 +14,7 @@ import android.view.ViewTreeObserver
 import android.widget.TextView
 import android.view.Choreographer
 import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
+import com.miko.glasslayer.transsion.xposed.glass.GlassStill
 import com.miko.glasslayer.transsion.xposed.hook.Guard
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.hook.callStatic
@@ -232,9 +233,12 @@ object LauncherIcons {
             return chain.proceed()
         }
         if (LauncherShapes.quiet) {
-            // Covered by the shade or the keyguard: the page is not visible, so the tile is not painted and the
-            // at-rest frame loop stops with it (see IconTiles.doFrame). ComposeLiquidGlass redraws the page once the
-            // launcher is shown again, which restarts both.
+            // Covered by the shade or the keyguard: the page is not visible, so the glass is not painted and the
+            // at-rest frame loop stops with it (see IconTiles.doFrame). The still of the last captured frame is
+            // drawn instead. ComposeLiquidGlass redraws the page once the launcher is shown again, which restarts
+            // both.
+            val canvas = chain.args.firstOrNull() as? Canvas ?: return null
+            GlassStill.draw(view, canvas)
             return null
         }
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()

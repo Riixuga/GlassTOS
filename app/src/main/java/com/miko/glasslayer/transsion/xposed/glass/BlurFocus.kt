@@ -13,7 +13,8 @@ import com.miko.glasslayer.transsion.data.source.PrefKeys
 // Two inputs, one per process:
 //   launcherCovered  set by the launcher backdrop gate (ComposeLiquidGlass) when the launcher window loses the
 //                    focus, i.e. the notification shade, quick settings or the keyguard are in front of it.
-//                    LauncherShapes.quiet drops the launcher glass while it is set.
+//                    LauncherShapes.quiet drops the launcher glass while it is set, and GlassStill keeps the last
+//                    captured frame of the dock, folders, icons and pills in its place.
 //   locked           set from StatusBarStateControllerImpl in SystemUI while the keyguard is showing with the
 //                    shade closed (see KeyguardFocus). Only the surfaces below stay live then; everything else
 //                    gets its glass back once the screen is unlocked.

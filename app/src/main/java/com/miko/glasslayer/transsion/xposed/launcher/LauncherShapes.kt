@@ -22,6 +22,7 @@ import com.miko.glasslayer.transsion.data.source.PrefKeys
 import com.miko.glasslayer.transsion.xposed.glass.BlurFocus
 import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
 import com.miko.glasslayer.transsion.xposed.glass.GlassLight
+import com.miko.glasslayer.transsion.xposed.glass.GlassStill
 import com.miko.glasslayer.transsion.xposed.glass.LiquidGlassStyle
 import com.miko.glasslayer.transsion.xposed.glass.OutlineRadius
 import com.miko.glasslayer.transsion.xposed.hook.Guard
@@ -86,13 +87,17 @@ object LauncherShapes {
 
     // The launcher is covered: the notification shade is pulled over the home screen, or the keyguard is up
     // (ComposeLiquidGlass sets BlurFocus.launcherCovered from the window focus of its own gate). Nothing of the
-    // dock or the tiles is visible then, so LauncherGlass drops both passes and draws nothing at all, the folder and
-    // icon frame loops stop, and the backdrop capture idles. This is what removes the stutter when the shade opens.
+    // dock, the tiles or the pills is visible then, so LauncherGlass and LauncherIcons draw the still captured from
+    // the window instead (GlassStill), the folder and icon frame loops stop, and the backdrop capture idles. This is
+    // what removes the stutter when the shade opens.
+    //
+    // `pending` keeps the cover off for the handful of frames the still capture is in flight, so the capture really
+    // holds the live glass. A capture that fails leaves `pending` false and no still, i.e. the shapes stay blank.
     //
     // Deliberately not folded into `active`: that also hands the stock pill back, and the stock XOS union blur would
     // then run behind the shade, which is the work this is meant to drop.
     internal val quiet: Boolean
-        get() = BlurFocus.launcherCovered
+        get() = BlurFocus.launcherCovered && !GlassStill.pending
 
     internal fun drawBody(
         view: View,

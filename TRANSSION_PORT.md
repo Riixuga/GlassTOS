@@ -308,6 +308,29 @@ folder tile and every icon tile from the backdrop capture on every display frame
   `KeyguardFocus: state=.. lockscreen-only=..`; if the dock or the icons lose their glass and it does not come back,
   the missing line says which step failed.
 
+## `1.3.0-transsion.19`
+
+Three fixes on top of `.18`, all launcher-side.
+
+- The pills are gated too. `.18` only closed the dock, the folder tiles and the icon page; the home screen Search
+  pill, the AI Suggestions cards and the page indicator kept drawing their live glass behind the shade. `PillBody.draw`
+  and `PillEdge.draw` in `LauncherPills` now read `LauncherShapes.quiet` as well, so every `GlassPills.attach`
+  surface (search pill, AI suggestions, page indicator, App Library cards) follows the same cover.
+- The glass is no longer simply dropped when it stops: its last frame is kept as a still (`xposed/glass/GlassStill.kt`).
+  When the cover starts, `ComposeLiquidGlass.cover(true)` captures the launcher's **own window layer** once
+  (`ScreenCaptureBridge.captureLayer`, the same `ScreenCapture.captureLayers` path the backdrop uses, but with the
+  launcher window as the captured layer instead of the display, so the shade is not in the picture). Every glass view
+  then draws its crop of that bitmap in view coordinates while the glass is off: dock helper / overlay / hotseat body,
+  folder tile, icon page and pills. `cover(false)` (the launcher holds the focus again, or accepts a new frame)
+  clears the still and the bitmap, and the live glass takes over again. So the dock, folders, icons and pills show
+  their last glass frame while the shade is open or closing, and switch back to live glass when it is gone.
+- `LauncherShapes.quiet` is `BlurFocus.launcherCovered && !GlassStill.pending`. The capture takes a few frames; the
+  glass keeps drawing until the still lands (`pending`), so the picture really is the live glass, not a blank frame.
+  A capture that fails leaves `pending` false and no still, i.e. the old blank-until-resume behaviour.
+- Not verified on a device. Check the log for `GlassStill: N still(s) from a WxH window capture` and
+  `GlassStill: still dropped`; `GlassStill: window capture unavailable` or `layer capture failed: ...` means the
+  launcher refused the layer capture, and the shapes stay blank until the glass resumes as before.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,

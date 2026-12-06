@@ -24,6 +24,7 @@ import com.miko.glasslayer.transsion.xposed.hook.callStatic
 import com.miko.glasslayer.transsion.xposed.hook.field
 import java.lang.reflect.Method
 import java.lang.ref.WeakReference
+import java.util.LinkedHashSet
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -714,7 +715,32 @@ object ComposeLiquidGlass : BackdropClient {
         }
         // Only the launcher process (excludeOwnWindows) has the frame loops this watcher restarts. In SystemUI the
         // gate also runs for its own roots, and there the surfaces come back from their own draw calls.
-        if (covered && excludeOwnWindows) watchFocus() else watchPosted = false
+        if (covered) {
+            // The launcher window still holds the last glass frame in its buffer; it is captured once so its shapes
+            // can keep that picture while the glass itself is off (see GlassStill).
+            captureStill()
+            if (excludeOwnWindows) watchFocus() else watchPosted = false
+        } else {
+            GlassStill.clear()
+            watchPosted = false
+        }
+    }
+
+    // One capture of the launcher's own window layer, taken on the first frame of the cover: the still of every
+    // glass shape on screen. Nothing is captured without keepAliveViews (the launcher glass), and a failed capture
+    // leaves no still, which is the old behaviour (the shapes stay blank until the glass resumes).
+    private fun captureStill() {
+        if (!excludeOwnWindows || GlassStill.pending || GlassStill.frozen) return
+        val root = topRoot?.get() ?: return
+        val surface = synchronized(ownSurfaces) { ownSurfaces[root] } ?: return
+        val targets = LinkedHashSet<View>()
+        keepAliveViews.keys.forEach { if (it.isAttachedToWindow && it.rootView === root) targets.add(it) }
+        views.keys.forEach { if (it.isAttachedToWindow && it.rootView === root) targets.add(it) }
+        if (targets.isEmpty()) return
+        GlassStill.start(surface, targets) {
+            // A shape may have painted a frame between the cover and the capture; redraw them with the still.
+            targets.forEach { if (it.isAttachedToWindow) it.invalidate() }
+        }
     }
 
     // While it is covered nothing on the launcher is repainted (its own frame loops stop with

@@ -134,6 +134,38 @@ object ScreenCaptureBridge {
         }
     }
 
+    // Capture of one window layer instead of the display: the frame that layer last composited, with nothing
+    // above it (the notification shade or the keyguard are other layers). Used once when the launcher is covered,
+    // so its shapes can keep the last glass frame as a still (see GlassStill).
+    fun captureLayer(layer: SurfaceControl, scale: Float, onResult: (Bitmap?) -> Unit): Boolean {
+        if (!layer.isValid) return false
+        val constructor = layerBuilderConstructor ?: return false
+        val captureLayers = captureLayers ?: return false
+        val listenerConstructor = listenerConstructor ?: return false
+        return try {
+            val consumer = ObjIntConsumer<Any?> { buffer, _ ->
+                val bitmap = Guard.run(RESULT_TAG, null) { buffer?.toBitmap() }
+                Guard.run(RESULT_TAG, Unit) { onResult(bitmap) }
+            }
+            val listener = listenerConstructor.newInstance(consumer)
+            val status = Guard.run(ROOT_TAG, null) {
+                val builder = constructor.newInstance(layer)
+                runCatching { builder.call("setFrameScale", scale) }
+                captureLayers.invoke(null, builder.call("build"), listener) as? Int ?: -1
+            } ?: -1
+            if (status == 0) {
+                true
+            } else {
+                report("layer capture status $status")
+                false
+            }
+        } catch (throwable: Throwable) {
+            val cause = (throwable as? InvocationTargetException)?.targetException ?: throwable
+            report("layer capture failed: ${cause.javaClass.name}: ${cause.message}")
+            false
+        }
+    }
+
     private fun captureRoot(displayId: Int, crop: Rect, scale: Float, exclude: Array<SurfaceControl>, listener: Any): Boolean? {
         if (layerPathFailed) return false
         val root = rootLayer?.invoke(displayId)?.takeIf { it.isValid } ?: return false
