@@ -17,7 +17,8 @@ enum class GlassPage(
     val levels: List<GlassLevel>,
     val styleParams: List<StyleParam> = StyleParam.entries,
     val options: List<GlassToggle> = emptyList(),
-    val motion: List<GlassLevel> = emptyList()
+    val motion: List<GlassLevel> = emptyList(),
+    val position: List<GlassLevel> = emptyList()
 ) {
 
     STYLE(R.string.page_style, R.string.page_style_title, R.string.page_style_summary, null, null, true, emptyList()),
@@ -359,8 +360,19 @@ enum class GlassPage(
         GlassSurface.LAUNCHER_APP_LIBRARY,
         true,
         listOf(GlassLevel.LAUNCHER_APP_LIBRARY_TINT)
+    ),
+    DYNAMIC_ISLAND(
+        R.string.mod_dynamic_island,
+        R.string.page_dynamic_island_title,
+        R.string.mod_dynamic_island_summary,
+        GlassToggle.DYNAMIC_ISLAND,
+        null,
+        false,
+        emptyList(),
+        options = listOf(GlassToggle.ISLAND_LANDSCAPE),
+        position = listOf(GlassLevel.ISLAND_OFFSET)
     );
 
     val hasSettings: Boolean
-        get() = hasStyle || levels.isNotEmpty() || options.isNotEmpty() || motion.isNotEmpty()
+        get() = hasStyle || levels.isNotEmpty() || options.isNotEmpty() || motion.isNotEmpty() || position.isNotEmpty()
 }

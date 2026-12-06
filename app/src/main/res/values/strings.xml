@@ -373,4 +373,14 @@
     <string name="level_launcher_suggestions_tint">Suggestions tint</string>
     <string name="level_launcher_app_library_tint">App Library tint</string>
     <string name="level_launcher_shade_dim">Dim behind the shade</string>
+
+    <string name="group_dynamic_island">Dynamic Island</string>
+    <string name="mod_dynamic_island">Dynamic Island</string>
+    <string name="mod_dynamic_island_summary">Move the island up or down and keep it in landscape</string>
+    <string name="page_dynamic_island_title">Dynamic Island</string>
+    <string name="option_island_landscape">Show in landscape</string>
+    <string name="option_island_landscape_summary">Experimental. Keep the island on screen when the phone is rotated</string>
+    <string name="section_position">Position</string>
+    <string name="level_island_offset">Vertical position</string>
+    <string name="value_dp">%1$.1f dp</string>
 </resources>

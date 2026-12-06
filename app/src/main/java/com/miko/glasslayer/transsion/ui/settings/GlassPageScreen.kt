@@ -72,6 +72,10 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
                     modifier = dimmed
                 )
             }
+        } else if (page == GlassPage.DYNAMIC_ISLAND && state.loaded) {
+            {
+                IslandPreview(offsetDeciDp = levelValue(GlassLevel.ISLAND_OFFSET), modifier = dimmed)
+            }
         } else if (page == GlassPage.LOCKSCREEN_CLOCK && state.loaded) {
             {
                 ClockPreview(
@@ -203,6 +207,33 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
             item(key = "motion") {
                 GlassContainer(CardShape, dimmed.animateItem(), enabled = active) {
                     page.motion.forEachIndexed { index, level ->
+                        if (index > 0) RowDivider()
+                        LevelSlider(
+                            label = stringResource(levelLabel(level)),
+                            value = settings.level(level),
+                            max = level.max,
+                            percentOfMax = false,
+                            modified = settings.level(level).toInt() != state.defaults.level(level).toInt(),
+                            onChange = { viewModel.onLevelChange(level, it) },
+                            onReset = {
+                                levelDrafts.remove(level)
+                                viewModel.onLevelReset(level)
+                            },
+                            onDraft = { levelDrafts[level] = it },
+                            min = level.min,
+                            unit = level.unit
+                        )
+                    }
+                }
+            }
+        }
+        if (page.position.isNotEmpty()) {
+            item(key = "position_label") {
+                SectionLabel(stringResource(R.string.section_position), Modifier.animateItem(), R.drawable.ic_section_position)
+            }
+            item(key = "position") {
+                GlassContainer(CardShape, dimmed.animateItem(), enabled = active) {
+                    page.position.forEachIndexed { index, level ->
                         if (index > 0) RowDivider()
                         LevelSlider(
                             label = stringResource(levelLabel(level)),

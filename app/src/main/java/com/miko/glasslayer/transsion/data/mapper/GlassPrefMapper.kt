@@ -49,10 +49,13 @@ object GlassPrefMapper {
         GlassToggle.LAUNCHER_CLOCK -> PrefKeys.LAUNCHER_CLOCK
         GlassToggle.LAUNCHER_SUGGESTIONS -> PrefKeys.LAUNCHER_SUGGESTIONS
         GlassToggle.LAUNCHER_APP_LIBRARY -> PrefKeys.LAUNCHER_APP_LIBRARY
+        GlassToggle.DYNAMIC_ISLAND -> PrefKeys.DYNAMIC_ISLAND
+        GlassToggle.ISLAND_LANDSCAPE -> PrefKeys.ISLAND_LANDSCAPE
     }
 
     fun default(toggle: GlassToggle): Boolean = when (toggle) {
         GlassToggle.ENABLED -> PrefKeys.DEFAULT_ENABLED
+        GlassToggle.DYNAMIC_ISLAND, GlassToggle.ISLAND_LANDSCAPE -> PrefKeys.DEFAULT_ISLAND
         GlassToggle.LOCKSCREEN_NOTIFICATIONS, GlassToggle.LOCKSCREEN_PILL, GlassToggle.LOCKSCREEN_SHORTCUTS, GlassToggle.LOCKSCREEN_CLOCK, GlassToggle.FINGERPRINT, GlassToggle.BOUNCER -> PrefKeys.DEFAULT_LOCKSCREEN
         else -> PrefKeys.DEFAULT_MODULE
     }
@@ -119,6 +122,7 @@ object GlassPrefMapper {
         GlassLevel.UNLOCK_RIPPLE_DURATION -> PrefKeys.UNLOCK_RIPPLE_DURATION
         GlassLevel.UNLOCK_RIPPLE_STRENGTH -> PrefKeys.UNLOCK_RIPPLE_STRENGTH
         GlassLevel.UNLOCK_RIPPLE_SPEED -> PrefKeys.UNLOCK_RIPPLE_SPEED
+        GlassLevel.ISLAND_OFFSET -> PrefKeys.ISLAND_OFFSET
     }
 
     fun default(level: GlassLevel): Float = when (level) {
@@ -183,6 +187,7 @@ object GlassPrefMapper {
         GlassLevel.UNLOCK_RIPPLE_DURATION -> PrefKeys.DEFAULT_UNLOCK_RIPPLE_DURATION
         GlassLevel.UNLOCK_RIPPLE_STRENGTH -> PrefKeys.DEFAULT_UNLOCK_RIPPLE_STRENGTH
         GlassLevel.UNLOCK_RIPPLE_SPEED -> PrefKeys.DEFAULT_UNLOCK_RIPPLE_SPEED
+        GlassLevel.ISLAND_OFFSET -> PrefKeys.DEFAULT_ISLAND_OFFSET
     }
 
     fun key(param: StyleParam): String = when (param) {

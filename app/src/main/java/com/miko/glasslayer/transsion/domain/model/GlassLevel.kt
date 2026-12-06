@@ -61,5 +61,8 @@ enum class GlassLevel(val min: Float = 0f, val max: Float = 100f, val unit: Leve
     KEYBOARD_ACCENT_TINT,
     UNLOCK_RIPPLE_DURATION(600f, 3000f, LevelUnit.MILLIS),
     UNLOCK_RIPPLE_STRENGTH(max = 200f),
-    UNLOCK_RIPPLE_SPEED(25f, 200f)
+    UNLOCK_RIPPLE_SPEED(25f, 200f),
+
+    /** Vertical shift of the Dynamic Island window, in tenths of a dp. Positive moves it down, negative up. */
+    ISLAND_OFFSET(-200f, 400f, LevelUnit.DECI_DP)
 }

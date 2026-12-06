@@ -116,6 +116,9 @@ object PrefKeys {
     const val SETTINGS_CARD_TINT = "settings_card_tint"
     const val SETTINGS_ICON_TINT = "settings_icon_tint"
     const val SETTINGS_ACCENT_TINT = "settings_accent_tint"
+    const val DYNAMIC_ISLAND = "dynamic_island"
+    const val ISLAND_LANDSCAPE = "island_landscape"
+    const val ISLAND_OFFSET = "island_offset"
     const val HOOK_REPORT = "hook_report"
 
     val STYLE_SURFACES = listOf(
@@ -236,4 +239,10 @@ object PrefKeys {
     const val DEFAULT_UNLOCK_RIPPLE_DURATION = 1400f
     const val DEFAULT_UNLOCK_RIPPLE_STRENGTH = 100f
     const val DEFAULT_UNLOCK_RIPPLE_SPEED = 100f
+
+    /** The island mod changes system behaviour rather than adding glass, so it stays off until it is switched on. */
+    const val DEFAULT_ISLAND = false
+
+    /** Tenths of a dp. 47 is the 4.7 dp downward shift the reference mod APK hard-codes. */
+    const val DEFAULT_ISLAND_OFFSET = 47f
 }

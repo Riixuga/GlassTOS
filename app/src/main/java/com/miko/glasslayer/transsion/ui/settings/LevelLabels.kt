@@ -68,6 +68,7 @@ internal fun levelLabel(level: GlassLevel): Int = when (level) {
     GlassLevel.UNLOCK_RIPPLE_DURATION -> R.string.level_ripple_duration
     GlassLevel.UNLOCK_RIPPLE_STRENGTH -> R.string.level_ripple_strength
     GlassLevel.UNLOCK_RIPPLE_SPEED -> R.string.level_ripple_speed
+    GlassLevel.ISLAND_OFFSET -> R.string.level_island_offset
 }
 
 @StringRes

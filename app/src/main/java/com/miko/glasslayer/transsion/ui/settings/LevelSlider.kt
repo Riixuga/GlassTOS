@@ -74,10 +74,11 @@ internal fun LevelSlider(
                 )
             }
             Text(
-                if (unit == LevelUnit.MILLIS) {
-                    stringResource(R.string.value_seconds, draft / MILLIS)
-                } else {
-                    stringResource(R.string.value_percent, (if (percentOfMax) draft / max * PERCENT else draft).roundToInt())
+                when (unit) {
+                    LevelUnit.MILLIS -> stringResource(R.string.value_seconds, draft / MILLIS)
+                    LevelUnit.DECI_DP -> stringResource(R.string.value_dp, draft / DECI)
+                    LevelUnit.PERCENT ->
+                        stringResource(R.string.value_percent, (if (percentOfMax) draft / max * PERCENT else draft).roundToInt())
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = OnInkMuted,
@@ -109,3 +110,4 @@ private const val RESET_FADE_MS = 200
 private const val RESET_SCALE = 0.6f
 private const val PERCENT = 100f
 private const val MILLIS = 1000f
+private const val DECI = 10f

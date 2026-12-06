@@ -15,6 +15,11 @@ enum class ModGroup(@param:StringRes val title: Int, @param:DrawableRes val icon
         R.drawable.ic_section_notifications,
         listOf(GlassPage.NOTIFICATIONS, GlassPage.HEADS_UP, GlassPage.STATUS_BAR_CHIPS, GlassPage.TOASTS)
     ),
+    DYNAMIC_ISLAND(
+        R.string.group_dynamic_island,
+        R.drawable.ic_section_island,
+        listOf(GlassPage.DYNAMIC_ISLAND)
+    ),
     LOCKSCREEN(
         R.string.group_lockscreen,
         R.drawable.ic_section_lockscreen,

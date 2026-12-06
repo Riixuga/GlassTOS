@@ -160,6 +160,14 @@ object GlassConfig {
         private set
     var unlockRippleSpeed = PrefKeys.DEFAULT_UNLOCK_RIPPLE_SPEED / 100f
         private set
+    var dynamicIsland = PrefKeys.DEFAULT_ISLAND
+        private set
+    var islandLandscape = PrefKeys.DEFAULT_ISLAND
+        private set
+
+    /** Vertical shift of the island window in dp. Positive moves it down. */
+    var islandOffsetDp = PrefKeys.DEFAULT_ISLAND_OFFSET / 10f
+        private set
     var sliderTint = PrefKeys.DEFAULT_SLIDER_TINT / 100f
         private set
     var activeSliderTint = PrefKeys.DEFAULT_ACTIVE_SLIDER_TINT / 100f
@@ -286,6 +294,13 @@ object GlassConfig {
 
     val chargingRippleActive: Boolean
         get() = unlockRippleActive && chargingRipple
+
+    // The island mod moves a window rather than drawing glass, so the power-saver pause does not apply to it.
+    val islandActive: Boolean
+        get() = masterEnabled && dynamicIsland
+
+    val islandLandscapeActive: Boolean
+        get() = islandActive && islandLandscape
 
     val buttonsActive: Boolean
         get() = enabled && buttons
@@ -454,6 +469,9 @@ object GlassConfig {
         unlockRippleDurationMs = ModulePrefs.float(PrefKeys.UNLOCK_RIPPLE_DURATION, PrefKeys.DEFAULT_UNLOCK_RIPPLE_DURATION).toLong()
         unlockRippleStrength = percent(PrefKeys.UNLOCK_RIPPLE_STRENGTH, PrefKeys.DEFAULT_UNLOCK_RIPPLE_STRENGTH)
         unlockRippleSpeed = percent(PrefKeys.UNLOCK_RIPPLE_SPEED, PrefKeys.DEFAULT_UNLOCK_RIPPLE_SPEED)
+        dynamicIsland = ModulePrefs.boolean(PrefKeys.DYNAMIC_ISLAND, PrefKeys.DEFAULT_ISLAND)
+        islandLandscape = ModulePrefs.boolean(PrefKeys.ISLAND_LANDSCAPE, PrefKeys.DEFAULT_ISLAND)
+        islandOffsetDp = ModulePrefs.float(PrefKeys.ISLAND_OFFSET, PrefKeys.DEFAULT_ISLAND_OFFSET) / 10f
         sliderTint = percent(PrefKeys.SLIDER_TINT, PrefKeys.DEFAULT_SLIDER_TINT)
         activeSliderTint = percent(PrefKeys.ACTIVE_SLIDER_TINT, PrefKeys.DEFAULT_ACTIVE_SLIDER_TINT)
         buttons = ModulePrefs.boolean(PrefKeys.BUTTONS, PrefKeys.DEFAULT_MODULE)

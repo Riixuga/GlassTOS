@@ -158,6 +158,34 @@ Lockscreen clock blur now follows Glass Layer instead of the XOS constants.
   twice. If our glass fails to build its mask, the XOS blur (and stock radius) is restored for fallback. Recognising
   a proxy as a clock proxy now happens only once per proxy instance instead of taking a stack trace on every call.
 
+## `1.3.0-transsion.15`: Dynamic Island
+
+New settings tab **Dynamic Island** (same page layout as Dock: switch, option card, slider card, pinned preview) and
+`xposed/systemui/DynamicIsland.kt`. It re-applies the changes of a modded `TranSystemUIPlugin.apk` as hooks. The
+changes were found by a method level diff of the original and the modded `classes.dex`:
+
+| Plugin method | What the mod changes | Here |
+| --- | --- | --- |
+| `IslandWindowControllerImpl.getWindowLayoutParams()` | `params.y += (int)(density * 4.7f)` | **Vertical position** slider, -20 to +40 dp, default 4.7 dp |
+| `a.a.e0(Z, p7.f, ViewGroup)` | `+ density * 2.0f` on the paths returning the raw cut-out y | same slider, scaled by 2 : 4.7 |
+| `attachIslandWindow()` | the landscape check before `addWindow()` is removed | **Show in landscape** (experimental) |
+| `DisplayHandler.processActiveInfos`, `d7.b.invokeSuspend`, `m7.m.emit` (kind 1) | branches on the landscape flag / flow Boolean are forced | same option: `d7.a.b` and `d7.b.g` are forced false, `m7.m.emit` kind 1 never sees true |
+| `b7.x.s()` | animation durations 600 to 450, 250 to 450, 180 to 230, 120 to 150 | **not ported**: constants inside a long method, no hook boundary |
+| `LaunchableView` + injected `com.claude.mod.CoverFade`, `a7.b.d` | cover fade effect on live capsules | **not ported** |
+
+The island lives in a plugin APK with its own class loader, so `HookEnv.findClass` cannot see it. `DynamicIsland`
+hooks the `BaseDexClassLoader` constructors and, after every new loader, probes it for
+`IslandWindowControllerImpl`. The first loader that has it gets the real hooks. Both switches default to off.
+
+- The slider moves the live window (`WindowManager.updateViewLayout`) without a SystemUI restart. The switch and the
+  slider need the island to be attached once; the landscape option takes effect the next time the island attaches or
+  the screen status flow emits (rotate once, or restart SystemUI).
+- `a.a`, `d7.a`, `d7.b`, `m7.m` are R8 names of the plugin build the mod was made from. They are matched by
+  signature, and a build that names them differently only loses the part that needs them (log:
+  `DynamicIsland: ... not found in this plugin build`). The position hook uses the unobfuscated controller class.
+- Log lines: `DynamicIsland: plugin found in ...`, `window y shifted by ... px`, `landscape allowed (...)`.
+- Not run on a device, not compiled here.
+
 ## Known conflicts / next work
 
 - Launcher status after `1.3.0-transsion.8` (hooks written from the dex, not yet seen on a device). The dex shows
