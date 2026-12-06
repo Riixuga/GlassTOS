@@ -17,6 +17,7 @@ import android.view.Display
 import android.view.View
 import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.glass.ClockGlassShader
+import com.miko.ghost.xposed.glass.ComposeLiquidGlass
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.HostApplication
@@ -27,6 +28,7 @@ import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.hookConstructorsAfter
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
@@ -49,6 +51,7 @@ object LockscreenClockGlass {
     private val faces = WeakHashMap<View, ClockFace>()
     private val customClocks = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val found = ArrayList<View>()
+    private val noted: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
 
     private var manager: WallpaperManager? = null
     private var wallpaperUser: Int? = null
@@ -139,6 +142,11 @@ object LockscreenClockGlass {
     internal val glassFailed: Boolean
         get() = faces.values.any { it.unsupported }
 
+    /** Logs each distinct message once per process, so the log shows why apply() did or did not run. */
+    private fun note(message: String) {
+        if (noted.add(message)) HookEnv.log("LockscreenClockGlass: $message")
+    }
+
     private fun onWallpaperChanged() {
         if (LockWallpaperTracker.generation != trackedGeneration) {
             trackedGeneration = LockWallpaperTracker.generation
@@ -153,6 +161,7 @@ object LockscreenClockGlass {
             ensureServices(HostApplication.get() ?: return@run)
             if (face.observer?.isAlive == true) return@run
             face.observer = view.viewTreeObserver.also { it.addOnPreDrawListener(face) }
+            note("preDraw listener attached on ${view.javaClass.simpleName}")
         }
     }
 
@@ -216,18 +225,36 @@ object LockscreenClockGlass {
 
     private fun apply(face: ClockFace) {
         val view = face.view.get() ?: return
-        if (face.unsupported) return
+        if (face.unsupported) {
+            note("apply skipped, ${view.javaClass.simpleName} is marked unsupported")
+            return
+        }
         val current = settings ?: readSettings().also { settings = it }
         val display = view.display
-        if (!GlassConfig.lockscreenClockActive || !userActive || display == null ||
-            display.state != Display.STATE_ON || display.displayId != Display.DEFAULT_DISPLAY ||
-            !view.isShown || view.width == 0 || view.height == 0 || !view.isHardwareAccelerated
-        ) {
+        val blocked = when {
+            !GlassConfig.lockscreenClockActive ->
+                "clock glass off (module=${GlassConfig.enabled}, page=${GlassConfig.lockscreenClock}, " +
+                    "glass=${ComposeLiquidGlass.isAvailable}, dozing=${DozeTracker.isDozing})"
+            !userActive -> "wallpaper user is not the active user"
+            display == null -> "view has no display"
+            display.state != Display.STATE_ON -> "display state ${display.state}"
+            display.displayId != Display.DEFAULT_DISPLAY -> "display id ${display.displayId}"
+            !view.isShown -> "view not shown"
+            view.width == 0 || view.height == 0 -> "view size ${view.width}x${view.height}"
+            !view.isHardwareAccelerated -> "view not hardware accelerated"
+            else -> null
+        }
+        if (blocked != null) {
+            note("apply skipped, $blocked")
             face.clear(view)
             return
         }
+        note("apply running on ${view.javaClass.simpleName}")
         val root = view.rootView
-        if (root.width <= 0 || root.height <= 0) return
+        if (root.width <= 0 || root.height <= 0) {
+            note("apply skipped, root size ${root.width}x${root.height}")
+            return
+        }
         requestWallpaper(ClockWallpaperRequest(root.width, root.height, current.blurPx, LockWallpaperTracker.generation))
         // A live wallpaper never reaches ImageWallpaper and ClockWallpaper.load() refuses it, so there is no bitmap to
         // sample. Fall back to a screen capture taken behind the SystemUI windows (ClockCaptureBackdrop).
