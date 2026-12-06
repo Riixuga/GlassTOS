@@ -291,6 +291,7 @@ enum class GlassPage(
         true,
         // Dimming of the home screen while the notification shade is open, never on the lockscreen.
         listOf(GlassLevel.LAUNCHER_SHADE_DIM),
+        options = listOf(GlassToggle.LAUNCHER_ICONS)
     ),
     DOCK(
         R.string.mod_dock,
@@ -311,6 +312,16 @@ enum class GlassPage(
         listOf(GlassLevel.FOLDER_TINT),
         // Folder tiles draw no border, so only blur, refraction, reflection and shadow do anything.
         listOf(StyleParam.BLUR_RADIUS, StyleParam.REFRACTION, StyleParam.REFLECTION, StyleParam.RIM, StyleParam.SHADOW)
+    ),
+    ICONS(
+        R.string.mod_icons,
+        R.string.page_icons_title,
+        R.string.mod_icons_summary,
+        GlassToggle.LAUNCHER_ICONS,
+        GlassSurface.ICONS,
+        // The tile blur and its path come from XOS's own IconGlass classes, so there is no glass style here.
+        false,
+        listOf(GlassLevel.ICON_TINT)
     ),
     LAUNCHER_SEARCH(
         R.string.mod_launcher_search,

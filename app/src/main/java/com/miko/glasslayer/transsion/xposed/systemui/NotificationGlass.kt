@@ -40,7 +40,10 @@ object NotificationGlass {
 
     private const val BACKGROUND_VIEW = "${SystemUiModule.PACKAGE}.statusbar.notification.row.NotificationBackgroundView"
     private const val TRANSSION_BACKGROUND_VIEW = "${SystemUiModule.PACKAGE}.statusbar.notification.row.TrNotificationBackgroundView"
-    private const val HEADER_VIEW = "android.view.NotificationHeaderView"
+    // NotificationHeaderView lives in android.widget on the platform. The old android.view name never matched a
+    // class, so the group header / expanded notification prompt kept the opaque fill updateHeaderForExpansion sets.
+    private const val HEADER_VIEW = "android.widget.NotificationHeaderView"
+    private const val HEADER_VIEW_LEGACY = "android.view.NotificationHeaderView"
     private const val EXPAND_BUTTON = "com.android.internal.widget.NotificationExpandButton"
     private const val ROW_SEARCH_DEPTH = 6
     private const val ROW_CLASS_SUFFIX = "ExpandableNotificationRow"
@@ -48,7 +51,8 @@ object NotificationGlass {
     private const val NOTIFICATION_GLASS_FIELD = "glassLayerNotificationGlass"
     private const val NOTIFICATION_COLOR_FIELD = "glassLayerNotificationColor"
     private const val HEADER_ALPHA_FIELD = "glassLayerHeaderAlpha"
-    private const val HEADER_COLOR_FIELD = "glassLayerHeaderColor"
+    private const val HIDE_STOCK_GLASS_FIELD = "glassLayerHideStockGlass"
+    private const val STOCK_GLASS_FIELD = "glassLayerStockGlass"
     private const val CORNER_RADIUS_DIMEN = "notification_corner_radius"
     private const val DEFAULT_CORNER_DP = 28f
     private val FOOTER_VIEW_CLASSES = arrayOf(
@@ -62,7 +66,6 @@ object NotificationGlass {
     private val headsUpTextColors = WeakHashMap<TextView, ColorStateList>()
     private val rowColors = WeakHashMap<View, Int>()
     private val drawingBackground = ThreadLocal<View?>()
-    private val glassDrawnFlag = ThreadLocal<Boolean>()
     private val noBackground = ColorDrawable(Color.TRANSPARENT)
     private val loggedEvents = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -75,30 +78,11 @@ object NotificationGlass {
         hooks += hookBackgroundDraw(HookEnv.findClass(TRANSSION_BACKGROUND_VIEW))
         DozeTracker.addListener(::redrawRows)
 
-        hooks += HookEnv.findClass(HEADER_VIEW).hookAllBefore("onDraw") { chain ->
-            val header = chain.thisObject
-            val background = header.field("mBackground") as? Drawable ?: return@hookAllBefore
-            val stockAlpha = header.extra(HEADER_ALPHA_FIELD) as? Int
-
-            if (GlassConfig.notificationsActive) {
-                if (stockAlpha == null) header.setExtra(HEADER_ALPHA_FIELD, background.alpha)
-                if (background is ColorDrawable) {
-                    val stockColor = header.extra(HEADER_COLOR_FIELD) as? Int
-                        ?: background.color.also { header.setExtra(HEADER_COLOR_FIELD, it) }
-                    background.color = withOpacity(stockColor, GlassConfig.notificationTint)
-                } else {
-                    val baseAlpha = stockAlpha ?: background.alpha
-                    background.alpha = (baseAlpha * GlassConfig.notificationTint).roundToInt().coerceIn(0, 255)
-                }
-                val canvas = chain.args.firstOrNull() as? Canvas
-                if (canvas != null) drawGroupHeaderGlass(header as View, canvas)
-            } else if (stockAlpha != null) {
-                (header.extra(HEADER_COLOR_FIELD) as? Int)?.let { (background as? ColorDrawable)?.color = it }
-                background.alpha = stockAlpha
-                header.setExtra(HEADER_ALPHA_FIELD, null)
-                header.setExtra(HEADER_COLOR_FIELD, null)
-            }
-        }
+        // A group header gets an opaque fill from NotificationChildrenContainer.updateHeaderForExpansion, and that
+        // fill is what still read as a dark bar above a stack. The glass is drawn there instead, so the fill is
+        // hidden for this frame and its alpha is put back when the notifications page is off.
+        hooks += hookHeaderDraw(HookEnv.findClass(HEADER_VIEW))
+        hooks += hookHeaderDraw(HookEnv.findClass(HEADER_VIEW_LEGACY))
 
         hooks += HookEnv.findClass(EXPAND_BUTTON).hookAllAfter("updateColors") { chain, _ ->
             val pill = chain.thisObject.field("mPillDrawable") as? Drawable ?: return@hookAllAfter
@@ -116,6 +100,22 @@ object NotificationGlass {
         return hooks
     }
 
+    private fun hookHeaderDraw(type: Class<*>?): Int = type.hookAllBefore("onDraw") { chain ->
+        val header = chain.thisObject
+        val background = header.field("mBackground") as? Drawable ?: return@hookAllBefore
+        val stockAlpha = header.extra(HEADER_ALPHA_FIELD) as? Int
+
+        if (GlassConfig.notificationsActive) {
+            if (stockAlpha == null) header.setExtra(HEADER_ALPHA_FIELD, background.alpha)
+            if (background.alpha != 0) background.alpha = 0
+            val canvas = chain.args.firstOrNull() as? Canvas
+            if (canvas != null) drawGroupHeaderGlass(header as View, canvas)
+        } else if (stockAlpha != null) {
+            background.alpha = stockAlpha
+            header.setExtra(HEADER_ALPHA_FIELD, null)
+        }
+    }
+
     // XOS ships TrNotificationBackgroundView, which overrides onDraw. Hooking only the AOSP base class
     // would miss it unless the override calls super, so both classes are hooked and a per-thread guard
     // makes sure glass is drawn once even when the override does call super.
@@ -124,27 +124,45 @@ object NotificationGlass {
         if (view == null || drawingBackground.get() === view) return@hookMatching chain.proceed()
         note("onDraw reached on ${view.javaClass.simpleName}")
         drawingBackground.set(view)
-        glassDrawnFlag.set(false)
-        var stockGlass: Any? = null
+        view.setExtra(HIDE_STOCK_GLASS_FIELD, null)
         try {
             val canvas = chain.args.firstOrNull() as? Canvas
             if (canvas != null) {
                 backgroundViews.add(view)
                 drawNotificationGlass(view, canvas)
             }
-            // TrNotificationBackgroundView.onDraw draws its own LiquidGlassShadow (field glassDrawable) after the
-            // background. Take it out for this draw so it does not cover the glass drawn above; it is put back after.
-            if (glassDrawnFlag.get() == true) {
-                stockGlass = view.field("glassDrawable")
-                if (stockGlass != null) {
-                    view.setField("glassDrawable", null)
-                    note("XOS glassDrawable hidden while Glass Layer draws")
-                }
-            }
+            if (view.extra(HIDE_STOCK_GLASS_FIELD) == true) hideStockGlass(view)
             chain.proceed()
         } finally {
-            if (stockGlass != null) view.setField("glassDrawable", stockGlass)
+            view.setExtra(HIDE_STOCK_GLASS_FIELD, null)
             drawingBackground.set(null)
+        }
+    }
+
+    // XOS draws TrNotificationBackgroundView's own LiquidGlassShadow (glassDrawable) from the view draw, which can
+    // run after our onDraw and cover the glass. It is taken out for as long as the page is on (not only for one
+    // frame) and put back when that page is switched off, so the draw order no longer matters.
+    private fun hideStockGlass(view: View) {
+        if (view.extra(STOCK_GLASS_FIELD) != null) return
+        val stock = view.field("glassDrawable") ?: view.field("mGlassDrawable") ?: return
+        view.setExtra(STOCK_GLASS_FIELD, stock)
+        view.setField("glassDrawable", null)
+        if (view.field("mGlassDrawable") != null) view.setField("mGlassDrawable", null)
+        note("XOS glassDrawable hidden while Glass Layer draws")
+    }
+
+    private fun restoreStockGlass(view: View) {
+        val stock = view.extra(STOCK_GLASS_FIELD) as? Any ?: return
+        if (view.field("glassDrawable") == null) view.setField("glassDrawable", stock)
+        view.setExtra(STOCK_GLASS_FIELD, null)
+    }
+
+    private fun pageActive(view: View): Boolean {
+        val row = view.parent as? View ?: return false
+        return when {
+            row.call("isPinned") == true -> GlassConfig.headsUpActive
+            row.field("mOnKeyguard") == true -> GlassConfig.lockscreenNotificationsActive
+            else -> GlassConfig.notificationsActive
         }
     }
 
@@ -161,7 +179,10 @@ object NotificationGlass {
 
     private fun redrawRows() {
         mainHandler.post {
-            backgroundViews.toList().forEach { if (it.isAttachedToWindow) it.invalidate() }
+            backgroundViews.toList().forEach {
+                if (!pageActive(it)) restoreStockGlass(it)
+                if (it.isAttachedToWindow) it.invalidate()
+            }
         }
     }
 
@@ -177,6 +198,7 @@ object NotificationGlass {
         }
         val drawableAlpha = (view.field("mDrawableAlpha") as? Number)?.toInt() ?: 255
         val row = view.parent as? View
+        if (row?.call("isSummaryWithChildren") == true) noteGroupClasses(row)
 
         val pinned = row?.call("isPinned") == true
         val onKeyguard = row?.field("mOnKeyguard") == true
@@ -202,6 +224,9 @@ object NotificationGlass {
             row?.let { rowColors.remove(it) }
             if (background.alpha != 0) background.alpha = 0
             view.setExtra(NOTIFICATION_GLASS_FIELD, true)
+            // The summary row of a group keeps XOS's own dark glass behind the stack. Flag it so the draw hook
+            // drops that glass for this frame; the children draw their own glass cards.
+            view.setExtra(HIDE_STOCK_GLASS_FIELD, true)
             applyHeadsUpTextColor(row, false)
             return
         }
@@ -251,10 +276,21 @@ object NotificationGlass {
                 canvas.clipRect(left, clipTop, right, actualHeight - clipBottom)
                 // The tint belongs inside the glass shader: painting it as an opaque path on top washed the
                 // blur out completely on light notification surfaces, which is what made those rows look flat.
-                // It only replaces the colour layer; rows without one keep their stock tint through the alpha
-                // below, and tinting those here too was what turned them grey.
-                val tint = colorLayer?.let {
-                    rowTint(view)?.let { color -> withOpacity(color, tintLevel * drawableAlpha / 255f * blackTintFactor(color)) }
+                // It carries the row colour where there is one. Rows without a colour layer (system
+                // notifications such as the flashlight or the recorder, stacked and expanded rows) only get a very
+                // light wash: the old black tint level read as a thick dark card.
+                // Only a row that carries its own colour layer gets that colour. On XOS rows without one
+                // (flashlight/recorder, system notifications) mNormalColor is a grey fill, which read as a thick tint.
+                val layerColor = colorLayer?.color?.defaultColor
+                val tintColor = if (layerColor != null && layerColor != Color.TRANSPARENT) {
+                    rowTint(view) ?: layerColor
+                } else {
+                    null
+                }
+                val tint = if (tintColor == null) {
+                    Color.argb(NOTIFICATION_DIM_ALPHA, 0, 0, 0)
+                } else {
+                    withOpacity(tintColor, tintLevel * drawableAlpha / 255f * blackTintFactor(tintColor))
                 }
                 ComposeLiquidGlass.drawView(
                     view,
@@ -275,6 +311,8 @@ object NotificationGlass {
         }
 
         if (!drawn) {
+            // No backdrop frame at all yet (capture idle). The stock fill is restored so the row stays readable; a
+            // per-root miss is already covered by the last-frame fallback in ComposeLiquidGlass.frameFor.
             note("skip: ComposeLiquidGlass.drawView returned false on $surfaceKey")
             recordRowColor(row, view, drawableAlpha, 1f)
             restoreStock(view, background, colorLayer, drawableAlpha)
@@ -286,12 +324,12 @@ object NotificationGlass {
                 view.setExtra(NOTIFICATION_COLOR_FIELD, colorLayer.color)
             }
             if (colorLayer.color?.defaultColor != Color.TRANSPARENT) colorLayer.setColor(Color.TRANSPARENT)
-            background.alpha = drawableAlpha
-        } else {
-            background.alpha = (drawableAlpha * tintLevel).roundToInt().coerceIn(0, 255)
         }
+        // The whole stock fill, not only the colour layer, is hidden: keeping the other layers at the drawable
+        // alpha left a dark card under the glass, which is the thick tint on system notifications.
+        if (background.alpha != 0) background.alpha = 0
         view.setExtra(NOTIFICATION_GLASS_FIELD, true)
-        glassDrawnFlag.set(true)
+        view.setExtra(HIDE_STOCK_GLASS_FIELD, true)
         applyHeadsUpTextColor(row, true)
         note("glass drawn on $surfaceKey")
     }
@@ -314,6 +352,7 @@ object NotificationGlass {
     }
 
     private fun restoreStock(view: View, background: Drawable, colorLayer: GradientDrawable?, drawableAlpha: Int) {
+        if (!pageActive(view)) restoreStockGlass(view)
         if (view.extra(NOTIFICATION_GLASS_FIELD) != true) return
         (view.extra(NOTIFICATION_COLOR_FIELD) as? ColorStateList)?.let { colorLayer?.color = it }
         view.setExtra(NOTIFICATION_COLOR_FIELD, null)
@@ -492,8 +531,26 @@ object NotificationGlass {
     }
 
     // Tuning: higher NOTIFICATION_DIM_STRENGTH (0..1) and NOTIFICATION_DIM_ALPHA (0..255) make the cards darker.
-    private const val NOTIFICATION_DIM_ALPHA = 64
-    private const val NOTIFICATION_DIM_STRENGTH = 0.25f
+    private const val NOTIFICATION_DIM_ALPHA = 24
+    private const val NOTIFICATION_DIM_STRENGTH = 0.12f
+
+    // XOS draws the group container and the "Silent" section with classes the AOSP names do not cover. The class
+    // names are logged once per view class here, so the next hook can be pointed at the real views instead of guessing.
+    private fun noteGroupClasses(row: View) {
+        val container = row.field("mChildrenContainer") as? View
+        note("group container: ${container?.javaClass?.name ?: "none"}, background: ${container?.background?.javaClass?.name ?: "none"}")
+        if (container is ViewGroup) {
+            for (index in 0 until container.childCount) {
+                val child = container.getChildAt(index) as? View ?: continue
+                val background = child.field("mBackgroundNormal") as? View
+                note(
+                    "group child $index: ${child.javaClass.simpleName}, background view: " +
+                        "${background?.javaClass?.simpleName ?: "none"}, drawable: " +
+                        "${(background?.field("mBackground") as? Drawable)?.javaClass?.simpleName ?: "none"}"
+                )
+            }
+        }
+    }
 
     // Near-black stock tints (flashlight, screen recording) are kept at BLACK_TINT_OPACITY so they do not stack
     // with the glass. Lighter tints are unchanged.

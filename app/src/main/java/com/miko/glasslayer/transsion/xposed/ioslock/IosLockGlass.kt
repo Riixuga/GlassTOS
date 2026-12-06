@@ -14,8 +14,6 @@ object IosLockGlass {
 
     private const val PILL_VIEW = "com.miko.ioslock.ui.PillView"
 
-    private val attachedOnce = java.util.concurrent.atomic.AtomicBoolean(false)
-
     private fun isPill(view: View?): Boolean {
         val name = view?.javaClass?.name ?: return false
         return name == PILL_VIEW || name.endsWith(".PillView") || name.endsWith("PillView")
@@ -40,44 +38,13 @@ object IosLockGlass {
             tintInGlass = true,
             source = { pillShape(it) }
         )
-        if (attachedOnce.compareAndSet(false, true)) {
-            HookEnv.log("IosLockGlass: pill glass attached (${view.javaClass.name})")
-        }
-    }
-
-    private fun hookPillLifecycle(targetClass: Class<*>): Int {
-        var hooks = 0
-        try {
-            val attached = targetClass.getDeclaredMethod("onAttachedToWindow").apply { isAccessible = true }
-            attached.intercept { chain ->
-                val result = chain.proceed()
-                val view = chain.thisObject as? View
-                if (isPill(view) && GlassConfig.lockscreenPill) {
-                    Guard.run("IosLockGlass.pill", Unit) { attachGlass(view!!) }
-                }
-                result
-            }
-            hooks++
-        } catch (_: Throwable) {
-        }
-        try {
-            val draw = targetClass.getDeclaredMethod("draw", android.graphics.Canvas::class.java).apply { isAccessible = true }
-            draw.intercept { chain ->
-                val view = chain.thisObject as? View
-                if (isPill(view) && GlassConfig.lockscreenPill) {
-                    Guard.run("IosLockGlass.pill", Unit) { attachGlass(view!!) }
-                }
-                chain.proceed()
-            }
-            hooks++
-        } catch (_: Throwable) {
-        }
-        return hooks
     }
 
     fun install(): Int {
         var hooks = 0
 
+        // Disable XOS Transsion blur specifically for the IOSLock pill, so it
+        // cannot override the GlassLayer glass.
         try {
             val depthUtil = HookEnv.findClass("com.transsion.systemui.blur.DepthUtil")
             val method = depthUtil?.getDeclaredMethod("enableEffectRowBlur", View::class.java, View::class.java)
@@ -100,11 +67,34 @@ object IosLockGlass {
         } catch (_: Throwable) {
         }
 
-        val pillClass = HookEnv.findClass(PILL_VIEW)
-        if (pillClass != null) {
-            hooks += hookPillLifecycle(pillClass)
+        // Attach glass whenever a PillView is attached.
+        try {
+            val attached = View::class.java.getDeclaredMethod("onAttachedToWindow").apply { isAccessible = true }
+            attached.intercept { chain ->
+                val result = chain.proceed()
+                val view = chain.thisObject as? View
+                if (isPill(view) && GlassConfig.lockscreenPill) {
+                    Guard.run("IosLockGlass.pill", Unit) { attachGlass(view!!) }
+                }
+                result
+            }
+            hooks++
+        } catch (_: Throwable) {
         }
-        hooks += hookPillLifecycle(View::class.java)
+
+        // Re-apply on every draw: IOSLock may re-run ensurePillBlur/updatePill.
+        try {
+            val draw = View::class.java.getDeclaredMethod("draw", android.graphics.Canvas::class.java).apply { isAccessible = true }
+            draw.intercept { chain ->
+                val view = chain.thisObject as? View
+                if (isPill(view) && GlassConfig.lockscreenPill) {
+                    Guard.run("IosLockGlass.pill", Unit) { attachGlass(view!!) }
+                }
+                chain.proceed()
+            }
+            hooks++
+        } catch (_: Throwable) {
+        }
 
         return hooks
     }

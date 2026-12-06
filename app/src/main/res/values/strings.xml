@@ -349,6 +349,10 @@
     <string name="mod_folder">Folders</string>
     <string name="mod_folder_summary">Glass home screen folders</string>
     <string name="page_folder_title">Folders</string>
+    <string name="mod_icons">Icons</string>
+    <string name="mod_icons_summary">Glass tiles behind the home screen icons</string>
+    <string name="page_icons_title">Icons</string>
+    <string name="level_icon_tint">Icon tint</string>
     <string name="level_dock_tint">Dock tint</string>
     <string name="level_dock_corner">Corner shape</string>
     <string name="level_folder_tint">Folder tint</string>

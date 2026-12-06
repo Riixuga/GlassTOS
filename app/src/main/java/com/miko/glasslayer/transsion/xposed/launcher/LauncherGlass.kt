@@ -135,7 +135,9 @@ object LauncherGlass {
             disableStockBlur(hotseat)
         } else {
             val drawn = Guard.run(TAG_DOCK_BODY, false) {
-                DockGlassShape.bodyOnHelper(hotseat, canvas, rect, stockRadius)
+                if (!DockGlassShape.bodyDrawnThisFrame(hotseat)) {
+                    DockGlassShape.bodyOnHelper(hotseat, canvas, rect, stockRadius)
+                }
                 true
             }
             if (drawn) disableStockBlur(hotseat)

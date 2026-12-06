@@ -48,6 +48,7 @@ enum class ModGroup(@param:StringRes val title: Int, @param:DrawableRes val icon
             GlassPage.LAUNCHER,
             GlassPage.DOCK,
             GlassPage.FOLDER,
+            GlassPage.ICONS,
             GlassPage.LAUNCHER_SEARCH,
             GlassPage.LAUNCHER_SUGGESTIONS,
             GlassPage.LAUNCHER_APP_LIBRARY
