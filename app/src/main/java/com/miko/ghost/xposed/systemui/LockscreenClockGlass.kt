@@ -161,6 +161,7 @@ object LockscreenClockGlass {
             face.observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(face)
             face.observer = null
             face.clear(view)
+            ClockCaptureBackdrop.forget(view)
         }
     }
 
@@ -228,11 +229,19 @@ object LockscreenClockGlass {
         val root = view.rootView
         if (root.width <= 0 || root.height <= 0) return
         requestWallpaper(ClockWallpaperRequest(root.width, root.height, current.blurPx, LockWallpaperTracker.generation))
-        val image = wallpaper
+        // A live wallpaper never reaches ImageWallpaper and ClockWallpaper.load() refuses it, so there is no bitmap to
+        // sample. Fall back to a screen capture taken behind the SystemUI windows (ClockCaptureBackdrop).
+        val still = wallpaper
+        val fromCapture = still == null
+        val image = still ?: ClockCaptureBackdrop.imageFor(view, current.blurPx)
+        if (still != null) ClockCaptureBackdrop.forget(view)
         if (image == null) {
             if (!loggedNoWallpaper) {
                 loggedNoWallpaper = true
-                HookEnv.log("LockscreenClockGlass: no lock wallpaper bitmap yet (source=${LockWallpaperTracker.source != null})")
+                HookEnv.log(
+                    "LockscreenClockGlass: no lock wallpaper bitmap yet " +
+                        "(source=${LockWallpaperTracker.source != null}, capture=${ClockCaptureBackdrop.status})"
+                )
             }
             face.clear(view)
             return
@@ -241,7 +250,11 @@ object LockscreenClockGlass {
         face.localToScreen.reset()
         view.transformMatrixToGlobal(face.localToScreen)
         if (!face.localToScreen.invert(face.screenToLocal)) return
-        mapWallpaper(face, image, root.width.toFloat(), root.height.toFloat())
+        if (fromCapture) {
+            if (!ClockCaptureBackdrop.map(face, root)) return
+        } else {
+            mapWallpaper(face, image, root.width.toFloat(), root.height.toFloat())
+        }
 
         val density = view.resources.displayMetrics.density
         val content = ClockViews.signature(view)
@@ -279,7 +292,7 @@ object LockscreenClockGlass {
         )
         if (!loggedApplied) {
             loggedApplied = true
-            HookEnv.log("LockscreenClockGlass: glass applied on ${view.javaClass.name}")
+            HookEnv.log("LockscreenClockGlass: glass applied on ${view.javaClass.name} (${if (fromCapture) "screen capture" else "wallpaper bitmap"})")
         }
 
         face.shader = shader
@@ -348,6 +361,7 @@ object LockscreenClockGlass {
     }
 
     private fun resetWallpaper() {
+        ClockCaptureBackdrop.reset()
         generation++
         task?.cancel(false)
         task = null
