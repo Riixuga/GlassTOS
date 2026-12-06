@@ -331,6 +331,25 @@ Three fixes on top of `.18`, all launcher-side.
   `GlassStill: still dropped`; `GlassStill: window capture unavailable` or `layer capture failed: ...` means the
   launcher refused the layer capture, and the shapes stay blank until the glass resumes as before.
 
+## `1.3.0-transsion.20`
+
+Lockscreen notifications and their expand pill came back.
+
+- The cover from `.18` suspends the shade page while the keyguard is up (`BlurFocus.allowed` on
+  `notifications`), but a notification row on the keyguard belongs to the *lockscreen* page. `NotificationGlass`
+  still required `notificationsActive` for every row it drew, so with the cover on, the lockscreen cards - and the
+  expand pill on them - were switched off entirely even though the lockscreen page was on.
+- Rows now follow the page they are on: `rowActive(pinned, onKeyguard)` picks `headsUpActive`, the new
+  `lockscreenNotificationsActive` for keyguard rows, or `notificationsActive` for shade rows. It is used by
+  `drawNotificationGlass` (`enabled`), by `pageActive` (so the keyguard rows are not restored back to stock glass),
+  by `hookHeaderDraw` (via `rowOf`, so group headers on the lockscreen keep their glass) and by the expand pill
+  hook (`NotificationExpandButton.updateColors`).
+- `NotificationUnionBlur` keeps XOS's own row blur switched off when either notification page is on
+  (`notificationsActive || lockscreenNotificationsActive`), otherwise the stock blur would show again behind the
+  lockscreen glass.
+- Not verified on a device (no Android SDK here, only a `kotlinc` syntax pass). Check the log for
+  `NotificationGlass: onDraw reached on ...` and `KeyguardFocus: state=1 lockscreen-only=true`.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,

@@ -64,7 +64,9 @@ object NotificationUnionBlur {
      * the media player keep the XOS look, and a build without the capture bridge keeps it through [GlassConfig].
      */
     private fun pageActive(page: Int): Boolean = GlassConfig.enabled && when (page) {
-        ROW -> GlassConfig.notificationsActive
+        // The shade page is suspended by the cover while the keyguard is up, but the lockscreen rows still draw
+        // their glass, so the stock blur has to stay off for them as well.
+        ROW -> GlassConfig.notificationsActive || GlassConfig.lockscreenNotificationsActive
         MEDIA -> GlassConfig.mediaActive
         else -> false
     }
