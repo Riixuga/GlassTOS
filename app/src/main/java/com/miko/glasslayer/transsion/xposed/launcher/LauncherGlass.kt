@@ -7,7 +7,6 @@ import android.graphics.RectF
 import android.os.SystemClock
 import android.view.View
 import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
-import com.miko.glasslayer.transsion.xposed.glass.GlassStill
 import com.miko.glasslayer.transsion.xposed.hook.Guard
 import com.miko.glasslayer.transsion.xposed.hook.HookEnv
 import com.miko.glasslayer.transsion.xposed.hook.call
@@ -122,16 +121,10 @@ object LauncherGlass {
     }
 
     private fun dockHelperDraw(chain: Chain): Any? {
+        if (!LauncherShapes.active || !GlassConfig.launcherDock) return chain.proceed()
         val helper = chain.thisObject
         val canvas = chain.args.getOrNull(0) as? Canvas ?: return chain.proceed()
         val hotseat = helper.field("hotSeat") as? View ?: return chain.proceed()
-        if (!LauncherShapes.active || !GlassConfig.launcherDock) return chain.proceed()
-        // Covered by the shade or the keyguard: nothing of the launcher is visible, so neither the glass nor the
-        // stock pill is painted for this frame; the still of the last captured frame stands in (LauncherShapes.quiet).
-        if (LauncherShapes.quiet) {
-            GlassStill.draw(hotseat, canvas)
-            return null
-        }
         val rect = helper.field("rectF") as? RectF ?: return chain.proceed()
         if (rect.isEmpty) return chain.proceed()
         val stockRadius = (helper.call("getThirdRadius") as? Number)?.toFloat()
@@ -173,10 +166,6 @@ object LauncherGlass {
             note("dock: overlay outside a hotseat (parent=${view.parent?.javaClass?.name}), stock kept")
             return chain.proceed()
         }
-        if (LauncherShapes.quiet) {
-            GlassStill.draw(view, canvas)
-            return null
-        }
         if (view.width < 8 || view.height < 8) return chain.proceed()
         val stockRadius = (view.field("mCornerRadius") as? Number)?.toFloat()
         val drawn = Guard.run(TAG_DOCK_BODY, false) {
@@ -200,13 +189,8 @@ object LauncherGlass {
             val result = chain.proceed()
             val view = chain.thisObject as? View
             val canvas = chain.args.firstOrNull() as? Canvas
-            if (view != null && canvas != null && LauncherShapes.active &&
-                GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
-                if (LauncherShapes.quiet) {
-                    GlassStill.draw(view, canvas)
-                } else {
-                    Guard.run(TAG_HOTSEAT, Unit) { DockGlassShape.fallbackBody(view, canvas) }
-                }
+            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
+                Guard.run(TAG_HOTSEAT, Unit) { DockGlassShape.fallbackBody(view, canvas) }
             }
             result
         }
@@ -216,8 +200,7 @@ object LauncherGlass {
             val result = chain.proceed()
             val view = chain.thisObject as? View
             val canvas = chain.args.firstOrNull() as? Canvas
-            if (view != null && canvas != null && LauncherShapes.active && !LauncherShapes.quiet &&
-                GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
+            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
                 DockGlassShape.edge(view, canvas)
             }
             result
@@ -238,9 +221,6 @@ object LauncherGlass {
     private fun folderBackground(chain: Chain): Any? {
         val view = chain.thisObject as? View ?: return chain.proceed()
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
-        // Covered by the shade or the keyguard: the tile is not visible, so neither pass is painted (see
-        // LauncherShapes.quiet) and the still of the last captured frame stands in instead.
-        // ComposeLiquidGlass redraws the tiles once the launcher is shown again.
         if (!LauncherShapes.active || !GlassConfig.launcherFolder || !view.javaClass.name.contains("FolderIcon")) {
             // A tile that was kept alive by the glass path must be released when the folders page is switched off,
             // otherwise it keeps the launcher repainting (and the backdrop capture running) at full rate for nothing.
@@ -251,10 +231,6 @@ object LauncherGlass {
                     "folderIcon=${view.javaClass.name.contains("FolderIcon")} class=${view.javaClass.name}"
             )
             return chain.proceed()
-        }
-        if (LauncherShapes.quiet) {
-            GlassStill.draw(view, canvas)
-            return null
         }
         FolderRimTrace.config(view)
         val handled = Guard.run(TAG_FOLDER_BODY, false) { FolderGlassShape.body(view, canvas) }
@@ -286,8 +262,7 @@ object LauncherGlass {
                 val result = chain.proceed()
                 val view = chain.thisObject as? View
                 val canvas = chain.args.firstOrNull() as? Canvas
-                if (view != null && canvas != null && LauncherShapes.active && !LauncherShapes.quiet &&
-                    GlassConfig.launcherFolder) FolderGlassShape.edge(view, canvas)
+                if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherFolder) FolderGlassShape.edge(view, canvas)
                 result
             }
         }

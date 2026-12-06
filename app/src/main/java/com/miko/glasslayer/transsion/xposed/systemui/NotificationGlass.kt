@@ -86,12 +86,7 @@ object NotificationGlass {
 
         hooks += HookEnv.findClass(EXPAND_BUTTON).hookAllAfter("updateColors") { chain, _ ->
             val pill = chain.thisObject.field("mPillDrawable") as? Drawable ?: return@hookAllAfter
-            // The expand pill sits on the notification row, so it follows the page that row is on (a lockscreen
-            // row keeps its glass while the keyguard is up).
-            val row = (chain.thisObject as? View)?.let { rowOf(it) }
-            val active = row?.let { rowActive(it.call("isPinned") == true, it.field("mOnKeyguard") == true) }
-                ?: GlassConfig.notificationsActive
-            pill.alpha = if (active) {
+            pill.alpha = if (GlassConfig.notificationsActive) {
                 (255 * GlassConfig.notificationTint).roundToInt().coerceIn(0, 255)
             } else {
                 255
@@ -110,7 +105,7 @@ object NotificationGlass {
         val background = header.field("mBackground") as? Drawable ?: return@hookAllBefore
         val stockAlpha = header.extra(HEADER_ALPHA_FIELD) as? Int
 
-        if (headerActive(header as View)) {
+        if (GlassConfig.notificationsActive) {
             if (stockAlpha == null) header.setExtra(HEADER_ALPHA_FIELD, background.alpha)
             if (background.alpha != 0) background.alpha = 0
             val canvas = chain.args.firstOrNull() as? Canvas
@@ -164,33 +159,11 @@ object NotificationGlass {
 
     private fun pageActive(view: View): Boolean {
         val row = view.parent as? View ?: return false
-        return rowActive(row.call("isPinned") == true, row.field("mOnKeyguard") == true)
-    }
-
-    // A notification row on the keyguard belongs to the lockscreen page, not to the shade page. Since the cover
-    // (BlurFocus) suspends the shade page while the keyguard is up, gating a lockscreen row on
-    // notificationsActive switched the lockscreen notifications - and their expand pill - off completely. Each row
-    // follows the page it is actually on instead.
-    private fun rowActive(pinned: Boolean, onKeyguard: Boolean): Boolean = when {
-        pinned -> GlassConfig.headsUpActive
-        onKeyguard -> GlassConfig.lockscreenNotificationsActive
-        else -> GlassConfig.notificationsActive
-    }
-
-    private fun headerActive(header: View): Boolean {
-        val row = rowOf(header) ?: return GlassConfig.notificationsActive
-        return rowActive(row.call("isPinned") == true, row.field("mOnKeyguard") == true)
-    }
-
-    // The ExpandableNotificationRow a view belongs to (its parent chain), if any.
-    private fun rowOf(view: View): View? {
-        var row: View? = view.parent as? View
-        var depth = 0
-        while (row != null && depth < ROW_SEARCH_DEPTH && !row.javaClass.name.endsWith(ROW_CLASS_SUFFIX)) {
-            row = row.parent as? View
-            depth++
+        return when {
+            row.call("isPinned") == true -> GlassConfig.headsUpActive
+            row.field("mOnKeyguard") == true -> GlassConfig.lockscreenNotificationsActive
+            else -> GlassConfig.notificationsActive
         }
-        return row?.takeIf { it.javaClass.name.endsWith(ROW_CLASS_SUFFIX) }
     }
 
     // Diagnostics for XOS bring-up: each distinct event is logged once, so the hook report / LSPosed log
@@ -240,9 +213,8 @@ object NotificationGlass {
         val expandedGroup = row?.call("isSummaryWithChildren") == true &&
                 (row.field("mShowNoBackground") as? Boolean ?: (row.call("isGroupExpanded") == true))
         val stockHidden = drawableAlpha == 0 || actualWidth == 0
-        // A lockscreen row follows the lockscreen page: notificationsActive is suspended by the cover while the
-        // keyguard is up (BlurFocus), so requiring it here switched every lockscreen row off.
-        val enabled = rowActive(pinned, onKeyguard) &&
+        val enabled = (if (pinned) GlassConfig.headsUpActive else GlassConfig.notificationsActive) &&
+                (!onKeyguard || GlassConfig.lockscreenNotificationsActive) &&
                 view.field("mExpandAnimationRunning") != true
         val active = enabled && !stockHidden && !expandedGroup
 

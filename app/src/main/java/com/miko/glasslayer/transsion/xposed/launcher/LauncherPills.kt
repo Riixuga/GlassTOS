@@ -12,7 +12,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
-import com.miko.glasslayer.transsion.xposed.glass.GlassStill
 import com.miko.glasslayer.transsion.xposed.glass.LiquidGlassStyle
 import com.miko.glasslayer.transsion.xposed.hook.Guard
 import com.miko.glasslayer.transsion.xposed.systemui.GlassConfig
@@ -136,13 +135,6 @@ internal class PillBody(private val pill: GlassPill) : Drawable() {
             }
             return
         }
-        // Covered by the shade or the keyguard: the pill is not visible, so the glass is off and its still of the
-        // last captured frame is drawn instead (LauncherShapes.quiet). Same for the home screen Search pill, the AI
-        // suggestions, the page indicator and the App Library cards, which all use this body.
-        if (LauncherShapes.quiet) {
-            GlassStill.draw(view, canvas)
-            return
-        }
         val rect = pill.shape(view)
         if (rect.width() < 4f || rect.height() < 4f) return
         val radius = pill.radius(view, rect)
@@ -196,7 +188,6 @@ internal class PillEdge(private val pill: GlassPill) : Drawable() {
             }
             return
         }
-        if (LauncherShapes.quiet) return
         val rect = pill.shape(view)
         if (rect.width() < 8f || rect.height() < 8f) return
         val radius = pill.radius(view, rect)
