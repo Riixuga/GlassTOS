@@ -358,31 +358,9 @@ object GlassConfig {
         // global sliders never move the launcher. Dock and folders inherit that base and can still be overridden
         // per surface on their own pages.
         val base = listOf(blurDp, refraction, reflection, rim, shadow)
-        val launcherDefaults = listOf(
-            PrefKeys.DEFAULT_LAUNCHER_BLUR,
-            PrefKeys.DEFAULT_LAUNCHER_REFRACTION,
-            PrefKeys.DEFAULT_LAUNCHER_REFLECTION,
-            PrefKeys.DEFAULT_LAUNCHER_RIM,
-            PrefKeys.DEFAULT_LAUNCHER_SHADOW
-        )
-        val launcher = launcherDefaults.mapIndexed { index, value ->
-            override(PrefKeys.LAUNCHER, PrefKeys.STYLE_PARAMS[index], value)
-        }
+        // Main glass style controls every surface, including launcher surfaces.
         surfaces = PrefKeys.STYLE_SURFACES.associateWith { surface ->
-            val values = when (surface) {
-                PrefKeys.LAUNCHER -> launcher
-                PrefKeys.DOCK,
-                PrefKeys.FOLDER,
-                PrefKeys.ICONS,
-                PrefKeys.LAUNCHER_SEARCH,
-                PrefKeys.LAUNCHER_CLOCK,
-                PrefKeys.LAUNCHER_SUGGESTIONS,
-                PrefKeys.LAUNCHER_APP_LIBRARY -> launcher.mapIndexed { index, value ->
-                    override(surface, PrefKeys.STYLE_PARAMS[index], value)
-                }
-
-                else -> base.mapIndexed { index, value -> override(surface, PrefKeys.STYLE_PARAMS[index], value) }
-            }
+            val values = base.mapIndexed { index, value -> override(surface, PrefKeys.STYLE_PARAMS[index], value) }
             styleOf(values[0], values[1], values[2], values[3], values[4])
         }
         tileTint = percent(PrefKeys.TILE_TINT, PrefKeys.DEFAULT_TILE_TINT)
@@ -505,6 +483,30 @@ object GlassConfig {
         keyboardTint = percent(PrefKeys.KEYBOARD_TINT, PrefKeys.DEFAULT_KEYBOARD_TINT)
         keyboardKeyTint = percent(PrefKeys.KEYBOARD_KEY_TINT, PrefKeys.DEFAULT_KEYBOARD_KEY_TINT)
         keyboardAccentTint = percent(PrefKeys.KEYBOARD_ACCENT_TINT, PrefKeys.DEFAULT_KEYBOARD_ACCENT_TINT)
+
+        // Removed menu entries: keep their effects disabled.
+        tiles = false
+        footer = false
+        brightness = false
+        statusBarChips = false
+        toasts = false
+        lockscreenShortcuts = false
+        fingerprint = false
+        bouncer = false
+        unlockRipple = false
+        chargingRipple = false
+        volume = false
+        volumePanel = false
+        dialogs = false
+        powerMenu = false
+        transitions = false
+        backGesture = false
+        buttons = false
+        switches = false
+        sliders = false
+        settingsCards = false
+        installerDialogs = false
+        keyboard = false
     }
 
     private fun styleOf(blurDp: Float, refraction: Float, reflection: Float, rim: Float, shadow: Float) =
