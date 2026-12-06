@@ -21,7 +21,6 @@ import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.intercept
 import com.miko.ghost.xposed.systemui.GlassConfig
 import com.miko.ghost.xposed.systemui.SurfaceStyle
-import com.miko.glasslayer.transsion.data.source.PrefKeys
 import io.github.libxposed.api.XposedInterface.Chain
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -259,7 +258,7 @@ object LauncherIcons {
         // Keep the tile repainting while the screen is idle, otherwise the backdrop frame goes stale and the
         // glass drops out at rest (it only stayed visible while something moved, e.g. during a drag).
         ComposeLiquidGlass.keepAlive(view, true)
-        val surface = GlassConfig.surface(PrefKeys.ICONS)
+        val surface = GlassConfig.surface(ICONS_SURFACE_KEY)
         val alpha = (GlassConfig.launcherIconsTint * TINT_SCALE * OPAQUE).roundToInt().coerceIn(0, OPAQUE)
         var drawn = false
         Guard.run(TAG_DRAW, false) {
@@ -676,6 +675,10 @@ object LauncherIcons {
 
 private const val ICON_GLASS = "com.transsion.launcher3.applib.IconGlass"
 private const val ICON_GLASS_VIEW = "com.transsion.launcher3.applib.IconGlassView"
+
+// Same value as PrefKeys.ICONS (the "Launcher icons" surface). Written out here so this file does not depend on the
+// package PrefKeys lives in, which moved with the rename.
+private const val ICONS_SURFACE_KEY = "launcher_icons"
 
 private const val TAG_FRAME = "LauncherIcons.frame"
 
