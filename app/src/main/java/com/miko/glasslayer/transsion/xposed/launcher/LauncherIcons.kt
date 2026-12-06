@@ -211,6 +211,10 @@ object LauncherIcons {
     private val captureBounds = Rect()
     private var containerMethod: Method? = null
 
+    // recordLauncherContent state (UI thread only).
+    private var recordingOver = false
+    private val layerLocation = IntArray(2)
+
     // IconShape outline per tile side (px), the IconShape instance and its getShape() accessor.
     private class TileShape(val path: Path, val radius: Float)
 
@@ -226,19 +230,14 @@ object LauncherIcons {
     private fun onIconGlassDraw(chain: Chain): Any? {
         val view = chain.thisObject as? View ?: return chain.proceed()
         if (view.javaClass.name != ICON_GLASS_VIEW) return chain.proceed()
-        if (!GlassConfig.launcherIconsActive) {
-            // Release the tile kept alive by the glass path; otherwise the launcher keeps repainting it (and
-            // capturing the display) at full rate after the icons page is switched off.
-            ComposeLiquidGlass.keepAlive(view, false)
-            return chain.proceed()
-        }
+        if (!GlassConfig.launcherIconsActive) return chain.proceed()
         if (LauncherShapes.quiet) {
             // Covered by the shade or the keyguard: the page is not visible, so the glass is not painted and the
             // at-rest frame loop stops with it (see IconTiles.doFrame). The still of the last captured frame is
-            // drawn instead. ComposeLiquidGlass redraws the page once the launcher is shown again, which restarts
+            // drawn instead; ComposeLiquidGlass redraws the page once the launcher is shown again, which restarts
             // both.
-            val canvas = chain.args.firstOrNull() as? Canvas ?: return null
-            GlassStill.draw(view, canvas)
+            val covered = chain.args.firstOrNull() as? Canvas ?: return null
+            GlassStill.draw(view, covered)
             return null
         }
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
@@ -261,6 +260,9 @@ object LauncherIcons {
         } catch (_: Throwable) {
             false
         }
+        // A drag tile met while the launcher content is being recorded (another drag view): draw nothing for it
+        // instead of recursing into another recording.
+        if (selfRect && recordingOver) return null
         // Drop XOS's outline clip so the RenderNode does not clip our manual drawing.
         if (view.clipToOutline) view.clipToOutline = false
         // Keep the tile repainting while the screen is idle, otherwise the backdrop frame goes stale and the
@@ -287,10 +289,20 @@ object LauncherIcons {
         return if (drawn) null else chain.proceed()
     }
 
-    // The tile of the dragged icon: the view is exactly one icon, so one glass box over it is right.
+    // The tile of the dragged icon: the view is exactly one icon, so one glass box over it is right. The backdrop
+    // is the wallpaper frame plus the launcher's own content under the drag (the other icons and folders), which
+    // the capture leaves out; only this tile gets that, the page tiles and the rest of the launcher glass keep the
+    // plain wallpaper backdrop.
     private fun drawSelf(view: View, canvas: Canvas, path: Path, surface: SurfaceStyle, alpha: Int): Boolean {
         canvas.save()
         canvas.clipPath(path)
+        val layer = dragLayerOf(view)
+        val content: ((Canvas) -> Unit)? = if (layer != null) {
+            { target -> recordLauncherContent(layer.first, layer.second, target) }
+        } else {
+            note("icons: no DragLayer above the drag tile, backdrop stays wallpaper only")
+            null
+        }
         val drawn = ComposeLiquidGlass.drawView(
             view,
             canvas,
@@ -302,7 +314,8 @@ object LauncherIcons {
             surface.blurRadiusPx,
             Color.TRANSPARENT,
             surface.style,
-            shape = path
+            shape = path,
+            content = content
         )
         if (drawn && alpha > 0) {
             tintPaint.color = Color.argb(alpha, WHITE, WHITE, WHITE)
@@ -310,6 +323,49 @@ object LauncherIcons {
         }
         canvas.restore()
         return drawn
+    }
+
+    // The DragLayer above the drag tile and the direct child of it that holds the tile (the DragView).
+    private fun dragLayerOf(view: View): Pair<ViewGroup, View>? {
+        var child: View = view
+        var parent = view.parent
+        var depth = 0
+        while (parent is ViewGroup && depth < MAX_DRAG_DEPTH) {
+            if (parent.javaClass.name.contains("DragLayer")) return Pair(parent, child)
+            child = parent
+            parent = parent.parent
+            depth++
+        }
+        return null
+    }
+
+    // Records everything the DragLayer shows under the dragged icon, in window coordinates: its children in z
+    // order, minus the drag view itself (so the glass never sees its own icon). Each child is placed the way
+    // ViewGroup.drawChild places it (left/top, the scroll of the layer, the child's own matrix); a child that
+    // is hidden or fully transparent is skipped, which also drops the original icon that stays behind while it
+    // is dragged. The views draw through their normal hooks, so folders and icon tiles show up with their glass.
+    private fun recordLauncherContent(layer: ViewGroup, skip: View, canvas: Canvas) {
+        if (recordingOver) return
+        recordingOver = true
+        try {
+            layer.getLocationInWindow(layerLocation)
+            canvas.save()
+            canvas.translate(layerLocation[0].toFloat(), layerLocation[1].toFloat())
+            for (index in 0 until layer.childCount) {
+                val child = layer.getChildAt(index)
+                if (child === skip || child.visibility != View.VISIBLE || child.alpha <= MIN_CONTENT_ALPHA) continue
+                if (child.javaClass.name.endsWith("DragView")) continue
+                canvas.save()
+                canvas.translate((child.left - layer.scrollX).toFloat(), (child.top - layer.scrollY).toFloat())
+                val matrix = child.matrix
+                if (!matrix.isIdentity) canvas.concat(matrix)
+                child.draw(canvas)
+                canvas.restore()
+            }
+            canvas.restore()
+        } finally {
+            recordingOver = false
+        }
     }
 
     // The page tile is one view as big as the whole CellLayout. Handing that to the glass shader as ONE box is why
@@ -595,6 +651,10 @@ private const val TILE_KEY = 0x1C0A0000
 private const val MAX_TILES = 40
 private const val MAX_SHAPES = 96
 
+// How far up from the drag tile to look for the DragLayer, and the alpha under which a child is not drawn.
+private const val MAX_DRAG_DEPTH = 8
+private const val MIN_CONTENT_ALPHA = 0.01f
+
 // Press scale bounds that are believable (FastBitmapDrawable presses to ~0.92); anything else is ignored.
 private const val MIN_SCALE = 0.2f
 private const val MAX_SCALE = 3f
@@ -638,7 +698,7 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
         if (frameCallback != null) return
         val cb = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
-                if (!GlassConfig.launcherIconsActive || LauncherShapes.quiet || !page.isShown) {
+                if (!GlassConfig.launcherIconsActive || !page.isShown) {
                     stopFrameLoop()
                     return
                 }
@@ -662,9 +722,6 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
             detach()
             return true
         }
-        // The at-rest frame loop stops while the launcher is covered (see doFrame); the first draw after the
-        // launcher is shown again starts it back up.
-        startFrameLoop()
         Guard.run(TAG_FRAME, Unit) { update() }
         return true
     }
