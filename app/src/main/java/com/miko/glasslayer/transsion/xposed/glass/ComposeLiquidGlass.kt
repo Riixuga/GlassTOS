@@ -146,7 +146,9 @@ object ComposeLiquidGlass : BackdropClient {
         get() = if (launcherCovered) 1f else if (ambientCapture) minOf(AMBIENT_REFRESH_RATE, displayRefreshRate) else displayRefreshRate
 
     val isAvailable: Boolean
-        get() = BackdropCapture.isAvailable && localToScreen != null
+        // drawView uses the View path (getLocationOnScreen) and does not need Compose's localToScreen, so glass
+        // stays available in processes without Compose (e.g. the IOSLock pill process).
+        get() = BackdropCapture.isAvailable
 
     private val light = FloatArray(2)
 
