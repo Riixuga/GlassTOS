@@ -263,9 +263,12 @@ object LauncherWidgets {
         return value.coerceIn(0f, half)
     }
 
+    // AI Suggestions: the on/off meaning is inverted on purpose. The stock widget already has its own glass
+    // (gaussian blur + liquid rim), so "on" keeps that original content glass, while "off" swaps in the
+    // module's background glass (the look that used to be "on").
     private fun enabled(kind: Kind): Boolean = LauncherShapes.active && when (kind) {
         Kind.CLOCK -> GlassConfig.launcherClock
-        Kind.SUGGESTIONS -> GlassConfig.launcherSuggestions
+        Kind.SUGGESTIONS -> !GlassConfig.launcherSuggestions
     }
 
     // ----- ownership --------------------------------------------------------------------------------------------
