@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
 
 val LightPalette = Palette(
     isDark = false,
-    ink = Color(0xFFF2F2F7),
+    ink = Color(0xFFF2F5FB),
     onInk = Color(0xFF000000),
     onInkMuted = Color(0x993C3C43),
     onInkFaint = Color(0x4D3C3C43),
@@ -13,12 +13,12 @@ val LightPalette = Palette(
     accent = Color(0xFFFF0038),
     toggleTrack = Color(0xFF787878).copy(alpha = 0.2f),
     toggleOn = Color(0xFFFF0038),
-    mesh = listOf(Color(0xFFF5F6F8), Color(0xFFCFE8EC), Color(0xFFD6E2F3), Color(0xFFD2EEE0))
+    mesh = listOf(Color(0xFFF1F5FC), Color(0xFFC6D8F0), Color(0xFFCBD3F2), Color(0xFFD2E6F2))
 )
 
 val DarkPalette = Palette(
     isDark = true,
-    ink = Color(0xFF050816),
+    ink = Color(0xFF01030A),
     onInk = Color(0xFFF2F2F7),
     onInkMuted = Color(0x99EBEBF5),
     onInkFaint = Color(0x4DEBEBF5),
@@ -27,5 +27,5 @@ val DarkPalette = Palette(
     accent = Color(0xFFFF0038),
     toggleTrack = Color(0xFF787880).copy(alpha = 0.36f),
     toggleOn = Color(0xFFFF0038),
-    mesh = listOf(Color(0xFF050816), Color(0xFF0A1230), Color(0xFF0F1B4A), Color(0xFF140A1F))
+    mesh = listOf(Color(0xFF01030C), Color(0xFF02091D), Color(0xFF03102F), Color(0xFF010208))
 )

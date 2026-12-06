@@ -18,8 +18,8 @@ android {
         applicationId = "com.miko.ghost"
         minSdk = 36
         targetSdk = 37
-        versionCode = 17
-        versionName = "1.19.beta"
+        versionCode = 18
+        versionName = "1.19 Beta"
     }
 
     val keystorePropertiesFile = rootProject.file("keystore.properties")

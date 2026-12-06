@@ -330,7 +330,7 @@
     <string name="about_developer">Developer</string>
     <string name="about_developer_name">DrDisagree</string>
     <string name="about_licenses_hint">Open source notices</string>
-    <string name="about_footer">Free and open source</string>
+    <string name="about_footer">© 2026 Miko Batagor</string>
     <string name="version_label">Version %1$s</string>
     <string name="licenses">Licenses</string>
     <string name="license_liquid_glass">AndroidLiquidGlass / Backdrop</string>
@@ -383,4 +383,31 @@
     <string name="section_position">Position</string>
     <string name="level_island_offset">Vertical position</string>
     <string name="value_dp">%1$.1f dp</string>
+    <string name="hero_version">v%1$s</string>
+    <string name="hero_running">Glass is running</string>
+    <string name="hero_restart">Restart needed</string>
+    <string name="hero_detached">Framework not detected</string>
+    <string name="hero_paused">Glass paused</string>
+
+    <string name="about_description">Ghost brings real liquid glass to the notification shade, quick settings and lock screen of Transsion devices. Every surface refracts, blurs and reflects whatever sits behind it, so menus, tiles and notifications feel like part of the wallpaper instead of layers above it.</string>
+    <string name="about_highlights">Highlights</string>
+    <string name="about_highlight_shade">Glass notification shade, quick settings tiles and footer buttons</string>
+    <string name="about_highlight_lockscreen">Lockscreen notifications, pill, shortcuts and PIN pad in glass</string>
+    <string name="about_highlight_media">Media player, volume panel and dialogs that refract the backdrop</string>
+    <string name="about_highlight_style">Per-surface tint and glass style, applied live without a restart</string>
+    <string name="about_requirements">Requirements</string>
+    <string name="about_requirements_body">Root access and an Xposed framework (LSPosed or Vector) with SystemUI in scope. After enabling the module, restart SystemUI.</string>
+    <string name="about_information">Information</string>
+    <string name="about_version">Version</string>
+    <string name="about_author">Author</string>
+    <string name="about_author_name">Miko Batagor</string>
+    <string name="about_telegram">Telegram channel</string>
+    <string name="about_telegram_value">Batagor stuff</string>
+    <string name="about_donate">Donate</string>
+    <string name="about_donate_button">Buy me a coffee</string>
+    <string name="about_support_section">Support</string>
+    <string name="about_bug_report">Bug report</string>
+    <string name="about_bug_report_hint">Send a report to the developer via Telegram</string>
+    <string name="telegram_url" translatable="false">https://t.me/jstzrvxstuff</string>
+    <string name="donate_url" translatable="false">https://sociabuzz.com/mikobatagore</string>
 </resources>
