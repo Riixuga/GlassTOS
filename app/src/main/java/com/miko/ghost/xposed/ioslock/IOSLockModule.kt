@@ -9,11 +9,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object IOSLockModule {
 
-    val PACKAGES = setOf("com.miko.ioslock")
+    // PillView IOSLock dibuat oleh MainHook IOSLock di dalam proses SystemUI (handleLoadPackage hanya aktif
+    // untuk com.android.systemui), bukan di proses aplikasi com.miko.ioslock. Hook harus dipasang di SystemUI.
+    val PACKAGES = setOf("com.android.systemui")
 
     private val started = AtomicBoolean(false)
 
     private val installers: List<Pair<String, () -> Int>> = listOf(
+        // Hapus baris ini jika modul SystemUI Ghost sudah memanggil ViewGlassUnderlay.install() (hindari hook ganda).
         "ViewGlassUnderlay" to ViewGlassUnderlay::install,
         "IosLockGlass" to IosLockGlass::install
     )
@@ -28,6 +31,8 @@ object IOSLockModule {
             GlassConfig.reload()
             try {
                 ViewGlassUnderlay.refresh()
+                // Saklar glass pill diubah saat pill sudah tampil: terapkan/lepas langsung.
+                IosLockGlass.resync()
             } catch (throwable: Throwable) {
                 HookEnv.log("IOSLock refresh failed", throwable)
             }
