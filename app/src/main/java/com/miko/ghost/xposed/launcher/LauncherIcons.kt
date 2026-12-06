@@ -21,7 +21,7 @@ import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.intercept
 import com.miko.ghost.xposed.systemui.GlassConfig
 import com.miko.ghost.xposed.systemui.SurfaceStyle
-import com.miko.ghost.data.source.PrefKeys
+import com.miko.glasslayer.transsion.data.source.PrefKeys
 import io.github.libxposed.api.XposedInterface.Chain
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -210,6 +210,11 @@ object LauncherIcons {
     private val captureBounds = Rect()
     private var containerMethod: Method? = null
 
+    // recordLauncherContent state (UI thread only).
+    private var recordingOver = false
+    private var diagnosed = false
+    private val contentPath = ArrayList<View>()
+
     // IconShape outline per tile side (px), the IconShape instance and its getShape() accessor.
     private class TileShape(val path: Path, val radius: Float)
 
@@ -225,12 +230,7 @@ object LauncherIcons {
     private fun onIconGlassDraw(chain: Chain): Any? {
         val view = chain.thisObject as? View ?: return chain.proceed()
         if (view.javaClass.name != ICON_GLASS_VIEW) return chain.proceed()
-        if (!GlassConfig.launcherIconsActive) {
-            // Release the tile kept alive by the glass path; otherwise the launcher keeps repainting it (and
-            // capturing the display) at full rate after the icons page is switched off.
-            ComposeLiquidGlass.keepAlive(view, false)
-            return chain.proceed()
-        }
+        if (!GlassConfig.launcherIconsActive) return chain.proceed()
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
         if (view.width <= 0 || view.height <= 0) return chain.proceed()
         val path = try {
@@ -251,6 +251,9 @@ object LauncherIcons {
         } catch (_: Throwable) {
             false
         }
+        // A drag tile met while the launcher content is being recorded (another drag view): draw nothing for it
+        // instead of recursing into another recording.
+        if (selfRect && recordingOver) return null
         // Drop XOS's outline clip so the RenderNode does not clip our manual drawing.
         if (view.clipToOutline) view.clipToOutline = false
         // Keep the tile repainting while the screen is idle, otherwise the backdrop frame goes stale and the
@@ -277,10 +280,20 @@ object LauncherIcons {
         return if (drawn) null else chain.proceed()
     }
 
-    // The tile of the dragged icon: the view is exactly one icon, so one glass box over it is right.
+    // The tile of the dragged icon: the view is exactly one icon, so one glass box over it is right. The backdrop
+    // is the wallpaper frame plus the launcher's own content under the drag (the other icons and folders), which
+    // the capture leaves out; only this tile gets that, the page tiles and the rest of the launcher glass keep the
+    // plain wallpaper backdrop.
     private fun drawSelf(view: View, canvas: Canvas, path: Path, surface: SurfaceStyle, alpha: Int): Boolean {
         canvas.save()
         canvas.clipPath(path)
+        val layer = dragLayerOf(view)
+        val content: ((Canvas) -> Unit)? = if (layer != null) {
+            { target -> recordLauncherContent(view, layer.second, target) }
+        } else {
+            note("icons: no DragLayer above the drag tile, backdrop stays wallpaper only")
+            null
+        }
         val drawn = ComposeLiquidGlass.drawView(
             view,
             canvas,
@@ -292,7 +305,8 @@ object LauncherIcons {
             surface.blurRadiusPx,
             Color.TRANSPARENT,
             surface.style,
-            shape = path
+            shape = path,
+            content = content
         )
         if (drawn && alpha > 0) {
             tintPaint.color = Color.argb(alpha, WHITE, WHITE, WHITE)
@@ -300,6 +314,97 @@ object LauncherIcons {
         }
         canvas.restore()
         return drawn
+    }
+
+    // The DragLayer above the drag tile and the direct child of it that holds the tile (the DragView).
+    private fun dragLayerOf(view: View): Pair<ViewGroup, View>? {
+        var child: View = view
+        var parent = view.parent
+        var depth = 0
+        while (parent is ViewGroup && depth < MAX_DRAG_DEPTH) {
+            if (parent.javaClass.name.contains("DragLayer")) return Pair(parent, child)
+            child = parent
+            parent = parent.parent
+            depth++
+        }
+        return null
+    }
+
+    // Records everything the launcher shows under the dragged icon, in window coordinates: the whole view tree
+    // from the window root down, in z order, except the drag view itself (so the glass never sees its own icon).
+    // Going through the whole tree and not just the DragLayer matters: XOS can draw some children (widgets, in the
+    // depth-wallpaper mode) from a different view than the one that holds them, and that view may sit outside the
+    // DragLayer.
+    //
+    // Each level is placed the way ViewGroup.dispatchDraw / drawChild place it: the parent's scroll, the child's
+    // left/top and the child's own matrix. View.draw(Canvas) draws the content of a view but does NOT apply the
+    // view's own scroll (updateDisplayListIfDirty does that before it calls draw), so it is applied here. Without
+    // it a scrolled Workspace always paints page 1, whichever page is showing.
+    //
+    // Hidden or fully transparent children are skipped, which also drops the original icon that stays behind
+    // while it is dragged. The views draw through their normal hooks, so folders and icon tiles show up with
+    // their glass.
+    private fun recordLauncherContent(glass: View, skip: View, canvas: Canvas) {
+        if (recordingOver) return
+        recordingOver = true
+        try {
+            contentPath.clear()
+            var current: View? = glass
+            while (current != null && contentPath.size < MAX_CONTENT_DEPTH) {
+                contentPath.add(current)
+                current = current.parent as? View
+            }
+            val root = contentPath.lastOrNull() as? ViewGroup ?: return
+            recordLevel(root, contentPath.size - 1, skip, canvas)
+            if (!diagnosed) {
+                diagnosed = true
+                note(describeLevels())
+            }
+        } finally {
+            contentPath.clear()
+            recordingOver = false
+        }
+    }
+
+    // contentPath[depth] == group; contentPath[depth - 1] is the child on the way down to the drag tile.
+    private fun recordLevel(group: ViewGroup, depth: Int, skip: View, canvas: Canvas) {
+        val onPath = if (depth > 0) contentPath[depth - 1] else null
+        canvas.save()
+        canvas.translate(-group.scrollX.toFloat(), -group.scrollY.toFloat())
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            if (child === skip || child.visibility != View.VISIBLE || child.alpha <= MIN_CONTENT_ALPHA) continue
+            if (child.javaClass.name.endsWith("DragView")) continue
+            canvas.save()
+            canvas.translate(child.left.toFloat(), child.top.toFloat())
+            val matrix = child.matrix
+            if (!matrix.isIdentity) canvas.concat(matrix)
+            if (child === onPath && child is ViewGroup) {
+                recordLevel(child, depth - 1, skip, canvas)
+            } else {
+                canvas.translate(-child.scrollX.toFloat(), -child.scrollY.toFloat())
+                child.draw(canvas)
+            }
+            canvas.restore()
+        }
+        canvas.restore()
+    }
+
+    // One line per level from the window root down: what each group holds, the child on the drag tile's path
+    // marked with *, hidden children with -. Logged once, to see what ends up under the glass.
+    private fun describeLevels(): String {
+        val out = StringBuilder("icons: backdrop content under the drag tile")
+        for (depth in contentPath.size - 1 downTo 1) {
+            val group = contentPath[depth] as? ViewGroup ?: continue
+            out.append("\n  ").append(group.javaClass.simpleName).append(" -> ")
+            for (index in 0 until minOf(group.childCount, MAX_DESCRIBED_CHILDREN)) {
+                val child = group.getChildAt(index)
+                out.append(child.javaClass.simpleName)
+                if (child === contentPath[depth - 1]) out.append('*')
+                out.append(if (child.visibility == View.VISIBLE) "" else "-").append(' ')
+            }
+        }
+        return out.toString()
     }
 
     // The page tile is one view as big as the whole CellLayout. Handing that to the glass shader as ONE box is why
@@ -584,6 +689,12 @@ private const val MIN_ALPHA = 0.1f
 private const val TILE_KEY = 0x1C0A0000
 private const val MAX_TILES = 40
 private const val MAX_SHAPES = 96
+
+// How far up from the drag tile to look for the DragLayer, and the alpha under which a child is not drawn.
+private const val MAX_DRAG_DEPTH = 8
+private const val MAX_CONTENT_DEPTH = 24
+private const val MAX_DESCRIBED_CHILDREN = 16
+private const val MIN_CONTENT_ALPHA = 0.01f
 
 // Press scale bounds that are believable (FastBitmapDrawable presses to ~0.92); anything else is ignored.
 private const val MIN_SCALE = 0.2f
