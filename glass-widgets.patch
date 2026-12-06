@@ -1,8 +1,8 @@
 diff --git a/TRANSSION_PORT.md b/TRANSSION_PORT.md
-index f2e9008..9381692 100644
+index 8e2843d..f9b036e 100644
 --- a/TRANSSION_PORT.md
 +++ b/TRANSSION_PORT.md
-@@ -149,6 +149,34 @@ Lockscreen clock blur now follows Glass Layer instead of the XOS constants.
+@@ -158,6 +158,34 @@ Lockscreen clock blur now follows Glass Layer instead of the XOS constants.
    twice. If our glass fails to build its mask, the XOS blur (and stock radius) is restored for fallback. Recognising
    a proxy as a clock proxy now happens only once per proxy instance instead of taking a stack trace on every call.
  
@@ -38,11 +38,11 @@ index f2e9008..9381692 100644
  
  - Launcher status after `1.3.0-transsion.8` (hooks written from the dex, not yet seen on a device). The dex shows
 diff --git a/app/src/main/java/com/miko/glasslayer/transsion/data/mapper/GlassPrefMapper.kt b/app/src/main/java/com/miko/glasslayer/transsion/data/mapper/GlassPrefMapper.kt
-index a3c8897..d96f29a 100644
+index ce96d10..7d57037 100644
 --- a/app/src/main/java/com/miko/glasslayer/transsion/data/mapper/GlassPrefMapper.kt
 +++ b/app/src/main/java/com/miko/glasslayer/transsion/data/mapper/GlassPrefMapper.kt
-@@ -46,10 +46,13 @@ object GlassPrefMapper {
-         GlassToggle.LAUNCHER_SEARCH -> PrefKeys.LAUNCHER_SEARCH
+@@ -49,10 +49,13 @@ object GlassPrefMapper {
+         GlassToggle.LAUNCHER_CLOCK -> PrefKeys.LAUNCHER_CLOCK
          GlassToggle.LAUNCHER_SUGGESTIONS -> PrefKeys.LAUNCHER_SUGGESTIONS
          GlassToggle.LAUNCHER_APP_LIBRARY -> PrefKeys.LAUNCHER_APP_LIBRARY
 +        GlassToggle.DYNAMIC_ISLAND -> PrefKeys.DYNAMIC_ISLAND
@@ -52,10 +52,10 @@ index a3c8897..d96f29a 100644
      fun default(toggle: GlassToggle): Boolean = when (toggle) {
          GlassToggle.ENABLED -> PrefKeys.DEFAULT_ENABLED
 +        GlassToggle.DYNAMIC_ISLAND, GlassToggle.ISLAND_LANDSCAPE -> PrefKeys.DEFAULT_ISLAND
-         GlassToggle.LOCKSCREEN_NOTIFICATIONS, GlassToggle.LOCKSCREEN_SHORTCUTS, GlassToggle.LOCKSCREEN_CLOCK, GlassToggle.FINGERPRINT, GlassToggle.BOUNCER -> PrefKeys.DEFAULT_LOCKSCREEN
+         GlassToggle.LOCKSCREEN_NOTIFICATIONS, GlassToggle.LOCKSCREEN_PILL, GlassToggle.LOCKSCREEN_SHORTCUTS, GlassToggle.LOCKSCREEN_CLOCK, GlassToggle.FINGERPRINT, GlassToggle.BOUNCER -> PrefKeys.DEFAULT_LOCKSCREEN
          else -> PrefKeys.DEFAULT_MODULE
      }
-@@ -113,6 +116,7 @@ object GlassPrefMapper {
+@@ -119,6 +122,7 @@ object GlassPrefMapper {
          GlassLevel.UNLOCK_RIPPLE_DURATION -> PrefKeys.UNLOCK_RIPPLE_DURATION
          GlassLevel.UNLOCK_RIPPLE_STRENGTH -> PrefKeys.UNLOCK_RIPPLE_STRENGTH
          GlassLevel.UNLOCK_RIPPLE_SPEED -> PrefKeys.UNLOCK_RIPPLE_SPEED
@@ -63,7 +63,7 @@ index a3c8897..d96f29a 100644
      }
  
      fun default(level: GlassLevel): Float = when (level) {
-@@ -174,6 +178,7 @@ object GlassPrefMapper {
+@@ -183,6 +187,7 @@ object GlassPrefMapper {
          GlassLevel.UNLOCK_RIPPLE_DURATION -> PrefKeys.DEFAULT_UNLOCK_RIPPLE_DURATION
          GlassLevel.UNLOCK_RIPPLE_STRENGTH -> PrefKeys.DEFAULT_UNLOCK_RIPPLE_STRENGTH
          GlassLevel.UNLOCK_RIPPLE_SPEED -> PrefKeys.DEFAULT_UNLOCK_RIPPLE_SPEED
@@ -72,10 +72,10 @@ index a3c8897..d96f29a 100644
  
      fun key(param: StyleParam): String = when (param) {
 diff --git a/app/src/main/java/com/miko/glasslayer/transsion/data/source/PrefKeys.kt b/app/src/main/java/com/miko/glasslayer/transsion/data/source/PrefKeys.kt
-index 541e8ef..410e7bd 100644
+index ff8f382..597af8b 100644
 --- a/app/src/main/java/com/miko/glasslayer/transsion/data/source/PrefKeys.kt
 +++ b/app/src/main/java/com/miko/glasslayer/transsion/data/source/PrefKeys.kt
-@@ -110,6 +110,9 @@ object PrefKeys {
+@@ -116,6 +116,9 @@ object PrefKeys {
      const val SETTINGS_CARD_TINT = "settings_card_tint"
      const val SETTINGS_ICON_TINT = "settings_icon_tint"
      const val SETTINGS_ACCENT_TINT = "settings_accent_tint"
@@ -85,7 +85,7 @@ index 541e8ef..410e7bd 100644
      const val HOOK_REPORT = "hook_report"
  
      val STYLE_SURFACES = listOf(
-@@ -223,4 +226,10 @@ object PrefKeys {
+@@ -236,4 +239,10 @@ object PrefKeys {
      const val DEFAULT_UNLOCK_RIPPLE_DURATION = 1400f
      const val DEFAULT_UNLOCK_RIPPLE_STRENGTH = 100f
      const val DEFAULT_UNLOCK_RIPPLE_SPEED = 100f
@@ -97,10 +97,10 @@ index 541e8ef..410e7bd 100644
 +    const val DEFAULT_ISLAND_OFFSET = 47f
  }
 diff --git a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassLevel.kt b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassLevel.kt
-index 8d885da..458153f 100644
+index 3f0694d..7fa82bd 100644
 --- a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassLevel.kt
 +++ b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassLevel.kt
-@@ -58,5 +58,8 @@ enum class GlassLevel(val min: Float = 0f, val max: Float = 100f, val unit: Leve
+@@ -61,5 +61,8 @@ enum class GlassLevel(val min: Float = 0f, val max: Float = 100f, val unit: Leve
      KEYBOARD_ACCENT_TINT,
      UNLOCK_RIPPLE_DURATION(600f, 3000f, LevelUnit.MILLIS),
      UNLOCK_RIPPLE_STRENGTH(max = 200f),
@@ -111,12 +111,12 @@ index 8d885da..458153f 100644
 +    ISLAND_OFFSET(-200f, 400f, LevelUnit.DECI_DP)
  }
 diff --git a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassToggle.kt b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassToggle.kt
-index f0ea831..feb1669 100644
+index 6308a04..58815d4 100644
 --- a/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassToggle.kt
 +++ b/app/src/main/java/com/miko/glasslayer/transsion/domain/model/GlassToggle.kt
-@@ -37,5 +37,7 @@ enum class GlassToggle {
-     LAUNCHER_FOLDER,
+@@ -40,5 +40,7 @@ enum class GlassToggle {
      LAUNCHER_SEARCH,
+     LAUNCHER_CLOCK,
      LAUNCHER_SUGGESTIONS,
 -    LAUNCHER_APP_LIBRARY
 +    LAUNCHER_APP_LIBRARY,
@@ -138,7 +138,7 @@ index 57a6a69..126f91d 100644
 +    DECI_DP
  }
 diff --git a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/GlassPage.kt b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/GlassPage.kt
-index fc93765..8b33ebf 100644
+index 0608d46..7e3c7c4 100644
 --- a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/GlassPage.kt
 +++ b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/GlassPage.kt
 @@ -17,7 +17,8 @@ enum class GlassPage(
@@ -151,7 +151,7 @@ index fc93765..8b33ebf 100644
  ) {
  
      STYLE(R.string.page_style, R.string.page_style_title, R.string.page_style_summary, null, null, true, emptyList()),
-@@ -330,8 +331,19 @@ enum class GlassPage(
+@@ -359,8 +360,19 @@ enum class GlassPage(
          GlassSurface.LAUNCHER_APP_LIBRARY,
          true,
          listOf(GlassLevel.LAUNCHER_APP_LIBRARY_TINT)
@@ -297,10 +297,10 @@ index 0000000..01fb256
 +private const val MOVE_MS = 180
 +private const val GHOST_ALPHA = 0.3f
 diff --git a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/LevelLabels.kt b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/LevelLabels.kt
-index e55ff39..54d740f 100644
+index 3738b7a..13604c2 100644
 --- a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/LevelLabels.kt
 +++ b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/LevelLabels.kt
-@@ -65,6 +65,7 @@ internal fun levelLabel(level: GlassLevel): Int = when (level) {
+@@ -68,6 +68,7 @@ internal fun levelLabel(level: GlassLevel): Int = when (level) {
      GlassLevel.UNLOCK_RIPPLE_DURATION -> R.string.level_ripple_duration
      GlassLevel.UNLOCK_RIPPLE_STRENGTH -> R.string.level_ripple_strength
      GlassLevel.UNLOCK_RIPPLE_SPEED -> R.string.level_ripple_speed
@@ -334,7 +334,7 @@ index f2ae177..2732221 100644
  private const val MILLIS = 1000f
 +private const val DECI = 10f
 diff --git a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/ModGroup.kt b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/ModGroup.kt
-index 895e3f8..84896b2 100644
+index de2552f..88434f2 100644
 --- a/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/ModGroup.kt
 +++ b/app/src/main/java/com/miko/glasslayer/transsion/ui/settings/ModGroup.kt
 @@ -15,6 +15,11 @@ enum class ModGroup(@param:StringRes val title: Int, @param:DrawableRes val icon
@@ -671,10 +671,10 @@ index 0000000..3b569f3
 +    }
 +}
 diff --git a/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/GlassConfig.kt b/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/GlassConfig.kt
-index dbefc06..1c3e56e 100644
+index 82837ad..4e991d2 100644
 --- a/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/GlassConfig.kt
 +++ b/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/GlassConfig.kt
-@@ -148,6 +148,14 @@ object GlassConfig {
+@@ -160,6 +160,14 @@ object GlassConfig {
          private set
      var unlockRippleSpeed = PrefKeys.DEFAULT_UNLOCK_RIPPLE_SPEED / 100f
          private set
@@ -689,7 +689,7 @@ index dbefc06..1c3e56e 100644
      var sliderTint = PrefKeys.DEFAULT_SLIDER_TINT / 100f
          private set
      var activeSliderTint = PrefKeys.DEFAULT_ACTIVE_SLIDER_TINT / 100f
-@@ -272,6 +280,13 @@ object GlassConfig {
+@@ -287,6 +295,13 @@ object GlassConfig {
      val chargingRippleActive: Boolean
          get() = unlockRippleActive && chargingRipple
  
@@ -703,7 +703,7 @@ index dbefc06..1c3e56e 100644
      val buttonsActive: Boolean
          get() = enabled && buttons
  
-@@ -427,6 +442,9 @@ object GlassConfig {
+@@ -454,6 +469,9 @@ object GlassConfig {
          unlockRippleDurationMs = ModulePrefs.float(PrefKeys.UNLOCK_RIPPLE_DURATION, PrefKeys.DEFAULT_UNLOCK_RIPPLE_DURATION).toLong()
          unlockRippleStrength = percent(PrefKeys.UNLOCK_RIPPLE_STRENGTH, PrefKeys.DEFAULT_UNLOCK_RIPPLE_STRENGTH)
          unlockRippleSpeed = percent(PrefKeys.UNLOCK_RIPPLE_SPEED, PrefKeys.DEFAULT_UNLOCK_RIPPLE_SPEED)
@@ -714,20 +714,20 @@ index dbefc06..1c3e56e 100644
          activeSliderTint = percent(PrefKeys.ACTIVE_SLIDER_TINT, PrefKeys.DEFAULT_ACTIVE_SLIDER_TINT)
          buttons = ModulePrefs.boolean(PrefKeys.BUTTONS, PrefKeys.DEFAULT_MODULE)
 diff --git a/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/SystemUiModule.kt b/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/SystemUiModule.kt
-index 6dc78a6..ed2d15f 100644
+index b86b36f..079ed50 100644
 --- a/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/SystemUiModule.kt
 +++ b/app/src/main/java/com/miko/glasslayer/transsion/xposed/systemui/SystemUiModule.kt
-@@ -42,7 +42,8 @@ object SystemUiModule {
-         "TransitionGlass" to TransitionGlass::install,
+@@ -45,7 +45,8 @@ object SystemUiModule {
          "SwitchGlass" to SwitchGlass::install,
          "SliderGlass" to SliderGlass::install,
--        "ButtonGlass" to ButtonGlass::install
-+        "ButtonGlass" to ButtonGlass::install,
+         "ButtonGlass" to ButtonGlass::install,
+-        "IosLockGlass" to IosLockGlass::install
++        "IosLockGlass" to IosLockGlass::install,
 +        "DynamicIsland" to DynamicIsland::install
      )
  
      private val refreshers: List<() -> Unit> = listOf(
-@@ -64,7 +65,8 @@ object SystemUiModule {
+@@ -68,7 +69,8 @@ object SystemUiModule {
          PowerMenuGlass::refresh,
          SwitchGlass::refresh,
          SliderGlass::refresh,
@@ -788,10 +788,10 @@ index 0000000..5da358d
 +        android:strokeLineJoin="round" />
 +</vector>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 2f9661c..4c11d87 100644
+index 15346bf..bb05d2f 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -361,4 +361,14 @@
+@@ -373,4 +373,14 @@
      <string name="level_launcher_suggestions_tint">Suggestions tint</string>
      <string name="level_launcher_app_library_tint">App Library tint</string>
      <string name="level_launcher_shade_dim">Dim behind the shade</string>
