@@ -71,10 +71,6 @@ object GlassConfig {
         private set
     var launcherFolder = PrefKeys.DEFAULT_MODULE
         private set
-    var launcherIcons = PrefKeys.DEFAULT_MODULE
-        private set
-    var launcherIconsTint = PrefKeys.DEFAULT_ICONS_TINT / 100f
-        private set
     var launcherSearch = PrefKeys.DEFAULT_MODULE
         private set
     var launcherSuggestions = PrefKeys.DEFAULT_MODULE
@@ -313,10 +309,6 @@ object GlassConfig {
     val keyboardActive: Boolean
         get() = enabled && keyboard
 
-    // XOS's IconGlass draws its own blur, so this only needs the master switch and the icons page, not live glass.
-    val launcherIconsActive: Boolean
-        get() = enabled && launcherIcons
-
     val glassAvailable: Boolean
         get() = liveGlass && isActive
 
@@ -354,7 +346,6 @@ object GlassConfig {
                 PrefKeys.LAUNCHER -> launcher
                 PrefKeys.DOCK,
                 PrefKeys.FOLDER,
-                PrefKeys.ICONS,
                 PrefKeys.LAUNCHER_SEARCH,
                 PrefKeys.LAUNCHER_SUGGESTIONS,
                 PrefKeys.LAUNCHER_APP_LIBRARY -> launcher.mapIndexed { index, value ->
@@ -395,8 +386,6 @@ object GlassConfig {
             percent(PrefKeys.LAUNCHER_APP_LIBRARY_TINT, PrefKeys.DEFAULT_LAUNCHER_APP_LIBRARY_TINT)
         launcherDock = ModulePrefs.boolean(PrefKeys.DOCK, PrefKeys.DEFAULT_MODULE)
         launcherFolder = ModulePrefs.boolean(PrefKeys.FOLDER, PrefKeys.DEFAULT_MODULE)
-        launcherIcons = ModulePrefs.boolean(PrefKeys.ICONS, PrefKeys.DEFAULT_MODULE)
-        launcherIconsTint = percent(PrefKeys.ICONS_TINT, PrefKeys.DEFAULT_ICONS_TINT)
         launcherSearch = ModulePrefs.boolean(PrefKeys.LAUNCHER_SEARCH, PrefKeys.DEFAULT_MODULE)
         launcherSuggestions = ModulePrefs.boolean(PrefKeys.LAUNCHER_SUGGESTIONS, PrefKeys.DEFAULT_MODULE)
         launcherAppLibrary = ModulePrefs.boolean(PrefKeys.LAUNCHER_APP_LIBRARY, PrefKeys.DEFAULT_MODULE)

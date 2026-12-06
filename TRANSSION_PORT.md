@@ -97,16 +97,7 @@ Hook positions taken from the launcher-glass module that was hand-written for th
 
 - Folder icon: both the AOSP `FolderIcon` and the XOS `TrFolderIcon` are hooked now (the previous build only hooked the first class that existed, which was the base class, so an overridden `drawBackground` in `TrFolderIcon` never ran). Stock blur helper calls are each wrapped so a missing method cannot abort the others.
 - Dock: `underHotseat` now matches the ROM's own check (direct parent class name, walking its superclass chain for `Hotseat`) before falling back to the parent chain, and logs the overlay's parent when it is not a hotseat so a missing dock can be traced.
-- System notifications (flashlight/timer/recorder) and stacked rows no longer keep their stock fill: `NotificationGlass`
-  hides the whole background when there is no colour layer to clear (it used to be faded to the tint level, which read
-  as a black card), and the tint now always goes into the glass shader.
-- The media player's stock black background is swapped for a transparent stand-in while the glass draws (`MediaGlass`),
-  instead of being kept at 30% under the glass. The stock drawable comes back when the media page is off.
-- `NotificationUnionBlur` sets the XOS row union blur radius (the same `TranUnionRenderEffectProxy` the clock uses) to
-  0 while the notification glass is on, so the stock blur behind a collapsed stack is gone and comes back when the page
-  is off. Only the radius calls are hooked, the shade panel blur is untouched.
-- (still pending device log) lockscreen media remains stock; notification centre / QS blur reduction and dimming remain
-  via ShadeGlass defaults.
+- (still pending device log) system notifications (flashlight/timer/recorder), stacked hide-content rows and lockscreen media remain stock; notification centre / QS blur reduction and dimming remain via ShadeGlass defaults.
 
 ## `1.3.0-transsion.12`
 
@@ -181,98 +172,6 @@ Lockscreen clock blur now follows Glass Layer instead of the XOS constants.
   `GhostedViewTransitionAnimatorController` (transitions). The QS footer class still has to be located
   (probably under `com.transsion.systemui.controlcenter`).
 - Volume: `TrVolumeDialogImpl`; power menu: `TrGlobalActionsDialogLite`.
-
-## `1.3.0-transsion.14`
-
-- Stacked / grouped notifications: the dark sheet was not a notification background at all, it is XOS's own
-  glass and the group header fill. `NotificationChildrenContainer.updateHeaderForExpansion(true)` puts an opaque
-  `ColorDrawable` on the group header, and the summary row keeps XOS's `LiquidGlassShadow` (`glassDrawable`).
-  The header fill is now hidden for the frame (alpha 0, drawn back when the page is off) and the glass is drawn
-  on the header; whenever the stock fill is hidden the draw hook drops `glassDrawable` for that frame, which is
-  what removes the dark card behind a stack.
-- System notifications (flashlight/timer/recorder): the whole stock fill is hidden now, not only the colour layer.
-  Keeping the other layers at `mDrawableAlpha` was what still read as a thick tint under the glass.
-- Media player: the stock background swap is repeated on every `TransitionLayout.dispatchDraw`, not only once in
-  `bindPlayer`. The artwork loads asynchronously afterwards and sets its scrim background again, which brought the
-  black tint back under the glass on the lockscreen. XOS's own player glass (`glassDrawable`, or `mGlassDrawable`)
-  is dropped for the frame while the media glass draws, and put back right after.
-- Lockscreen media seek bar: a tap reached the bar but a drag did not, because the swipe gesture above the player
-  intercepted the move. The bar now asks its parents to stop intercepting while the finger starts on it (its own
-  touch listener still runs first), so the progress can be dragged. Log: `MediaGlass: seek bar <class> drag enabled`.
-- Not verified on a device yet. If a stack is still dark, check the log for
-  `NotificationGlass: XOS glassDrawable hidden while Glass Layer draws` on that row; if the media card is still
-  black, check whether the lockscreen player is `MediaControlPanel` (the log line above) or a separate XOS view.
-
-## `1.3.0-transsion.15`
-
-The device log settled the lockscreen issue: `NotificationGlass: skip: ComposeLiquidGlass.drawView returned false
-on lockscreen_notifications`. The keyguard and the shade hand the top window over, so a row is drawn before its own
-root has a captured frame and `frameFor` returned null. It now falls back to the last accepted frame, so the glass is
-drawn from a slightly older wallpaper instead of failing and letting the stock dark glass come back.
-
-- Rows without a colour layer (flashlight/recorder, stacked and expanded rows) get a light 24-alpha wash instead of the
-  old black tint level, which read as a thick dark card.
-- The group container and child background classes are logged once each for a summary row (`NotificationGlass: group
-  container: ...`, `group child N: ...`), and the media panel logs its player/album/background classes once
-  (`MediaGlass: panel ...`). Those lines name the XOS views the "Silent" section header, the expanded mute prompt and
-  the lockscreen media player actually use, so the next hook can target them instead of guessing.
-- Still open (needs those log lines or a decompiled TranSystemUI): the dark "Silent" section header and the
-  expanded "Mute ... notifications?" panel, and whether the lockscreen media player is `MediaControlPanel` or a
-  separate XOS view.
-
-## `1.3.0-transsion.16`
-
-The .15 log showed the header / prompt hook never installed and that the stock XOS glass could be drawn after
-our onDraw, so removing it for a single frame did not keep it off the card.
-
-- Group / expanded header: `NotificationHeaderView` is in `android.widget` on the platform, not `android.view`. The
-  hook had never matched, so the opaque fill `NotificationChildrenContainer.updateHeaderForExpansion(true)` puts on the
-  header (the dark bar above a stack and the dark expanded prompt) was never hidden. The glass is now drawn there.
-- Row tint: only a row that carries a colour layer gets its own colour. On XOS rows without one (flashlight/recorder,
-  system notifications) `mNormalColor` is a grey fill, which was passed into the glass at the tint level and read as a
-  thick tint. Those rows keep the light 24-alpha wash. Stacked and expanded rows are covered by the same change.
-- XOS `glassDrawable` on notification rows is taken out for as long as the notification page is on and put back when
-  that page is switched off (it used to be restored at the end of every frame, so a draw that ran after our onDraw drew
-  the dark glass back over the glass). Log: `NotificationGlass: XOS glassDrawable hidden while Glass Layer draws`.
-- Media player: the same persistent removal for `TransitionLayout.glassDrawable` / `mGlassDrawable` while the media
-  page is on, restored when it is off. Log: `MediaGlass: XOS glassDrawable hidden while the media glass draws`.
-- Union (GPU) blur: the radius is now also set to 0 for the lockscreen media player proxies (classes matching
-  `MediaControlPanel` / `TransitionLayout` / `MediaViewController` / `MediaHierarchyManager` / `com.android.systemui.media.`)
-  while the media page is on, not only for notification rows. Log: `NotificationUnionBlur: media union blur radius .. -> 0`.
-- Seek bar drag: a global wrapper on every `SeekBar` asks its parents to stop intercepting while the finger starts on
-  the bar, so the lockscreen player progress can be dragged even when the media controller class is not matched.
-  Log: `SliderGlass: seek bar <class> drag enabled`.
-
-## `1.3.0-transsion.17`
-
-Home-screen icon glass, from XOS's own dormant classes in `classes3.dex` (`com/transsion/launcher3/applib`):
-
-- `IconGlass` / `IconGlassView` / `IconGlassPre` / `IconGlassRun` / `IconGlassOutline` ship in the launcher APK but
-  nothing references them, and every public entry point (`schedule`, `IconGlassView.attachSelf`) returns early while
-  `ZthGlow.force()` is false. That reads `/data/user/<n>/com.transsion.launcher3/files/zthglow.flag`, which is only
-  written by an XOS settings switch (`ZthGlow.bind`, view id `zth_glow_item`) that is not in the shipped build.
-  `IconGlass.update(CellLayout)` is the one method without that gate: it rebuilds one rounded `Path` per icon from the
-  icon's `TextView.getCompoundDrawables()[1]` bounds (radius `0.175 * width`) into a single `IconGlassView`, and lays
-  that view out under the icons. `IconGlassView` extends the obfuscated `bm3` (`TrGaussianWrapper`), so it gets XOS's
-  union blur with `setClipToOutline(true)` and `IconGlassOutline` supplying the path.
-- New `xposed/launcher/LauncherIcons.kt` drives that path instead of writing the flag file: it hooks
-  `CellLayout.onLayout(boolean,int,int,int,int)` (after), attaches its own pre-draw listener per page, calls
-  `IconGlass.update(page)` there (which also creates the `IconGlassView` on the first frame) and re-runs only when the
-  page is shown. `IconGlassPre` is not used, since only its listener logic was needed and the class is unreachable
-  from the module's side.
-- Hotseat pages are skipped by class name: the dock already carries the module's own glass shape, and XOS tiles there
-  would draw a second glass on top of the pill.
-- Switching the page off removes the `IconGlassView` child and the listener again; calling `update` from the module is
-  the only thing that creates it, so nothing would clean it up otherwise.
-- Settings: a new "Icons" page in the existing Homescreen/Launcher group (`GlassPage.ICONS`, token
-  `GlassToggle.LAUNCHER_ICONS` -> pref `launcher_icons`, level `GlassLevel.ICON_TINT` -> `launcher_icons_tint`,
-  surface `GlassSurface.ICONS`). The toggle is on by default like the other launcher pages; the tint defaults to 0 and,
-  when raised, writes a translucent white wash (`0.35 * level`, the same scale as the dock/folder tint) as the
-  `IconGlassView` background, which the outline path clips to the icon tile. Style/blur sliders are not exposed because
-  the blur radius is XOS's own (`DockBlurPrefs.folderRadius`, i.e. the stock folder blur percentage).
-- Not verified on a device: whether the launcher's union blur applies to a `CellLayout` child added this late, and
-  whether the blurred sample includes the icons above the tile. Log: `LauncherIcons icons: hooking CellLayout.onLayout`
-  and, from the module's own hooks, whether `LauncherIcons: 1 hooks` shows up in the hook report.
 
 ## Build
 

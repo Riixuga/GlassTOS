@@ -13,7 +13,6 @@ enum class GlassLevel(val min: Float = 0f, val max: Float = 100f, val unit: Leve
     DOCK_TINT,
     DOCK_CORNER,
     FOLDER_TINT,
-    ICON_TINT,
     LAUNCHER_SEARCH_TINT,
     LAUNCHER_SUGGESTIONS_TINT,
     LAUNCHER_APP_LIBRARY_TINT,

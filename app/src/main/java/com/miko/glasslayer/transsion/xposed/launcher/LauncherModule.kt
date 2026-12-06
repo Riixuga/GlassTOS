@@ -32,7 +32,6 @@ object LauncherModule {
         "SliderGlass" to SliderGlass::install,
         "SwitchGlass" to SwitchGlass::install,
         "LauncherGlass" to LauncherGlass::install,
-        "LauncherIcons" to LauncherIcons::install,
         "LauncherPanels" to LauncherPanels::install,
         "SurfaceProbe" to SurfaceProbe::install
     )
@@ -68,7 +67,6 @@ object LauncherModule {
     private fun refresh() {
         try {
             ViewGlassUnderlay.refresh()
-            LauncherIcons.refresh()
             LauncherPanels.refresh()
             ButtonGlass.refresh()
             SliderGlass.refresh()

@@ -37,7 +37,6 @@ data class GlassSettings(
 
         surface == GlassSurface.DOCK ||
             surface == GlassSurface.FOLDER ||
-            surface == GlassSurface.ICONS ||
             surface == GlassSurface.LAUNCHER_SEARCH ||
             surface == GlassSurface.LAUNCHER_SUGGESTIONS ||
             surface == GlassSurface.LAUNCHER_APP_LIBRARY -> launcherDefault(GlassSurface.LAUNCHER, param)

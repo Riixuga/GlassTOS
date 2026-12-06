@@ -267,9 +267,6 @@ internal object DockGlassShape {
         body(hotseat, hotseat, canvas, rect, radius)
     }
 
-    // True when a body pass already ran in the frame the hotseat is drawing now.
-    fun bodyDrawnThisFrame(hotseat: View): Boolean = states[hotseat]?.bodyFrame == hotseat.drawingTime
-
     // TrHotseat.onDraw, after the stock draw: only for builds where neither the helper nor the overlay painted
     // the pill. The serial check keeps it from drawing twice, and it does nothing when an overlay exists.
     fun fallbackBody(hotseat: View, canvas: Canvas) {
@@ -302,14 +299,6 @@ internal object DockGlassShape {
                 bodyOnHelper(hotseat, canvas, helperRect, cachedRadius)
                 drew = true
             }
-
-            // Not an error on builds where the overlay paints the pill (it is a child, so it has not drawn yet at
-            // this point of the frame). If the dock still shows the stock shape at rest, this line says which path
-            // the build offers.
-            else -> LauncherGlass.note(
-                "dock: onDraw fallback idle (helper=${helper != null} supported=$supported " +
-                    "rect=${rect != null} overlay=${DockGlassShape.hasOverlay(hotseat)})"
-            )
         }
         // The stock (round) blur on the hotseat would otherwise stay visible behind / over the glass at rest.
         if (drew) LauncherGlass.disableStockBlur(hotseat)

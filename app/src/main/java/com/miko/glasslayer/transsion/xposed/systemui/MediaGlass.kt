@@ -3,17 +3,13 @@ package com.miko.glasslayer.transsion.xposed.systemui
 import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.DrawableWrapper
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Handler
 import android.os.Looper
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
-import android.widget.SeekBar
 import com.miko.glasslayer.transsion.data.source.PrefKeys
 import com.miko.glasslayer.transsion.xposed.compose.ComposeModifiers
 import com.miko.glasslayer.transsion.xposed.compose.ComposeToolkit
@@ -25,10 +21,8 @@ import com.miko.glasslayer.transsion.xposed.hook.extra
 import com.miko.glasslayer.transsion.xposed.hook.field
 import com.miko.glasslayer.transsion.xposed.hook.hookAll
 import com.miko.glasslayer.transsion.xposed.hook.hookAllAfter
-import com.miko.glasslayer.transsion.xposed.hook.hookAllBefore
 import com.miko.glasslayer.transsion.xposed.hook.proceedWithArgs
 import com.miko.glasslayer.transsion.xposed.hook.setExtra
-import com.miko.glasslayer.transsion.xposed.hook.setField
 import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
@@ -45,16 +39,8 @@ object MediaGlass {
     private const val FULL_ALPHA = 1f
     private const val MEDIA_OVERLAY_FIELD = "glassLayerMediaOverlay"
     private const val MEDIA_ART_FIELD = "glassLayerMediaHasArt"
-    private const val MEDIA_STOCK_FIELD = "glassLayerMediaStockBackground"
-    private const val MEDIA_STOCK_GLASS_FIELD = "glassLayerMediaStockGlass"
-    private const val SEEK_BAR_DEPTH = 6
-
-    private val noBackground = ColorDrawable(Color.TRANSPARENT)
 
     private val mediaPanels = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
-    private val mediaGlassViews = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
-    private val seekBars = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
-    private val loggedPanels = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun install(): Int {
@@ -68,137 +54,42 @@ object MediaGlass {
             mediaPanels.add(chain.thisObject)
             chain.thisObject.setExtra(MEDIA_ART_FIELD, hasArt)
             applyLegacyMediaGlass(chain.thisObject)
-            noteMediaPanel(chain.thisObject, hasArt)
-        }
-
-        // XOS draws its own liquid glass on the player inside dispatchDraw, and that glass is what still read as a
-        // thick black tint under ours. It is taken out while the media glass is on (it can be drawn after our overlay,
-        // so a per-frame removal was drawn back over it) and put back when the media page is switched off.
-        hooks += HookEnv.findClass(TRANSITION_LAYOUT).hookAllBefore("dispatchDraw") { chain ->
-            val view = chain.thisObject as? View ?: return@hookAllBefore
-            if (GlassConfig.mediaActive) hideStockMediaGlass(view)
         }
 
         hooks += HookEnv.findClass(TRANSITION_LAYOUT).hookAllAfter("dispatchDraw") { chain, _ ->
-            val view = chain.thisObject as View
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
-            drawLegacyMediaOverlay(view, canvas)
+            drawLegacyMediaOverlay(chain.thisObject as View, canvas)
         }
         return hooks
     }
 
-    fun refresh() {
-        if (!GlassConfig.mediaActive) restoreStockMediaGlass()
-        refreshLegacyMedia()
-    }
+    fun refresh() = refreshLegacyMedia()
 
-    private fun hideStockMediaGlass(view: View) {
-        if (view.extra(MEDIA_STOCK_GLASS_FIELD) != null) return
-        val stock = view.field("glassDrawable") ?: view.field("mGlassDrawable") ?: return
-        view.setExtra(MEDIA_STOCK_GLASS_FIELD, stock)
-        view.setField("glassDrawable", null)
-        if (view.field("mGlassDrawable") != null) view.setField("mGlassDrawable", null)
-        mediaGlassViews.add(view)
-        HookEnv.log("MediaGlass: XOS glassDrawable hidden while the media glass draws")
-    }
+    // The player card's stock background is black. It is kept at this opacity so it does not stack with the glass.
+    private const val MEDIA_STOCK_OPACITY = 0.3f
 
-    private fun restoreStockMediaGlass() {
-        mediaGlassViews.toList().forEach { view ->
-            val stock = view.extra(MEDIA_STOCK_GLASS_FIELD) as? Any
-            if (stock != null && view.field("glassDrawable") == null) view.setField("glassDrawable", stock)
-            view.setExtra(MEDIA_STOCK_GLASS_FIELD, null)
-            mediaGlassViews.remove(view)
-            view.invalidate()
-        }
-    }
-
-    // The player card's stock background is black. It is swapped for a transparent stand-in while the glass
-    // draws, because keeping it under the glass (even at 30%) is what still read as a black tint. The swap is
-    // repeated every frame in drawLegacyMediaOverlay: the artwork loads asynchronously after bindPlayer and sets its
-    // scrim background again, which is what brought the black tint back under the glass on the lockscreen.
     private fun applyLegacyMediaGlass(panel: Any) {
         val holder = panel.field("mMediaViewHolder") ?: return
         val player = (holder.field("player") ?: holder.call("getPlayer")) as? View
             ?: return
         val album = (holder.field("albumView") ?: holder.call("getAlbumView")) as? View
         val hasArt = panel.extra(MEDIA_ART_FIELD) == true
+        val current = player.background
+        current?.alpha = if (GlassConfig.mediaActive) (255f * MEDIA_STOCK_OPACITY).toInt() else 255
+        ViewGlassUnderlay.attach(player, PrefKeys.MEDIA, { GlassConfig.mediaActive }, { FULL_ALPHA })
 
         if (!GlassConfig.mediaActive) {
             player.setExtra(MEDIA_OVERLAY_FIELD, null)
             album?.alpha = 1f
-            restoreStockMediaBackground(player)
-            restoreStockMediaGlass()
-            player.invalidate()
             return
         }
 
-        // A tap on the lockscreen seek bar reached it but a drag did not: the swipe gesture above the player
-        // intercepted the move. The bar is given the drag back while the glass is on.
-        attachSeekBarDrag(player)
-        keepStockMediaBackground(player)
-        ViewGlassUnderlay.attach(player, PrefKeys.MEDIA, { GlassConfig.mediaActive }, { FULL_ALPHA })
         album?.alpha = mediaContentAlpha(hasArt)
         player.setExtra(
             MEDIA_OVERLAY_FIELD,
-            if (hasArt) mediaCornerRadius(album?.background, player.extra(MEDIA_STOCK_FIELD) as? Drawable) else null
+            if (hasArt) mediaCornerRadius(album?.background, current) else null
         )
         player.invalidate()
-    }
-
-    private fun keepStockMediaBackground(player: View) {
-        val current = player.background
-        if (current != null && current !== noBackground && player.extra(MEDIA_STOCK_FIELD) == null) {
-            player.setExtra(MEDIA_STOCK_FIELD, current)
-        }
-        if (current !== noBackground) player.background = noBackground
-    }
-
-    private fun restoreStockMediaBackground(player: View) {
-        val stock = player.extra(MEDIA_STOCK_FIELD) as? Drawable ?: return
-        if (player.background === noBackground) player.background = stock
-    }
-
-    // The lockscreen player sits under a horizontal swipe gesture, so a tap still reached the seek bar but a drag
-    // was intercepted before the bar could move. Asking the parents to stop intercepting while the finger starts on
-    // the bar gives the drag back to the SeekBar; its own touch listener still runs first.
-    private fun attachSeekBarDrag(player: View) {
-        val seekBar = findSeekBar(player, 0) ?: return
-        if (!seekBars.add(seekBar)) return
-        val previous = seekBar.extra("mListenerInfo")?.field("mOnTouchListener") as? View.OnTouchListener
-        seekBar.setOnTouchListener { view, event ->
-            previous?.onTouch(view, event)
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> view.parent?.requestDisallowInterceptTouchEvent(true)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                    view.parent?.requestDisallowInterceptTouchEvent(false)
-            }
-            false
-        }
-        HookEnv.log("MediaGlass: seek bar ${seekBar.javaClass.simpleName} drag enabled")
-    }
-
-    private fun findSeekBar(view: View, depth: Int): View? {
-        if (depth > SEEK_BAR_DEPTH) return null
-        if (view is SeekBar || view.javaClass.name.endsWith("SeekBar")) return view
-        val group = view as? ViewGroup ?: return null
-        for (index in 0 until group.childCount) {
-            findSeekBar(group.getChildAt(index), depth + 1)?.let { return it }
-        }
-        return null
-    }
-
-    // Diagnostics: logged once per player so the hook report shows whether bindPlayer matched at all and which class
-    // draws the card, instead of guessing the XOS media panel from the AOSP names alone.
-    private fun noteMediaPanel(panel: Any, hasArt: Boolean) {
-        if (!loggedPanels.add(panel)) return
-        val holder = panel.field("mMediaViewHolder")
-        val player = holder?.field("player") ?: holder?.call("getPlayer")
-        val album = holder?.field("albumView") ?: holder?.call("getAlbumView")
-        HookEnv.log(
-            "MediaGlass: panel ${panel.javaClass.name}, hasArt=$hasArt, " +
-                "player=${(player as? View)?.javaClass?.name}, background=${(player as? View)?.background?.javaClass?.name}, " +
-                "album=${(album as? View)?.javaClass?.name}"
-        )
     }
 
     private fun mediaCornerRadius(vararg backgrounds: Drawable?): Float? {
@@ -227,14 +118,7 @@ object MediaGlass {
     }
 
     private fun drawLegacyMediaOverlay(view: View, canvas: Canvas) {
-        if (!GlassConfig.mediaActive) {
-            restoreStockMediaBackground(view)
-            restoreStockMediaGlass()
-            return
-        }
-        // The player draws its own background before its children, so the black card (or the artwork scrim set
-        // after bindPlayer) is swapped here on every frame, not only once per bind.
-        keepStockMediaBackground(view)
+        if (!GlassConfig.mediaActive) return
         val radius = view.extra(MEDIA_OVERLAY_FIELD) as? Float ?: return
         Guard.run("MediaGlass.media_overlay", Unit) {
             ComposeLiquidGlass.drawView(

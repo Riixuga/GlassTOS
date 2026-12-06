@@ -30,7 +30,6 @@ enum class GlassSurface {
     LAUNCHER,
     DOCK,
     FOLDER,
-    ICONS,
     LAUNCHER_SEARCH,
     LAUNCHER_SUGGESTIONS,
     LAUNCHER_APP_LIBRARY
