@@ -33,6 +33,7 @@ object ComposeLiquidGlass : BackdropClient {
 
     private const val STALE_MS = 400L
     private const val STALE_FRAMES = 3L
+    private const val TAG_RESUME = "ComposeLiquidGlass.resume"
     private const val LAYOUT_NODE = "layoutNode"
     private const val OWNER = "owner"
     private const val SCALE_BLUR_PX = 10f
@@ -83,6 +84,10 @@ object ComposeLiquidGlass : BackdropClient {
 
     @Volatile
     private var launcherCovered = false
+
+    // Roots of the covered launcher, watched by the resume loop below (see watchFocus).
+    private val coveredRoots = WeakHashMap<View, Boolean>()
+    private var watchPosted = false
 
     @Volatile
     private var pendingRoot: WeakReference<View>? = null
@@ -640,12 +645,12 @@ object ComposeLiquidGlass : BackdropClient {
             when (val verdict = admitLauncherFrame(key, frame)) {
                 GateVerdict.Reject -> {
                     rejected = true
-                    launcherCovered = true
+                    cover(true)
                 }
                 // The shade just came over the launcher: back to a wallpaper frame from before it, frozen so the
                 // blur ring cannot overwrite it with the shade while it is covered.
                 is GateVerdict.Cover -> {
-                    launcherCovered = true
+                    cover(true)
                     val rollback = verdict.rollback
                     if (rollback != null) {
                         frames[key] = rollback
@@ -655,7 +660,7 @@ object ComposeLiquidGlass : BackdropClient {
                 }
                 GateVerdict.Accept -> {
                     val wasCovered = launcherCovered
-                    launcherCovered = false
+                    cover(false)
                     if (wasCovered) BackdropCapture.captureNow()
                     // Freezing the previous frame is what keeps a root transition from sampling a capture buffer that
                     // has since been overwritten, but doing it every frame (a hardware bitmap copy) is expensive. A copy
@@ -695,6 +700,69 @@ object ComposeLiquidGlass : BackdropClient {
             }
         }
         pendingViews.clear()
+    }
+
+    // Launcher covered by the notification shade, quick settings or the keyguard (see LauncherBackdropGate): none of
+    // its glass is visible, so it stops drawing it (LauncherShapes.quiet, LauncherGlass, LauncherIcons) and the
+    // backdrop capture drops from the panel rate to 1 fps. This is what keeps the home screen from repainting every
+    // frame behind an open shade.
+    private fun cover(covered: Boolean) {
+        if (launcherCovered != covered) {
+            launcherCovered = covered
+            BlurFocus.launcherCovered = covered
+            HookEnv.log("ComposeLiquidGlass: launcher covered=$covered")
+        }
+        // Only the launcher process (excludeOwnWindows) has the frame loops this watcher restarts. In SystemUI the
+        // gate also runs for its own roots, and there the surfaces come back from their own draw calls.
+        if (covered && excludeOwnWindows) watchFocus() else watchPosted = false
+    }
+
+    // While it is covered nothing on the launcher is repainted (its own frame loops stop with
+    // LauncherShapes.quiet), so the glass cannot come back on its own once the shade or the keyguard goes away.
+    // This waits for the launcher window to hold the focus again, with one View.hasWindowFocus per frame and no
+    // capture or drawing, then asks the tracked views to draw once, which registers the backdrop client and starts
+    // both frame loops again.
+    private fun watchFocus() {
+        synchronized(coveredRoots) {
+            frames.keys.forEach { root -> if (root.isAttachedToWindow) coveredRoots[root] = true }
+            synchronized(surfaces) {
+                surfaces.values.forEach { surface ->
+                    surface.root?.get()?.let { root -> if (root.isAttachedToWindow) coveredRoots[root] = true }
+                }
+            }
+        }
+        if (watchPosted) return
+        watchPosted = true
+        Choreographer.getInstance().postFrameCallback { resumeIfFocused() }
+    }
+
+    private fun resumeIfFocused() {
+        watchPosted = false
+        if (!launcherCovered) return
+        val resumed = Guard.run(TAG_RESUME, false) {
+            if (!launcherCovered) return@run false
+            val focused = synchronized(coveredRoots) {
+                coveredRoots.keys.removeAll { root -> !root.isAttachedToWindow }
+                coveredRoots.keys.any { root -> root.hasWindowFocus() }
+            }
+            if (!focused) return@run false
+            cover(false)
+            views.keys.toList().forEach { view -> if (view.isAttachedToWindow) view.invalidate() }
+            keepAliveViews.keys.toList().forEach { view -> if (view.isAttachedToWindow) view.invalidate() }
+            HookEnv.log("ComposeLiquidGlass: launcher shown again, glass resumed")
+            true
+        }
+        if (resumed) return
+        val alive = synchronized(coveredRoots) { coveredRoots.keys.any { root -> root.isAttachedToWindow } }
+        if (!alive) {
+            // The launcher was restarted or detached while it was covered, so there is nothing left to wait for.
+            // Dropping the cover lets its next draw decide again instead of keeping the glass off for good.
+            HookEnv.log("ComposeLiquidGlass: no launcher root left, cover dropped")
+            cover(false)
+            return
+        }
+        watchPosted = true
+        Choreographer.getInstance().postFrameCallback { resumeIfFocused() }
     }
 
     private fun watch(view: View) {

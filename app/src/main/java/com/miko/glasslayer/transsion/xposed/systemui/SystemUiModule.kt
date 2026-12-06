@@ -20,6 +20,7 @@ object SystemUiModule {
         "DisplayRootTracker" to DisplayRootTracker::install,
         "WindowDimTracker" to WindowDimTracker::install,
         "DozeTracker" to DozeTracker::install,
+        "KeyguardFocus" to KeyguardFocus::install,
         "ShadeGlass" to ShadeGlass::install,
         "XosShadeTweaks" to XosShadeTweaks::install,
         "QsTileGlass" to QsTileGlass::install,

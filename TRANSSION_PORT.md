@@ -274,6 +274,40 @@ Home-screen icon glass, from XOS's own dormant classes in `classes3.dex` (`com/t
   whether the blurred sample includes the icons above the tile. Log: `LauncherIcons icons: hooking CellLayout.onLayout`
   and, from the module's own hooks, whether `LauncherIcons: 1 hooks` shows up in the hook report.
 
+## `1.3.0-transsion.18`
+
+Only the layer that is on screen keeps its glass (`xposed/glass/BlurFocus.kt`). Opening the notification shade on the
+home screen was the worst case: the shade covers the launcher, but the launcher kept repainting its dock pill, every
+folder tile and every icon tile from the backdrop capture on every display frame.
+
+- `BlurFocus` holds the two inputs. `launcherCovered` is written by the launcher backdrop gate in
+  `ComposeLiquidGlass` (`GateVerdict.Cover` / `Reject` -> true, `Accept` -> false), i.e. whenever the notification
+  shade, quick settings or the keyguard take the launcher's window focus. `locked` is written by the new
+  `KeyguardFocus` from `StatusBarStateControllerImpl.setState(int)`: `1` (`KEYGUARD`, keyguard with the shade closed)
+  sets it, `0` (`SHADE`, unlocked) and `2` (`SHADE_LOCKED`, shade pulled down over the lockscreen) clear it, so the
+  QS and notification glass on the lockscreen is not suspended with it.
+- `LauncherShapes.quiet` = `BlurFocus.launcherCovered`. While it is set, `LauncherGlass` draws nothing at all for the
+  dock (helper, overlay, hotseat body and edge) and for folder tiles (body and edge), and `LauncherIcons` skips the
+  `IconGlassView` draw. Deliberately not folded into `LauncherShapes.active`: that hands the stock pill back, and the
+  stock XOS union blur would then run behind the shade, which is the work this drops. The blur guard keeps its vetoes
+  (`blurGuardOn` still follows `active`), so XOS does not switch its own blur back on.
+- The at-rest frame loops stop with it: `FolderGlassShape` stops its `Choreographer` loop and `IconTiles.doFrame`
+  stops too, so the launcher stops repainting itself behind the shade. With no draw left, `ComposeLiquidGlass` no
+  longer keeps the capture alive (its refresh rate already dropped to 1 fps while covered) and `BackdropCapture` goes
+  idle.
+- Recovery: `ComposeLiquidGlass.watchFocus` runs one `View.hasWindowFocus` per frame (no capture, no drawing) while
+  the cover lasts. Once the launcher window holds the focus again it clears the cover, invalidates the tracked views
+  and calls `BackdropCapture.captureNow`, which registers the client, restarts both frame loops and redraws the glass.
+  A launcher that was detached while covered drops the cover instead, so its next draw decides again.
+- SystemUI: while `BlurFocus.locked` is set, `GlassConfig` only allows the lockscreen surfaces (clock, pill,
+  shortcuts, lockscreen rows, media, heads-up) plus what is opened from the lockscreen (bouncer, fingerprint, volume,
+  volume panel, power menu, dialogs, toasts, status bar chips). `tiles`, `footer`, `brightness`, `shade_background`,
+  `notifications` and `transitions` get their glass back when the screen is unlocked.
+- Not verified on a device (the module was not built here: no Android SDK in this workspace). Check the log for
+  `ComposeLiquidGlass: launcher covered=..`, `launcher shown again, glass resumed` and
+  `KeyguardFocus: state=.. lockscreen-only=..`; if the dock or the icons lose their glass and it does not come back,
+  the missing line says which step failed.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,

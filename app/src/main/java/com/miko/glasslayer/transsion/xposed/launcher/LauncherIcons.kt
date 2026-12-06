@@ -231,6 +231,12 @@ object LauncherIcons {
             ComposeLiquidGlass.keepAlive(view, false)
             return chain.proceed()
         }
+        if (LauncherShapes.quiet) {
+            // Covered by the shade or the keyguard: the page is not visible, so the tile is not painted and the
+            // at-rest frame loop stops with it (see IconTiles.doFrame). ComposeLiquidGlass redraws the page once the
+            // launcher is shown again, which restarts both.
+            return null
+        }
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
         if (view.width <= 0 || view.height <= 0) return chain.proceed()
         val path = try {
@@ -628,7 +634,7 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
         if (frameCallback != null) return
         val cb = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
-                if (!GlassConfig.launcherIconsActive || !page.isShown) {
+                if (!GlassConfig.launcherIconsActive || LauncherShapes.quiet || !page.isShown) {
                     stopFrameLoop()
                     return
                 }
@@ -652,6 +658,9 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
             detach()
             return true
         }
+        // The at-rest frame loop stops while the launcher is covered (see doFrame); the first draw after the
+        // launcher is shown again starts it back up.
+        startFrameLoop()
         Guard.run(TAG_FRAME, Unit) { update() }
         return true
     }

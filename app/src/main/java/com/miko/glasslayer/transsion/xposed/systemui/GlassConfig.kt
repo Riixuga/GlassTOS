@@ -6,6 +6,7 @@ import com.miko.glasslayer.transsion.domain.model.BatterySaverAction
 import com.miko.glasslayer.transsion.domain.model.PerformanceMode
 import com.miko.glasslayer.transsion.domain.model.BatterySaverBackground
 import com.miko.glasslayer.transsion.domain.model.ThermalAction
+import com.miko.glasslayer.transsion.xposed.glass.BlurFocus
 import com.miko.glasslayer.transsion.xposed.glass.ComposeLiquidGlass
 import com.miko.glasslayer.transsion.xposed.glass.LiquidGlassStyle
 import com.miko.glasslayer.transsion.xposed.prefs.ModulePrefs
@@ -226,23 +227,26 @@ object GlassConfig {
     val isActive: Boolean
         get() = enabled && ComposeLiquidGlass.isAvailable
 
+    // Locked (see BlurFocus.allowed): while the keyguard covers the screen only the lockscreen surfaces keep
+    // their glass, so the shade, quick settings and the rest get theirs back when the screen is unlocked instead
+    // of drawing behind the lockscreen.
     val tilesActive: Boolean
-        get() = isActive && tiles
+        get() = isActive && tiles && BlurFocus.allowed(PrefKeys.TILES)
 
     val footerActive: Boolean
-        get() = isActive && footer
+        get() = isActive && footer && BlurFocus.allowed(PrefKeys.FOOTER)
 
     val brightnessActive: Boolean
-        get() = isActive && brightness
+        get() = isActive && brightness && BlurFocus.allowed(PrefKeys.BRIGHTNESS)
 
     val mediaActive: Boolean
         get() = isActive && media
 
     val shadeBackgroundActive: Boolean
-        get() = isActive && shadeBackground
+        get() = isActive && shadeBackground && BlurFocus.allowed(PrefKeys.SHADE_BACKGROUND)
 
     val notificationsActive: Boolean
-        get() = isActive && notifications
+        get() = isActive && notifications && BlurFocus.allowed(PrefKeys.NOTIFICATIONS)
 
     val headsUpActive: Boolean
         get() = isActive && headsUp
@@ -302,7 +306,7 @@ object GlassConfig {
         get() = isActive && statusBarChips
 
     val transitionsActive: Boolean
-        get() = isActive && transitions
+        get() = isActive && transitions && BlurFocus.allowed(PrefKeys.TRANSITIONS)
 
     val settingsCardsActive: Boolean
         get() = enabled && settingsCards
