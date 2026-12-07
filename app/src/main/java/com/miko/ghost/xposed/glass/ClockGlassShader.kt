@@ -63,9 +63,11 @@ internal object ClockGlassShader {
 
         half4 main(float2 position) {
             half4 glyph = clock.eval(position);
-            if (glyph.a <= 0.001) return half4(0.0);
-
             float d = maskDistance(position);
+            // The shape comes from the mask, not from the pixels the view drew: XOS paints its digits through a union
+            // render effect, so the content layer stays transparent once the stock blur is switched off.
+            float shape = clamp(0.5 - d, 0.0, 1.0);
+            if (shape <= 0.001) return half4(0.0);
             float2 m = float2(2.0, 0.0);
             float2 normal = float2(
                 maskDistance(position + m.xy) - maskDistance(position - m.xy),
@@ -100,7 +102,8 @@ internal object ClockGlassShader {
                 color.b = wallpaper.eval(position + offset * (1.0 - dispersion)).b;
             }
 
-            color = mix(color, glyph.rgb / max(glyph.a, half(0.001)), half(tint));
+            half3 glyphColor = mix(half3(1.0), glyph.rgb / max(glyph.a, half(0.001)), half(step(0.05, float(glyph.a))));
+            color = mix(color, glyphColor, half(tint));
 
             float rimWidth = max(2.5, width * 0.4);
             float rimBand = smoothstep(-rimWidth, 0.0, d) * smoothstep(2.0, -0.5, d) * strength;
@@ -112,7 +115,7 @@ internal object ClockGlassShader {
             color += half3(reflection * bend * 0.16 * specular);
             color += half3(0.03);
 
-            return half4(clamp(color, 0.0, 1.0) * glyph.a, glyph.a);
+            return half4(clamp(color, 0.0, 1.0) * half(shape), half(shape));
         }
     """
 }
