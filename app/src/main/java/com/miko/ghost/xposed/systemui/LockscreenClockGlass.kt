@@ -246,6 +246,8 @@ object LockscreenClockGlass {
         }
         if (blocked != null) {
             note("apply skipped, $blocked")
+            // The display is on but the watched clock view is hidden: find out which view draws the digits.
+            if (blocked == "view not shown") ClockProbe.dump(view, blocked)
             face.clear(view)
             return
         }
