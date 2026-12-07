@@ -75,6 +75,26 @@ internal object ClockProbe {
         if (matches == 0) HookEnv.log("ClockProbe #$number no clock-like view found in ${roots.size} SystemUI windows")
     }
 
+    /** One line with the visibility and paint state of a clock view and its text children. */
+    fun describe(view: View): String {
+        val out = StringBuilder("vis=${view.visibility} a=${view.alpha} shown=${view.isShown} ${view.width}x${view.height}")
+        var count = 0
+        fun walk(node: View) {
+            if (count >= 12) return
+            if (node is TextView) {
+                count++
+                out.append(" | ${node.javaClass.simpleName}('${node.text}') vis=${node.visibility} a=${node.alpha} ${node.width}x${node.height}")
+                node.field("alphaProgress")?.let { out.append(" progress=$it") }
+                node.field("isFillClock")?.let { out.append(" fill=$it") }
+            }
+            if (node is ViewGroup) {
+                for (index in 0 until node.childCount) walk(node.getChildAt(index))
+            }
+        }
+        walk(view)
+        return out.toString()
+    }
+
     private fun wallpaper(view: View): String {
         val manager = WallpaperManager.getInstance(view.context)
         fun info(which: Int): String =
