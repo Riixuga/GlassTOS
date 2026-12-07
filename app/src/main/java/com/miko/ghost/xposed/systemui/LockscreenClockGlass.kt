@@ -252,6 +252,7 @@ object LockscreenClockGlass {
             return
         }
         note("apply running on ${view.javaClass.simpleName}")
+        note("view state ${ClockProbe.describe(view)}")
         val root = view.rootView
         if (root.width <= 0 || root.height <= 0) {
             note("apply skipped, root size ${root.width}x${root.height}")
