@@ -22,10 +22,19 @@ internal object ClockViews {
         "background", "backdrop", "shadow"
     )
 
-    fun signature(view: View): String = StringBuilder().also { append(view, it) }.toString()
+    fun signature(view: View): String = StringBuilder().also { append(view, it, true) }.toString()
 
-    private fun append(view: View, out: StringBuilder) {
+    private fun append(view: View, out: StringBuilder, isRoot: Boolean) {
         out.append(view.width).append(SEPARATOR).append(view.height).append(SEPARATOR)
+        // The clock grows and shrinks by moving and scaling its children, which leaves the root size and the text
+        // unchanged. Without these values the mask would stay at its old shape for the whole animation and then jump.
+        // The root's own transform is applied after the render effect, so it is left out.
+        if (!isRoot) {
+            out.append(view.left).append(SEPARATOR).append(view.top).append(SEPARATOR)
+                .append(view.scaleX).append(SEPARATOR).append(view.scaleY).append(SEPARATOR)
+                .append(view.translationX).append(SEPARATOR).append(view.translationY).append(SEPARATOR)
+                .append(view.alpha).append(SEPARATOR).append(view.visibility).append(SEPARATOR)
+        }
         if (view is TextView) {
             val paint = view.paint
             out.append(view.text).append(SEPARATOR).append(paint.textSize).append(SEPARATOR)
@@ -35,7 +44,7 @@ internal object ClockViews {
         }
         out.append(END)
         if (view is ViewGroup) {
-            for (index in 0 until view.childCount) append(view.getChildAt(index), out)
+            for (index in 0 until view.childCount) append(view.getChildAt(index), out, false)
         }
     }
 
