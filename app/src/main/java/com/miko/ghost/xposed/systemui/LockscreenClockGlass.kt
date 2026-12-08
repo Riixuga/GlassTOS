@@ -1,8 +1,5 @@
 package com.miko.ghost.xposed.systemui
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.app.WallpaperManager
 import android.content.Context
@@ -18,7 +15,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import android.view.View
-import android.view.animation.DecelerateInterpolator
 import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.glass.ClockGlassShader
 import com.miko.ghost.xposed.glass.ComposeLiquidGlass
@@ -28,10 +24,13 @@ import com.miko.ghost.xposed.hook.HostApplication
 import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.callStatic
 import com.miko.ghost.xposed.hook.field
+import com.miko.ghost.xposed.hook.findMethod
+import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
+import com.miko.ghost.xposed.hook.proceedWithArgs
 import com.miko.ghost.xposed.hook.hookConstructorsAfter
+import java.lang.ref.WeakReference
 import java.util.Collections
-import kotlin.math.abs
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -59,7 +58,6 @@ object LockscreenClockGlass {
     private val faces = WeakHashMap<View, ClockFace>()
     private val customClocks = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val found = ArrayList<View>()
-    private val resizeAnimators = WeakHashMap<View, ValueAnimator>()
     private val noted: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
 
     private var manager: WallpaperManager? = null
@@ -115,6 +113,7 @@ object LockscreenClockGlass {
         // The clock's own XOS blur (TimeTextView -> TranUnionRenderEffectProxy) is a different pipeline from our
         // render effect; it gets the Glass Layer clock radius instead of the 80f/240f constants.
         hooks += ClockUnionBlur.install()
+        hooks += ClockGearSync.install()
         hooks += HookEnv.findClass(CLOCK_STYLE).hookAllAfter("updateClockView") { chain, _ ->
             val clock = chain.thisObject ?: return@hookAllAfter
             if (clock !in customClocks) return@hookAllAfter
@@ -184,9 +183,6 @@ object LockscreenClockGlass {
             face.observer = null
             face.clear(view)
             ClockCaptureBackdrop.forget(view)
-            resizeAnimators.remove(view)?.cancel()
-            view.scaleX = 1f
-            view.scaleY = 1f
         }
     }
 
@@ -226,6 +222,7 @@ object LockscreenClockGlass {
             wallpapers.addOnColorsChangedListener({ _, _ -> Guard.run(TAG_WALLPAPER, Unit) { resetWallpaper() } }, mainHandler)
         }
         Guard.run(TAG_DEPTH, Unit) { ClockDepthGuard.attach(context) }
+        Guard.run(TAG_DEPTH, Unit) { ClockGearSync.attach(context) }
         context.registerReceiver(
             ClockUserReceiver { intent -> Guard.run(TAG_USER, Unit) { onUserSwitched(intent) } },
             IntentFilter(USER_SWITCHED),
@@ -306,10 +303,16 @@ object LockscreenClockGlass {
         }
 
         val density = view.resources.displayMetrics.density
-        val content = ClockViews.signature(view)
+        // While XOS animates the clock gear the glass has to follow every frame, whichever property the animation
+        // changes (text size, font axes, scale), so the mask is rebuilt for the length of the animation.
+        val signature = ClockViews.signature(view)
+        val content = if (SystemClock.uptimeMillis() < ClockGearSync.animatingUntil) {
+            "$signature#${ClockGearSync.nextFrame()}"
+        } else {
+            signature
+        }
         val short = minOf(view.width, view.height).toFloat()
         val edge = ClockGlassShader.edge(short, density)
-        animateResize(face, view)
         val maskChanged = face.needsMask(view.width, view.height, edge, content)
         if (!maskChanged && face.image === image && face.applied == current && face.sameMapping(face.wallpaperToView) &&
             face.appliedDensity == density && face.appliedWidth == view.width && face.appliedHeight == view.height
@@ -353,45 +356,6 @@ object LockscreenClockGlass {
         face.appliedDensity = density
         face.appliedWidth = view.width
         face.appliedHeight = view.height
-    }
-
-    // XOS swaps the SystemUI clock between its large and small layout without animating it; the animation people
-    // remember belongs to the wallpaper's own depth clock. The glass is a render effect on this view, so scaling the
-    // view from the old geometry to the new one animates the glass for free, and the mask is still built only once
-    // per layout instead of once per frame.
-    private fun animateResize(face: ClockFace, view: View) {
-        val oldWidth = face.appliedWidth
-        val oldHeight = face.appliedHeight
-        if (oldWidth <= 0 || oldHeight <= 0 || view.width <= 0 || view.height <= 0) return
-        if (view.width == oldWidth && view.height == oldHeight) return
-        val fromX = oldWidth * view.scaleX / view.width
-        val fromY = oldHeight * view.scaleY / view.height
-        if (abs(fromX - 1f) < MIN_RESIZE && abs(fromY - 1f) < MIN_RESIZE) return
-        resizeAnimators.remove(view)?.cancel()
-        view.pivotX = view.width / 2f
-        view.pivotY = 0f
-        view.scaleX = fromX
-        view.scaleY = fromY
-        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = RESIZE_MS
-            interpolator = DecelerateInterpolator(RESIZE_DECELERATION)
-            addUpdateListener {
-                val progress = it.animatedFraction
-                view.scaleX = fromX + (1f - fromX) * progress
-                view.scaleY = fromY + (1f - fromY) * progress
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    if (resizeAnimators[view] !== animation) return
-                    resizeAnimators.remove(view)
-                    view.scaleX = 1f
-                    view.scaleY = 1f
-                    view.resetPivot()
-                }
-            })
-        }
-        resizeAnimators[view] = animator
-        animator.start()
     }
 
     private fun mapWallpaper(face: ClockFace, image: Bitmap, screenWidth: Float, screenHeight: Float) {
@@ -479,9 +443,6 @@ object LockscreenClockGlass {
 }
 
 private const val TAG_REFRESH = "LockscreenClockGlass.refresh"
-private const val MIN_RESIZE = 0.12f
-private const val RESIZE_MS = 380L
-private const val RESIZE_DECELERATION = 1.8f
 private const val TAG_DEPTH = "LockscreenClockGlass.depth"
 private const val TAG_ATTACH = "LockscreenClockGlass.attach"
 private const val TAG_DETACH = "LockscreenClockGlass.detach"
@@ -597,3 +558,130 @@ internal object ClockDepthGuard {
 }
 
 private const val TAG_GUARD = "ClockDepthGuard.sync"
+
+/**
+ * Keeps the SystemUI clock, the one the glass is drawn on, on the same gear as the original clock.
+ *
+ * The original (wallpaper) clock is sized by `Settings.Secure` `key_switch_gear_to_small`: "1" = normal (small)
+ * clock, "0" = tall clock. SystemUI writes it when the notification count changes, and ioslock rewrites it so the
+ * clock stays tall until the lockscreen is swiped up. The SystemUI clock has its own call for the same event,
+ * `KeyguardClockInteractor.switchClockGear(ClockGear)`, which ioslock does not touch, so without this the glass
+ * clock would shrink as soon as there is one notification.
+ *
+ * - With ioslock installed the setting is the truth: the gear of every switchClockGear call is replaced by the
+ *   one the setting names, and a later change of the setting calls switchClockGear itself.
+ * - Without ioslock nothing is replaced, the stock call is the truth; only a change of the setting is followed.
+ *
+ * XOS animates the change itself (an 800 ms animator in FontManager), so this adds no animation of its own.
+ */
+internal object ClockGearSync {
+
+    private const val GEAR_KEY = "key_switch_gear_to_small"
+    private const val INTERACTOR = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
+    private const val IOSLOCK = "com.miko.ioslock"
+    private const val ANIMATION_MS = 900L
+    private const val MAX_LOGS = 16
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var interactor: WeakReference<Any>? = null
+    private var context: Context? = null
+    private var observing = false
+    private var calling = false
+    private var lastGear: String? = null
+    private var ioslockKnown = false
+    private var ioslockInstalled = false
+    private var logs = 0
+    private var frame = 0
+
+    @Volatile
+    var animatingUntil = 0L
+
+    private val observer = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            Guard.run(TAG_GEAR, Unit) { sync() }
+        }
+    }
+
+    fun nextFrame(): Int = ++frame
+
+    fun install(): Int = HookEnv.findClass(INTERACTOR).hookAll("switchClockGear") { chain ->
+        val requested = chain.args.firstOrNull()
+        chain.thisObject?.let { interactor = WeakReference(it) }
+        val wanted = if (!calling && following() && followsSetting()) gearFor(requested) else requested
+        lastGear = (wanted as? Enum<*>)?.name
+        animatingUntil = SystemClock.uptimeMillis() + ANIMATION_MS
+        log("switchClockGear ${(requested as? Enum<*>)?.name} -> $lastGear (setting=${setting()})")
+        if (wanted == null || wanted === requested) chain.proceed() else chain.proceedWithArgs { it[0] = wanted }
+    }
+
+    fun attach(base: Context) {
+        if (observing) return
+        val app = base.applicationContext ?: base
+        context = app
+        observing = true
+        app.contentResolver.registerContentObserver(Settings.Secure.getUriFor(GEAR_KEY), false, observer)
+    }
+
+    /** The setting changed: bring the SystemUI clock to the gear it names. */
+    fun sync() {
+        if (!following() || calling) return
+        val target = interactor?.get() ?: return
+        val name = nameFor(setting()) ?: return
+        if (name == lastGear) return
+        val method = target.javaClass.findMethod("switchClockGear") ?: return
+        val gear = method.parameterTypes.firstOrNull()?.enumConstants?.firstOrNull { (it as Enum<*>).name == name } ?: return
+        calling = true
+        try {
+            log("setting changed, switchClockGear $name")
+            method.invoke(target, gear)
+        } finally {
+            calling = false
+        }
+    }
+
+    private fun following(): Boolean = GlassConfig.isActive && GlassConfig.lockscreenClock
+
+    private fun followsSetting(): Boolean {
+        if (!ioslockKnown) {
+            val app = context ?: HostApplication.get() ?: return false
+            ioslockInstalled = try {
+                app.packageManager.getPackageInfo(IOSLOCK, 0)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            ioslockKnown = true
+            log("ioslock installed=$ioslockInstalled")
+        }
+        return ioslockInstalled
+    }
+
+    private fun setting(): String? {
+        val app = context ?: HostApplication.get() ?: return null
+        return try {
+            Settings.Secure.getString(app.contentResolver, GEAR_KEY)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun nameFor(value: String?): String? = when (value) {
+        "1" -> "SMALL"
+        "0" -> "LARGE"
+        else -> null
+    }
+
+    private fun gearFor(requested: Any?): Any? {
+        val name = nameFor(setting()) ?: return requested
+        val type = requested?.javaClass?.let { if (it.isEnum) it else it.superclass } ?: return requested
+        return type.enumConstants?.firstOrNull { (it as Enum<*>).name == name } ?: requested
+    }
+
+    private fun log(message: String) {
+        if (logs >= MAX_LOGS) return
+        logs++
+        HookEnv.log("ClockGearSync: $message")
+    }
+}
+
+private const val TAG_GEAR = "ClockGearSync.sync"
