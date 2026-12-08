@@ -1,5 +1,8 @@
 package com.miko.ghost.xposed.systemui
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.app.WallpaperManager
 import android.content.Context
@@ -15,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.glass.ClockGlassShader
 import com.miko.ghost.xposed.glass.ComposeLiquidGlass
@@ -27,6 +31,7 @@ import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.hookConstructorsAfter
 import java.util.Collections
+import kotlin.math.abs
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -54,6 +59,7 @@ object LockscreenClockGlass {
     private val faces = WeakHashMap<View, ClockFace>()
     private val customClocks = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val found = ArrayList<View>()
+    private val resizeAnimators = WeakHashMap<View, ValueAnimator>()
     private val noted: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
 
     private var manager: WallpaperManager? = null
@@ -71,6 +77,9 @@ object LockscreenClockGlass {
 
     @Volatile
     private var loggedApplied = false
+
+    @Volatile
+    private var loggedRunning = false
 
     private val maxZoom by lazy {
         val system = Resources.getSystem()
@@ -175,6 +184,9 @@ object LockscreenClockGlass {
             face.observer = null
             face.clear(view)
             ClockCaptureBackdrop.forget(view)
+            resizeAnimators.remove(view)?.cancel()
+            view.scaleX = 1f
+            view.scaleY = 1f
         }
     }
 
@@ -256,8 +268,10 @@ object LockscreenClockGlass {
             face.clear(view)
             return
         }
-        note("apply running on ${view.javaClass.simpleName}")
-        note("view state ${ClockProbe.describe(view)}")
+        if (!loggedRunning) {
+            loggedRunning = true
+            note("apply running on ${view.javaClass.simpleName}")
+        }
         val root = view.rootView
         if (root.width <= 0 || root.height <= 0) {
             note("apply skipped, root size ${root.width}x${root.height}")
@@ -295,6 +309,7 @@ object LockscreenClockGlass {
         val content = ClockViews.signature(view)
         val short = minOf(view.width, view.height).toFloat()
         val edge = ClockGlassShader.edge(short, density)
+        animateResize(face, view)
         val maskChanged = face.needsMask(view.width, view.height, edge, content)
         if (!maskChanged && face.image === image && face.applied == current && face.sameMapping(face.wallpaperToView) &&
             face.appliedDensity == density && face.appliedWidth == view.width && face.appliedHeight == view.height
@@ -338,6 +353,45 @@ object LockscreenClockGlass {
         face.appliedDensity = density
         face.appliedWidth = view.width
         face.appliedHeight = view.height
+    }
+
+    // XOS swaps the SystemUI clock between its large and small layout without animating it; the animation people
+    // remember belongs to the wallpaper's own depth clock. The glass is a render effect on this view, so scaling the
+    // view from the old geometry to the new one animates the glass for free, and the mask is still built only once
+    // per layout instead of once per frame.
+    private fun animateResize(face: ClockFace, view: View) {
+        val oldWidth = face.appliedWidth
+        val oldHeight = face.appliedHeight
+        if (oldWidth <= 0 || oldHeight <= 0 || view.width <= 0 || view.height <= 0) return
+        if (view.width == oldWidth && view.height == oldHeight) return
+        val fromX = oldWidth * view.scaleX / view.width
+        val fromY = oldHeight * view.scaleY / view.height
+        if (abs(fromX - 1f) < MIN_RESIZE && abs(fromY - 1f) < MIN_RESIZE) return
+        resizeAnimators.remove(view)?.cancel()
+        view.pivotX = view.width / 2f
+        view.pivotY = 0f
+        view.scaleX = fromX
+        view.scaleY = fromY
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = RESIZE_MS
+            interpolator = DecelerateInterpolator(RESIZE_DECELERATION)
+            addUpdateListener {
+                val progress = it.animatedFraction
+                view.scaleX = fromX + (1f - fromX) * progress
+                view.scaleY = fromY + (1f - fromY) * progress
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (resizeAnimators[view] !== animation) return
+                    resizeAnimators.remove(view)
+                    view.scaleX = 1f
+                    view.scaleY = 1f
+                    view.resetPivot()
+                }
+            })
+        }
+        resizeAnimators[view] = animator
+        animator.start()
     }
 
     private fun mapWallpaper(face: ClockFace, image: Bitmap, screenWidth: Float, screenHeight: Float) {
@@ -425,6 +479,9 @@ object LockscreenClockGlass {
 }
 
 private const val TAG_REFRESH = "LockscreenClockGlass.refresh"
+private const val MIN_RESIZE = 0.12f
+private const val RESIZE_MS = 380L
+private const val RESIZE_DECELERATION = 1.8f
 private const val TAG_DEPTH = "LockscreenClockGlass.depth"
 private const val TAG_ATTACH = "LockscreenClockGlass.attach"
 private const val TAG_DETACH = "LockscreenClockGlass.detach"
@@ -500,6 +557,7 @@ internal object ClockDepthGuard {
                 if (depth != FORCED_DEPTH) Settings.Secure.putInt(resolver, DEPTH_KEY, FORCED_DEPTH)
                 if (affect != FORCED_AFFECT) Settings.Secure.putInt(resolver, AFFECT_KEY, FORCED_AFFECT)
                 HookEnv.log("ClockDepthGuard: $DEPTH_KEY $depth -> $FORCED_DEPTH, $AFFECT_KEY $affect -> $FORCED_AFFECT (glass clock needs the SystemUI clock)")
+                ClockCaptureBackdrop.refreshSoon()
             } catch (t: Throwable) {
                 gaveUp = true
                 HookEnv.log("ClockDepthGuard: cannot write secure settings, $t")
