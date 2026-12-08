@@ -580,7 +580,7 @@ internal object ClockGearSync {
     private const val INTERACTOR = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
     private const val IOSLOCK = "com.miko.ioslock"
     private const val ANIMATION_MS = 900L
-    private const val MAX_LOGS = 16
+    private const val MAX_LOGS = 40
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var interactor: WeakReference<Any>? = null
@@ -604,14 +604,24 @@ internal object ClockGearSync {
 
     fun nextFrame(): Int = ++frame
 
-    fun install(): Int = HookEnv.findClass(INTERACTOR).hookAll("switchClockGear") { chain ->
-        val requested = chain.args.firstOrNull()
-        chain.thisObject?.let { interactor = WeakReference(it) }
-        val wanted = if (!calling && following() && followsSetting()) gearFor(requested) else requested
-        lastGear = (wanted as? Enum<*>)?.name
-        animatingUntil = SystemClock.uptimeMillis() + ANIMATION_MS
-        log("switchClockGear ${(requested as? Enum<*>)?.name} -> $lastGear (setting=${setting()})")
-        if (wanted == null || wanted === requested) chain.proceed() else chain.proceedWithArgs { it[0] = wanted }
+    fun install(): Int {
+        val type = HookEnv.findClass(INTERACTOR)
+        // The interactor is captured when it is created, not only when XOS first calls switchClockGear. With ioslock
+        // keeping the clock tall that first call may never come after a restart, and the setting observer would have
+        // nothing to call when the lockscreen is swiped up.
+        var hooks = type.hookConstructorsAfter { chain ->
+            chain.thisObject?.let { interactor = WeakReference(it) }
+        }
+        hooks += type.hookAll("switchClockGear") { chain ->
+            val requested = chain.args.firstOrNull()
+            chain.thisObject?.let { interactor = WeakReference(it) }
+            val wanted = if (!calling && following() && followsSetting()) gearFor(requested) else requested
+            lastGear = (wanted as? Enum<*>)?.name
+            animatingUntil = SystemClock.uptimeMillis() + ANIMATION_MS
+            log("switchClockGear ${(requested as? Enum<*>)?.name} -> $lastGear (setting=${setting()}, own=$calling)")
+            if (wanted == null || wanted === requested) chain.proceed() else chain.proceedWithArgs { it[0] = wanted }
+        }
+        return hooks
     }
 
     fun attach(base: Context) {
@@ -625,11 +635,31 @@ internal object ClockGearSync {
     /** The setting changed: bring the SystemUI clock to the gear it names. */
     fun sync() {
         if (!following() || calling) return
-        val target = interactor?.get() ?: return
-        val name = nameFor(setting()) ?: return
-        if (name == lastGear) return
-        val method = target.javaClass.findMethod("switchClockGear") ?: return
-        val gear = method.parameterTypes.firstOrNull()?.enumConstants?.firstOrNull { (it as Enum<*>).name == name } ?: return
+        val value = setting()
+        val target = interactor?.get()
+        if (target == null) {
+            log("setting=$value changed, no clock interactor captured yet")
+            return
+        }
+        val name = nameFor(value)
+        if (name == null) {
+            log("setting=$value changed, not a gear value")
+            return
+        }
+        if (name == lastGear) {
+            log("setting=$value changed, clock is already on $name")
+            return
+        }
+        val method = target.javaClass.findMethod("switchClockGear")
+        if (method == null) {
+            log("switchClockGear not found on ${target.javaClass.name}")
+            return
+        }
+        val gear = method.parameterTypes.firstOrNull()?.enumConstants?.firstOrNull { (it as Enum<*>).name == name }
+        if (gear == null) {
+            log("no ClockGear named $name")
+            return
+        }
         calling = true
         try {
             log("setting changed, switchClockGear $name")
