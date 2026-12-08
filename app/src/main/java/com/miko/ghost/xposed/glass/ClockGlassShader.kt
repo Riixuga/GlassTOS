@@ -67,7 +67,7 @@ internal object ClockGlassShader {
             // The shape comes from the mask, not from the pixels the view drew: XOS paints its digits through a union
             // render effect, so the content layer stays transparent once the stock blur is switched off.
             float shape = clamp(0.5 - d, 0.0, 1.0);
-            if (shape <= 0.001) return half4(0.0);
+            if (shape <= 0.001) return glyph;
             float2 m = float2(2.0, 0.0);
             float2 normal = float2(
                 maskDistance(position + m.xy) - maskDistance(position - m.xy),
@@ -115,7 +115,7 @@ internal object ClockGlassShader {
             color += half3(reflection * bend * 0.16 * specular);
             color += half3(0.03);
 
-            return half4(clamp(color, 0.0, 1.0) * half(shape), half(shape));
+            return half4(clamp(color, 0.0, 1.0) * half(shape), half(shape)) + glyph * half(1.0 - shape);
         }
     """
 }
