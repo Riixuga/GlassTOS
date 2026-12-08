@@ -1,12 +1,14 @@
 package com.miko.ghost.xposed.systemui
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Display
 import android.view.SurfaceControl
 import android.view.View
 import android.view.WindowManager
@@ -29,12 +31,16 @@ import kotlin.math.min
  * Backdrop for the lockscreen clock glass when there is no wallpaper bitmap to sample (live wallpapers).
  *
  * It takes SNAPSHOTS, not a video: one full-display capture with every SystemUI window excluded (what is left is the
- * wallpaper), kept as the backdrop, and then the client unregisters. The wallpaper behind a lockscreen clock does not
- * move, and a continuous capture next to the notification glass made the lockscreen lag: every new frame meant a GPU
- * copy, a new render effect and a redraw of the whole keyguard window.
+ * wallpaper), kept as the backdrop, after which the client unregisters. The wallpaper behind a lockscreen clock does
+ * not move, and a continuous capture next to the notification glass made the lockscreen lag.
  *
- * A new snapshot is taken when the clock asks after a pause (the screen was off), when the wallpaper changes
- * ([reset]) and shortly after XOS switched its own clock off ([refreshSoon]).
+ * A snapshot is only trusted when it was taken from a calm lockscreen. Capturing at the wrong moment gave glass that
+ * was black (the display was still in AOD or waking up) or that showed the home screen (the launcher is still on the
+ * screen while the lockscreen comes up or goes away). So:
+ *  - a capture is requested only after the clock has been on a display that is ON, fully opaque, for [STABLE_MS];
+ *  - a captured frame that is (nearly) black is thrown away and retried;
+ *  - a good snapshot is kept until the wallpaper changes ([reset]), XOS switched its own clock off
+ *    ([refreshSoon]), or it is [REFRESH_AGE_MS] old, instead of being retaken on every wake-up.
  *
  * Threading: everything except `captureRect` and `excludeLayers` runs on the main thread.
  */
@@ -54,11 +60,15 @@ internal object ClockCaptureBackdrop : BackdropClient {
     private var registered = false
     private var excludedAt = 0L
     private var lastAsked = 0L
+    private var heldAt = 0L
+    private var stableSince = 0L
+    private var retryAt = 0L
+    private var scheduledFor = 0L
+    private var attempts = 0
+    private var refreshWanted = false
     private var latest: BackdropFrame? = null
     private var held: Bitmap? = null
-    private var heldSource: Bitmap? = null
     private var loggedRegister = false
-    private var loggedFrame = false
     private var loggedUnavailable = false
 
     @Volatile
@@ -73,7 +83,7 @@ internal object ClockCaptureBackdrop : BackdropClient {
     @Volatile
     private var blurHint = 0f
 
-    /** off = not registered, waiting = a snapshot was requested, ready = a snapshot is held. */
+    /** waiting = a capture is on its way, ready = a snapshot is held, off = nothing yet. */
     val status: String
         get() = when {
             needsFrame -> "waiting"
@@ -101,8 +111,8 @@ internal object ClockCaptureBackdrop : BackdropClient {
         get() = true
 
     /**
-     * Returns the held backdrop bitmap, or null while there is none yet. Cheap when nothing is needed: it is called
-     * from every pre-draw of the clock. Call [map] before sampling the bitmap.
+     * Returns the held backdrop bitmap, or null while there is none yet. Called from every pre-draw of the clock, so
+     * the common case (a good snapshot is held) returns at once. Call [map] before sampling the bitmap.
      */
     fun imageFor(view: View, blurPx: Float): Bitmap? {
         if (!BackdropCapture.isAvailable) {
@@ -113,21 +123,38 @@ internal object ClockCaptureBackdrop : BackdropClient {
             return null
         }
         val now = SystemClock.uptimeMillis()
-        val gap = now - lastAsked
+        val current = held
+        if (current != null && !refreshWanted && now - heldAt < REFRESH_AGE_MS) return current
+        if (needsFrame) return current
+
+        // A long pause means the screen was off: give a snapshot that kept failing a fresh set of attempts.
+        if (now - lastAsked > PAUSE_MS) attempts = 0
         lastAsked = now
-        val known = synchronized(entries) { entries.containsKey(view) }
-        if (held == null || gap > REFRESH_GAP_MS) {
-            blurHint = max(blurPx / BLUR_RATIO, 0f)
-            view.display?.let {
-                displayIndex = it.displayId
-                displayRate = it.refreshRate
-            }
-            touch(view)
-            requestFrame(now)
-        } else if (!known) {
-            touch(view)
+
+        if (!isStable(view)) {
+            stableSince = 0L
+            wake(view, RECHECK_MS, now)
+            return current
         }
-        return held
+        if (stableSince == 0L) stableSince = now
+        val waited = now - stableSince
+        if (waited < STABLE_MS) {
+            wake(view, STABLE_MS - waited + 30L, now)
+            return current
+        }
+        if (attempts >= MAX_ATTEMPTS) return current
+        if (now < retryAt) {
+            wake(view, retryAt - now + 30L, now)
+            return current
+        }
+        blurHint = max(blurPx / BLUR_RATIO, 0f)
+        view.display?.let {
+            displayIndex = it.displayId
+            displayRate = it.refreshRate
+        }
+        touch(view)
+        requestFrame(now)
+        return current
     }
 
     /**
@@ -153,13 +180,15 @@ internal object ClockCaptureBackdrop : BackdropClient {
     fun reset() {
         latest = null
         held = null
-        heldSource = null
-        lastAsked = 0L
+        refreshWanted = false
+        attempts = 0
+        retryAt = 0L
+        stableSince = 0L
     }
 
     /** Takes a new snapshot a moment from now, once XOS had time to hide its own clock. The old one stays until then. */
     fun refreshSoon() {
-        mainHandler.postDelayed({ lastAsked = 0L }, REFRESH_DELAY_MS)
+        mainHandler.postDelayed({ refreshWanted = true; attempts = 0 }, REFRESH_DELAY_MS)
     }
 
     override fun captureRect(out: Rect): Boolean {
@@ -187,18 +216,36 @@ internal object ClockCaptureBackdrop : BackdropClient {
             // copied once, here, and the copy is what the glass keeps using.
             val source = frame.blurred?.takeUnless { it.isRecycled } ?: frame.bitmap
             if (source.isRecycled) return@run
-            heldSource = source
+            needsFrame = false
+            val now = SystemClock.uptimeMillis()
+            val views = synchronized(entries) { entries.keys.toList() }
+
+            val lastChance = attempts >= MAX_ATTEMPTS - 1
+            val calm = views.any { it.isAttachedToWindow && isStable(it) }
+            val reason = when {
+                !calm -> "the lockscreen was not calm"
+                !lastChance && looksBlack(source) -> "black frame (AOD or wake-up)"
+                else -> null
+            }
+            if (reason != null) {
+                attempts++
+                retryAt = now + RETRY_MS
+                stableSince = 0L
+                HookEnv.log("LockscreenClockGlass: capture backdrop rejected, $reason (attempt $attempts of $MAX_ATTEMPTS)")
+                views.forEach { wake(it, RETRY_MS + 50L, now) }
+                mainHandler.post { Guard.run(TAG_IDLE, Unit) { stopIfIdle() } }
+                return@run
+            }
+
             held = freeze(source)
             latest = frame
-            needsFrame = false
-            if (!loggedFrame) {
-                loggedFrame = true
-                HookEnv.log(
-                    "LockscreenClockGlass: capture backdrop snapshot ${source.width}x${source.height} " +
-                        "scale=${frame.scale} area=${frame.screenRect} blur=${frame.blurRadius} blurred=${frame.blurred != null}"
-                )
-            }
-            val views = synchronized(entries) { entries.keys.toList() }
+            heldAt = now
+            refreshWanted = false
+            attempts = 0
+            HookEnv.log(
+                "LockscreenClockGlass: capture backdrop snapshot ${source.width}x${source.height} " +
+                    "scale=${frame.scale} area=${frame.screenRect} blur=${frame.blurRadius} blurred=${frame.blurred != null}"
+            )
             views.forEach { view -> if (view.isAttachedToWindow) view.invalidate() }
             mainHandler.post { Guard.run(TAG_IDLE, Unit) { stopIfIdle() } }
         }
@@ -220,6 +267,54 @@ internal object ClockCaptureBackdrop : BackdropClient {
         if (!registered || needsFrame) return
         registered = false
         BackdropCapture.unregister(this)
+    }
+
+    // The display is on, and the clock is fully drawn (it fades in while the lockscreen comes up).
+    private fun isStable(view: View): Boolean {
+        if (!view.isShown || view.display?.state != Display.STATE_ON) return false
+        var alpha = 1f
+        var node: View? = view
+        while (node != null) {
+            alpha *= node.alpha
+            node = node.parent as? View
+        }
+        return alpha >= MIN_ALPHA
+    }
+
+    // A frame with no light in it: the display was in AOD, or the wallpaper was still hidden by the wake-up.
+    private fun looksBlack(bitmap: Bitmap): Boolean = try {
+        val small = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        if (small == null) {
+            false
+        } else {
+            val stepX = max(1, small.width / 16)
+            val stepY = max(1, small.height / 24)
+            var sum = 0L
+            var count = 0
+            var y = stepY / 2
+            while (y < small.height) {
+                var x = stepX / 2
+                while (x < small.width) {
+                    val color = small.getPixel(x, y)
+                    sum += max(Color.red(color), max(Color.green(color), Color.blue(color)))
+                    count++
+                    x += stepX
+                }
+                y += stepY
+            }
+            small.recycle()
+            count > 0 && sum / count < MIN_BRIGHTNESS
+        }
+    } catch (_: Throwable) {
+        false
+    }
+
+    // The clock only draws when the keyguard window does, and a calm lockscreen does not: ask for another frame.
+    private fun wake(view: View, delay: Long, now: Long) {
+        val at = now + delay
+        if (scheduledFor > now && scheduledFor <= at) return
+        scheduledFor = at
+        view.postInvalidateDelayed(delay)
     }
 
     private fun touch(view: View) {
@@ -278,8 +373,14 @@ internal object ClockCaptureBackdrop : BackdropClient {
     private const val CAPTURE_SCALE = 0.5f
     private const val SNAPSHOT_FPS = 10f
 
-    // The clock asks on every frame while it is on screen; a longer pause means the screen was off.
-    private const val REFRESH_GAP_MS = 4000L
+    private const val MIN_ALPHA = 0.98f
+    private const val MIN_BRIGHTNESS = 8
+    private const val STABLE_MS = 700L
+    private const val RECHECK_MS = 250L
+    private const val RETRY_MS = 700L
+    private const val MAX_ATTEMPTS = 6
+    private const val PAUSE_MS = 4000L
+    private const val REFRESH_AGE_MS = 30 * 60 * 1000L
     private const val REFRESH_DELAY_MS = 700L
     private const val LAYER_REFRESH_MS = 250L
 }
