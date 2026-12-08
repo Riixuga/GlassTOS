@@ -1,0 +1,117 @@
+package com.miko.ghost.xposed.systemui
+
+import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import com.miko.ghost.xposed.hook.Guard
+import com.miko.ghost.xposed.hook.HookEnv
+
+/**
+ * Keeps XOS in the "SystemUI draws the clock" state while the lockscreen clock glass is on.
+ *
+ * XOS has two clocks. With `depth_clock_show` = 1 the SystemUI KeyguardClockView is hidden (INVISIBLE) and the live
+ * wallpaper draws the depth clock itself, as a texture in its native engine. The glass can only be applied to the
+ * SystemUI clock, so it needs `depth_clock_show` = 0 and `key_affect_wallpaper_clock` = 1 (the wallpaper watches that
+ * key and stops drawing its clock). The clock editor writes both settings again whenever the style or the size is
+ * changed, which silently turned the glass off. This guard writes the two values back and remembers what the user
+ * had, so turning the glass off restores it.
+ */
+internal object ClockDepthGuard {
+
+    private const val DEPTH_KEY = "depth_clock_show"
+    private const val AFFECT_KEY = "key_affect_wallpaper_clock"
+    private const val FORCED_DEPTH = 0
+    private const val FORCED_AFFECT = 1
+    private const val PREFS = "glass_clock_depth"
+    private const val UNSET = Int.MIN_VALUE
+    private const val MAX_WRITES = 6
+    private const val WINDOW_MS = 10_000L
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var context: Context? = null
+    private var observing = false
+    private var gaveUp = false
+    private var windowStart = 0L
+    private var writes = 0
+
+    private val observer = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            Guard.run(TAG_GUARD, Unit) { sync() }
+        }
+    }
+
+    fun attach(base: Context) {
+        if (observing) return
+        val app = base.applicationContext ?: base
+        context = app
+        observing = true
+        val resolver = app.contentResolver
+        resolver.registerContentObserver(Settings.Secure.getUriFor(DEPTH_KEY), false, observer)
+        resolver.registerContentObserver(Settings.Secure.getUriFor(AFFECT_KEY), false, observer)
+        sync()
+    }
+
+    /** Call when the module settings change and when one of the two XOS settings changes. */
+    fun sync() {
+        val app = context ?: return
+        val resolver = app.contentResolver
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val wanted = GlassConfig.isActive && GlassConfig.lockscreenClock
+        val depth = Settings.Secure.getInt(resolver, DEPTH_KEY, UNSET)
+        val affect = Settings.Secure.getInt(resolver, AFFECT_KEY, UNSET)
+        val saved = prefs.getBoolean("saved", false)
+
+        if (wanted) {
+            if (gaveUp || (depth == FORCED_DEPTH && affect == FORCED_AFFECT)) return
+            // A value that is not ours was written by the user or by the clock editor: remember it for the restore.
+            val edit = prefs.edit().putBoolean("saved", true)
+            if (!saved || depth != FORCED_DEPTH) edit.putInt("depth", depth)
+            if (!saved || affect != FORCED_AFFECT) edit.putInt("affect", affect)
+            edit.apply()
+            if (!allowWrite()) return
+            try {
+                if (depth != FORCED_DEPTH) Settings.Secure.putInt(resolver, DEPTH_KEY, FORCED_DEPTH)
+                if (affect != FORCED_AFFECT) Settings.Secure.putInt(resolver, AFFECT_KEY, FORCED_AFFECT)
+                HookEnv.log("ClockDepthGuard: $DEPTH_KEY $depth -> $FORCED_DEPTH, $AFFECT_KEY $affect -> $FORCED_AFFECT (glass clock needs the SystemUI clock)")
+            } catch (t: Throwable) {
+                gaveUp = true
+                HookEnv.log("ClockDepthGuard: cannot write secure settings, $t")
+            }
+        } else if (saved) {
+            // Only undo our own values; anything else was chosen by the user after the glass was turned off.
+            try {
+                if (depth == FORCED_DEPTH) {
+                    Settings.Secure.putInt(resolver, DEPTH_KEY, prefs.getInt("depth", UNSET).let { if (it == UNSET) 0 else it })
+                }
+                if (affect == FORCED_AFFECT) {
+                    Settings.Secure.putInt(resolver, AFFECT_KEY, prefs.getInt("affect", UNSET).let { if (it == UNSET) 0 else it })
+                }
+                HookEnv.log("ClockDepthGuard: clock glass off, restored $DEPTH_KEY and $AFFECT_KEY")
+            } catch (t: Throwable) {
+                HookEnv.log("ClockDepthGuard: cannot restore secure settings, $t")
+            }
+            prefs.edit().clear().apply()
+            gaveUp = false
+        }
+    }
+
+    // Something else may rewrite the settings every time we do. Stop instead of looping.
+    private fun allowWrite(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (now - windowStart > WINDOW_MS) {
+            windowStart = now
+            writes = 0
+        }
+        if (++writes > MAX_WRITES) {
+            gaveUp = true
+            HookEnv.log("ClockDepthGuard: the settings keep changing, stopped forcing them")
+            return false
+        }
+        return true
+    }
+}
+
+private const val TAG_GUARD = "ClockDepthGuard.sync"
