@@ -2,11 +2,15 @@ package com.miko.ghost.xposed.systemui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.TextView
 import com.miko.ghost.xposed.glass.ClockMask
 import com.miko.ghost.xposed.glass.ClockMasks
 import java.lang.ref.WeakReference
@@ -57,13 +61,43 @@ internal class ClockFace(view: View) : View.OnAttachStateChangeListener, ViewTre
     fun ensureMask(view: View, edge: Float, content: String): ClockMask? {
         val existing = mask
         if (existing != null && !needsMask(view.width, view.height, edge, content)) return existing
-        val entry = ClockMasks.build(view.width, view.height, edge) { view.draw(it) } ?: return null
+        val entry = ClockMasks.build(view.width, view.height, edge) { drawGlyphs(view, it) } ?: return null
         mask = entry
         maskWidth = view.width
         maskHeight = view.height
         maskBlurRadius = ClockMasks.blurRadius(edge, ClockMasks.scale(view.width))
         maskContent = content
         return entry
+    }
+
+    // The date is far too small for glass: it turned into unreadable blobs. It stays out of the mask, and the shader
+    // returns the view's own drawing outside the glass shape, so the date is drawn normally.
+    private fun drawGlyphs(root: View, canvas: Canvas) {
+        val saved = canvas.save()
+        if (root is ViewGroup) {
+            val texts = ArrayList<TextView>()
+            collectTexts(root, texts)
+            val tallest = texts.maxOfOrNull { it.height } ?: 0
+            val rect = Rect()
+            for (text in texts) {
+                if (text.height * 2 >= tallest) continue
+                rect.set(0, 0, text.width, text.height)
+                root.offsetDescendantRectToMyCoords(text, rect)
+                canvas.clipOutRect(rect)
+            }
+        }
+        root.draw(canvas)
+        canvas.restoreToCount(saved)
+    }
+
+    private fun collectTexts(group: ViewGroup, out: MutableList<TextView>) {
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            if (child is TextView && child.visibility == View.VISIBLE && child.width > 0 && child.height > 0 && child.text.isNotEmpty()) {
+                out.add(child)
+            }
+            if (child is ViewGroup) collectTexts(child, out)
+        }
     }
 
     fun sameMapping(next: Matrix): Boolean {
@@ -77,6 +111,9 @@ internal class ClockFace(view: View) : View.OnAttachStateChangeListener, ViewTre
     }
 
     fun clear(view: View) {
+        // Forget the size the glass was drawn at: the next one must not animate from a layout that is long gone.
+        appliedWidth = 0
+        appliedHeight = 0
         if (image == null && shader == null) return
         view.setRenderEffect(null)
         image = null
