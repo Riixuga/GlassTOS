@@ -7,7 +7,6 @@ import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Display
 import android.view.SurfaceControl
 import android.view.View
 import android.view.WindowManager
@@ -27,24 +26,22 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Backdrop for the lockscreen clock glass when there is no wallpaper bitmap to sample.
+ * Backdrop for the lockscreen clock glass when there is no wallpaper bitmap to sample (live wallpapers).
  *
- * A live wallpaper (XOS Custom Pictorial and friends) never goes through `ImageWallpaper$CanvasEngine`, and
- * `ClockWallpaper.load()` refuses it on purpose, so `LockWallpaperTracker.source` stays null and the log says
- * `no lock wallpaper bitmap yet (source=false)`. This client asks `BackdropCapture` for a screen capture taken with
- * every SystemUI window excluded (the keyguard window that holds the clock included), which leaves the wallpaper
- * layer, and hands that frame to `LockscreenClockGlass` in place of the wallpaper bitmap.
+ * It takes SNAPSHOTS, not a video: one full-display capture with every SystemUI window excluded (what is left is the
+ * wallpaper), kept as the backdrop, and then the client unregisters. The wallpaper behind a lockscreen clock does not
+ * move, and a continuous capture next to the notification glass made the lockscreen lag: every new frame meant a GPU
+ * copy, a new render effect and a redraw of the whole keyguard window.
  *
- * Threading: `imageFor`, `map`, `forget`, `reset` and `onBackdrop` run on the main thread. `captureRect` and
- * `excludeLayers` are called from the capture thread and only read state that is guarded by a lock.
+ * A new snapshot is taken when the clock asks after a pause (the screen was off), when the wallpaper changes
+ * ([reset]) and shortly after XOS switched its own clock off ([refreshSoon]).
+ *
+ * Threading: everything except `captureRect` and `excludeLayers` runs on the main thread.
  */
 internal object ClockCaptureBackdrop : BackdropClient {
 
     private class Entry {
         val rect = Rect()
-
-        @Volatile
-        var seenAt = 0L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -56,12 +53,16 @@ internal object ClockCaptureBackdrop : BackdropClient {
 
     private var registered = false
     private var excludedAt = 0L
+    private var lastAsked = 0L
     private var latest: BackdropFrame? = null
     private var held: Bitmap? = null
     private var heldSource: Bitmap? = null
     private var loggedRegister = false
     private var loggedFrame = false
     private var loggedUnavailable = false
+
+    @Volatile
+    private var needsFrame = false
 
     @Volatile
     private var displayIndex = 0
@@ -72,12 +73,12 @@ internal object ClockCaptureBackdrop : BackdropClient {
     @Volatile
     private var blurHint = 0f
 
-    /** off = not registered, waiting = registered but no frame yet, ready = a frame is available. */
+    /** off = not registered, waiting = a snapshot was requested, ready = a snapshot is held. */
     val status: String
         get() = when {
-            !registered -> "off"
-            held == null -> "waiting"
-            else -> "ready"
+            needsFrame -> "waiting"
+            held != null -> "ready"
+            else -> "off"
         }
 
     override val displayId: Int
@@ -89,17 +90,19 @@ internal object ClockCaptureBackdrop : BackdropClient {
     override val preferredBlur: Float
         get() = blurHint
 
-    override val refreshRate: Float
-        get() = min(displayRate, MAX_FPS)
+    // The whole display, so the snapshot stays valid while the clock moves or changes size.
+    override val wantsFullDisplay: Boolean
+        get() = true
 
-    // The wallpaper behind the clock hardly changes; once every client agrees, BackdropCapture slows down while the
-    // captured pixels stay identical.
+    override val refreshRate: Float
+        get() = min(displayRate, SNAPSHOT_FPS)
+
     override val allowsIdleBackoff: Boolean
         get() = true
 
     /**
-     * Returns the latest backdrop bitmap, or null while there is none yet. Registers the capture client on the first
-     * call and keeps it alive for as long as [view] stays visible. Call [map] with the same bitmap before sampling it.
+     * Returns the held backdrop bitmap, or null while there is none yet. Cheap when nothing is needed: it is called
+     * from every pre-draw of the clock. Call [map] before sampling the bitmap.
      */
     fun imageFor(view: View, blurPx: Float): Bitmap? {
         if (!BackdropCapture.isAvailable) {
@@ -110,28 +113,26 @@ internal object ClockCaptureBackdrop : BackdropClient {
             return null
         }
         val now = SystemClock.uptimeMillis()
-        blurHint = max(blurPx / BLUR_RATIO, 0f)
-        view.display?.let {
-            displayIndex = it.displayId
-            displayRate = it.refreshRate
-        }
-        touch(view, now)
-        refreshExcluded(now)
-        if (!registered) {
-            registered = true
-            BackdropCapture.register(this)
-            if (!loggedRegister) {
-                loggedRegister = true
-                HookEnv.log("LockscreenClockGlass: no wallpaper bitmap, using screen capture backdrop (blur hint ${blurHint}px)")
+        val gap = now - lastAsked
+        lastAsked = now
+        val known = synchronized(entries) { entries.containsKey(view) }
+        if (held == null || gap > REFRESH_GAP_MS) {
+            blurHint = max(blurPx / BLUR_RATIO, 0f)
+            view.display?.let {
+                displayIndex = it.displayId
+                displayRate = it.refreshRate
             }
+            touch(view)
+            requestFrame(now)
+        } else if (!known) {
+            touch(view)
         }
         return held
     }
 
     /**
-     * Fills `face.wallpaperToView` for the current capture frame: bitmap pixels -> window -> clock view. The frame
-     * knows which screen rectangle it covers and at which scale, so a cropped capture and a full-display capture
-     * go through the same formula. `face.screenToLocal` must already be set.
+     * Fills `face.wallpaperToView` for the held frame: bitmap pixels -> window -> clock view. The frame knows which
+     * screen rectangle it covers and at which scale. `face.screenToLocal` must already be set.
      */
     fun map(face: ClockFace, root: View): Boolean {
         val frame = latest ?: return false
@@ -143,29 +144,33 @@ internal object ClockCaptureBackdrop : BackdropClient {
         return true
     }
 
-    /** The view no longer needs a capture (a real wallpaper bitmap is available, or it was detached). */
+    /** The view no longer needs a backdrop (a real wallpaper bitmap is available, or it was detached). */
     fun forget(view: View) {
-        val removed = synchronized(entries) { entries.remove(view) != null }
-        if (removed) mainHandler.post { Guard.run(TAG_IDLE, Unit) { stopIfIdle() } }
+        synchronized(entries) { entries.remove(view) }
     }
 
-    /** The wallpaper or the user changed: drop the held frame so the old picture is not drawn into the glass. */
+    /** The wallpaper or the user changed: drop the held snapshot so the old picture is not drawn into the glass. */
     fun reset() {
         latest = null
         held = null
         heldSource = null
+        lastAsked = 0L
+    }
+
+    /** Takes a new snapshot a moment from now, once XOS had time to hide its own clock. The old one stays until then. */
+    fun refreshSoon() {
+        mainHandler.postDelayed({ lastAsked = 0L }, REFRESH_DELAY_MS)
     }
 
     override fun captureRect(out: Rect): Boolean {
-        val now = SystemClock.uptimeMillis()
         out.setEmpty()
+        if (!needsFrame) return false
         synchronized(entries) {
             entries.values.forEach { entry ->
-                if (now - entry.seenAt > KEEP_MS || entry.rect.isEmpty) return@forEach
+                if (entry.rect.isEmpty) return@forEach
                 if (out.isEmpty) out.set(entry.rect) else out.union(entry.rect)
             }
         }
-        if (out.isEmpty) mainHandler.post { Guard.run(TAG_IDLE, Unit) { stopIfIdle() } }
         return !out.isEmpty
     }
 
@@ -176,39 +181,48 @@ internal object ClockCaptureBackdrop : BackdropClient {
     }
 
     override fun onBackdrop(frame: BackdropFrame) {
+        if (!needsFrame) return
         Guard.run(TAG_FRAME, Unit) {
-            val now = SystemClock.uptimeMillis()
-            // Prefer the blurred copy: it matches what ClockBlur gave the static wallpaper path. It lives in a small
-            // ring of reader buffers that gets overwritten, so the frame is copied once per new picture.
+            // Prefer the blurred copy. It lives in a small ring of reader buffers that gets overwritten, so it is
+            // copied once, here, and the copy is what the glass keeps using.
             val source = frame.blurred?.takeUnless { it.isRecycled } ?: frame.bitmap
-            var changed = false
-            if (!source.isRecycled) {
-                if (source !== heldSource) {
-                    heldSource = source
-                    held = freeze(source)
-                    changed = true
-                }
-                latest = frame
-                if (!loggedFrame) {
-                    loggedFrame = true
-                    HookEnv.log(
-                        "LockscreenClockGlass: capture backdrop frame ${source.width}x${source.height} " +
-                            "scale=${frame.scale} area=${frame.screenRect} blur=${frame.blurRadius} blurred=${frame.blurred != null}"
-                    )
-                }
+            if (source.isRecycled) return@run
+            heldSource = source
+            held = freeze(source)
+            latest = frame
+            needsFrame = false
+            if (!loggedFrame) {
+                loggedFrame = true
+                HookEnv.log(
+                    "LockscreenClockGlass: capture backdrop snapshot ${source.width}x${source.height} " +
+                        "scale=${frame.scale} area=${frame.screenRect} blur=${frame.blurRadius} blurred=${frame.blurred != null}"
+                )
             }
-            refreshExcluded(now)
             val views = synchronized(entries) { entries.keys.toList() }
-            views.forEach { view ->
-                // A view that is gone, hidden or on a dark display stops refreshing its timestamp and expires.
-                if (!view.isAttachedToWindow || !view.isShown || view.display?.state != Display.STATE_ON) return@forEach
-                touch(view, now)
-                if (changed) view.invalidate()
-            }
+            views.forEach { view -> if (view.isAttachedToWindow) view.invalidate() }
+            mainHandler.post { Guard.run(TAG_IDLE, Unit) { stopIfIdle() } }
         }
     }
 
-    private fun touch(view: View, now: Long) {
+    private fun requestFrame(now: Long) {
+        needsFrame = true
+        refreshExcluded(now)
+        if (registered) return
+        registered = true
+        BackdropCapture.register(this)
+        if (!loggedRegister) {
+            loggedRegister = true
+            HookEnv.log("LockscreenClockGlass: no wallpaper bitmap, using screen capture backdrop (blur hint ${blurHint}px)")
+        }
+    }
+
+    private fun stopIfIdle() {
+        if (!registered || needsFrame) return
+        registered = false
+        BackdropCapture.unregister(this)
+    }
+
+    private fun touch(view: View) {
         val entry = synchronized(entries) { entries.getOrPut(view) { Entry() } }
         view.rootView.getLocationOnScreen(location)
         matrix.reset()
@@ -224,7 +238,6 @@ internal object ClockCaptureBackdrop : BackdropClient {
                 ceil(bounds.bottom).toInt()
             )
         }
-        entry.seenAt = now
     }
 
     private fun freeze(source: Bitmap): Bitmap = try {
@@ -233,19 +246,9 @@ internal object ClockCaptureBackdrop : BackdropClient {
         source
     }
 
-    private fun stopIfIdle() {
-        if (!registered) return
-        val now = SystemClock.uptimeMillis()
-        val busy = synchronized(entries) { entries.values.any { now - it.seenAt <= KEEP_MS } }
-        if (busy) return
-        registered = false
-        BackdropCapture.unregister(this)
-        synchronized(entries) { entries.clear() }
-    }
-
     // Every SystemUI window is excluded from the capture: the keyguard window with the clock itself (so the glass
-    // never samples its own output) and the notification shade. Windows of the wallpaper service live in another
-    // process and are not in WindowManagerGlobal.mRoots, so the wallpaper stays in the picture.
+    // never samples its own output) and the notification shade. The wallpaper service lives in another process and
+    // is not in WindowManagerGlobal.mRoots, so the wallpaper stays in the picture.
     private fun refreshExcluded(now: Long) {
         if (now - excludedAt < LAYER_REFRESH_MS) return
         excludedAt = now
@@ -270,13 +273,14 @@ internal object ClockCaptureBackdrop : BackdropClient {
         }
     }
 
-    // Same ratio as ClockBlur: the static wallpaper path blurs with blurPx / 3, so the captured backdrop is asked
-    // for the same amount. BackdropCapture uses the largest blur any client wants, so another glass surface that
-    // asks for more also blurs the clock backdrop more.
+    // Same ratio as ClockBlur: the static wallpaper path blurs with blurPx / 3.
     private const val BLUR_RATIO = 3f
     private const val CAPTURE_SCALE = 0.5f
-    private const val MAX_FPS = 30f
-    private const val KEEP_MS = 1500L
+    private const val SNAPSHOT_FPS = 10f
+
+    // The clock asks on every frame while it is on screen; a longer pause means the screen was off.
+    private const val REFRESH_GAP_MS = 4000L
+    private const val REFRESH_DELAY_MS = 700L
     private const val LAYER_REFRESH_MS = 250L
 }
 
