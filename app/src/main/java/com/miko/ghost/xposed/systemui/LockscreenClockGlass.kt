@@ -119,6 +119,7 @@ object LockscreenClockGlass {
                 settings = next
                 if (previous != null && previous.blurPx != next.blurPx) resetWallpaper() else invalidateFaces()
                 ClockUnionBlur.refresh()
+                ClockDepthGuard.sync()
             }
         }
     }
@@ -209,6 +210,7 @@ object LockscreenClockGlass {
         manager = WallpaperManager.getInstance(context).also { wallpapers ->
             wallpapers.addOnColorsChangedListener({ _, _ -> Guard.run(TAG_WALLPAPER, Unit) { resetWallpaper() } }, mainHandler)
         }
+        Guard.run(TAG_DEPTH, Unit) { ClockDepthGuard.attach(context) }
         context.registerReceiver(
             ClockUserReceiver { intent -> Guard.run(TAG_USER, Unit) { onUserSwitched(intent) } },
             IntentFilter(USER_SWITCHED),
@@ -420,6 +422,7 @@ object LockscreenClockGlass {
 }
 
 private const val TAG_REFRESH = "LockscreenClockGlass.refresh"
+private const val TAG_DEPTH = "LockscreenClockGlass.depth"
 private const val TAG_ATTACH = "LockscreenClockGlass.attach"
 private const val TAG_DETACH = "LockscreenClockGlass.detach"
 private const val TAG_UPDATE = "LockscreenClockGlass.update"
