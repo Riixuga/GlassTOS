@@ -66,7 +66,8 @@ enum class GlassPage(
         GlassToggle.MEDIA,
         GlassSurface.MEDIA,
         true,
-        listOf(GlassLevel.MEDIA_TINT)
+        listOf(GlassLevel.MEDIA_TINT),
+        options = listOf(GlassToggle.ALBUM_ART_WALLPAPER)
     ),
     NOTIFICATIONS(
         R.string.mod_notifications,

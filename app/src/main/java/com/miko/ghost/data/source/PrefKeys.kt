@@ -14,6 +14,7 @@ object PrefKeys {
     const val FOOTER = "footer"
     const val BRIGHTNESS = "brightness"
     const val MEDIA = "media"
+    const val ALBUM_ART_WALLPAPER = "album_art_wallpaper"
     const val SHADE_BACKGROUND = "shade_background"
     const val BLUR_RADIUS = "blur_radius"
     const val REFRACTION = "refraction"
@@ -242,6 +243,9 @@ object PrefKeys {
 
     /** The island mod changes system behaviour rather than adding glass, so it stays off until it is switched on. */
     const val DEFAULT_ISLAND = false
+
+    /** The lockscreen album art wallpaper is a tap gesture on the media card, so it starts switched on. */
+    const val DEFAULT_ALBUM_ART_WALLPAPER = true
 
     /** Tenths of a dp. 47 is the 4.7 dp downward shift the reference mod APK hard-codes. */
     const val DEFAULT_ISLAND_OFFSET = 47f

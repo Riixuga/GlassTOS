@@ -380,6 +380,8 @@
     <string name="page_dynamic_island_title">Dynamic Island</string>
     <string name="option_island_landscape">Show in landscape</string>
     <string name="option_island_landscape_summary">Experimental. Keep the island on screen when the phone is rotated</string>
+    <string name="option_album_art_wallpaper">Album art wallpaper</string>
+    <string name="option_album_art_wallpaper_summary">Tap the lockscreen cover to show it large over a blurred album colour</string>
     <string name="section_position">Position</string>
     <string name="level_island_offset">Vertical position</string>
     <string name="value_dp">%1$.1f dp</string>
