@@ -14,7 +14,6 @@ object GlassPrefMapper {
         GlassToggle.FOOTER -> PrefKeys.FOOTER
         GlassToggle.BRIGHTNESS -> PrefKeys.BRIGHTNESS
         GlassToggle.MEDIA -> PrefKeys.MEDIA
-        GlassToggle.ALBUM_ART_WALLPAPER -> PrefKeys.ALBUM_ART_WALLPAPER
         GlassToggle.SHADE_BACKGROUND -> PrefKeys.SHADE_BACKGROUND
         GlassToggle.NOTIFICATIONS -> PrefKeys.NOTIFICATIONS
         GlassToggle.HEADS_UP -> PrefKeys.HEADS_UP
@@ -56,7 +55,6 @@ object GlassPrefMapper {
 
     fun default(toggle: GlassToggle): Boolean = when (toggle) {
         GlassToggle.ENABLED -> PrefKeys.DEFAULT_ENABLED
-        GlassToggle.ALBUM_ART_WALLPAPER -> PrefKeys.DEFAULT_ALBUM_ART_WALLPAPER
         GlassToggle.DYNAMIC_ISLAND, GlassToggle.ISLAND_LANDSCAPE -> PrefKeys.DEFAULT_ISLAND
         GlassToggle.LOCKSCREEN_NOTIFICATIONS, GlassToggle.LOCKSCREEN_PILL, GlassToggle.LOCKSCREEN_SHORTCUTS, GlassToggle.LOCKSCREEN_CLOCK, GlassToggle.FINGERPRINT, GlassToggle.BOUNCER -> PrefKeys.DEFAULT_LOCKSCREEN
         else -> PrefKeys.DEFAULT_MODULE

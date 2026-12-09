@@ -45,8 +45,6 @@ object GlassConfig {
         private set
     var media = PrefKeys.DEFAULT_MODULE
         private set
-    var albumArtWallpaper = PrefKeys.DEFAULT_ALBUM_ART_WALLPAPER
-        private set
     var shadeBackground = PrefKeys.DEFAULT_MODULE
         private set
     var notifications = PrefKeys.DEFAULT_MODULE
@@ -252,10 +250,6 @@ object GlassConfig {
     val mediaActive: Boolean
         get() = isActive && media
 
-    // The album art wallpaper draws its own views and does not need the live glass pipeline.
-    val albumArtWallpaperActive: Boolean
-        get() = enabled && albumArtWallpaper
-
     val shadeBackgroundActive: Boolean
         get() = isActive && shadeBackground
 
@@ -382,8 +376,6 @@ object GlassConfig {
         footer = ModulePrefs.boolean(PrefKeys.FOOTER, PrefKeys.DEFAULT_MODULE)
         brightness = ModulePrefs.boolean(PrefKeys.BRIGHTNESS, PrefKeys.DEFAULT_MODULE)
         media = ModulePrefs.boolean(PrefKeys.MEDIA, PrefKeys.DEFAULT_MODULE)
-        albumArtWallpaper =
-            ModulePrefs.boolean(PrefKeys.ALBUM_ART_WALLPAPER, PrefKeys.DEFAULT_ALBUM_ART_WALLPAPER)
         shadeBackground = ModulePrefs.boolean(PrefKeys.SHADE_BACKGROUND, PrefKeys.DEFAULT_MODULE)
         notifications = ModulePrefs.boolean(PrefKeys.NOTIFICATIONS, PrefKeys.DEFAULT_MODULE)
         notificationTint = percent(PrefKeys.NOTIFICATION_TINT, PrefKeys.DEFAULT_NOTIFICATION_TINT)

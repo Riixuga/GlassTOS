@@ -6,7 +6,6 @@ enum class GlassToggle {
     FOOTER,
     BRIGHTNESS,
     MEDIA,
-    ALBUM_ART_WALLPAPER,
     SHADE_BACKGROUND,
     NOTIFICATIONS,
     HEADS_UP,

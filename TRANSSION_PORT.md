@@ -366,37 +366,6 @@ Shade / notification lag, without changing how anything looks. Three independent
   `BackdropCapture` (or raise `ACTIVE_WINDOW_MS`); setting `allowsIdleBackoff` to `false` in `ComposeLiquidGlass`
   turns the backoff off completely.
 
-## `1.3.0-transsion.20`: lockscreen album art wallpaper
-
-New `xposed/systemui/AlbumArtWallpaper.kt`. A tap on the lockscreen player's album cover opens a full-screen mode; a
-tap on the big cover closes it again. It has its own switch, **Album art wallpaper**, on the Media page
-(`PrefKeys.ALBUM_ART_WALLPAPER`, on by default, `GlassConfig.albumArtWallpaperActive`). Turning it off makes the cover
-tap stock again and closes the mode at once.
-
-- The player is reached through `MediaControlPanel.mMediaViewHolder` (`player`, `albumView`, the same holder
-  `MediaGlass` uses). The cover's click listener is replaced, so the stock "open player" tap is not kept in this mode.
-- Only the keyguard player arms the mode: `KeyguardMediaController`'s `singlePaneContainer` / `splitShadeContainer`
-  are remembered and the panel must sit inside one of them, with `KeyguardStateController.isShowing()`. The quick
-  settings media card therefore only ever sees the normal tap.
-- The backdrop is a full-screen `AlbumBackdropView` inserted at index 0 of the window's content root, so the clock,
-  date and bottom shortcuts stay above it. It paints the dominant artwork colours (saturation-weighted buckets, so a
-  grey border cannot win) as two soft radial washes, the artwork itself blurred with `ClockBlur` as an ambient layer,
-  and a top/bottom scrim for readability. The big cover is a separate child added last, centre-cropped into a rounded
-  square (74% of the width, at most 34% of the height) below the clock and above the bottom shortcuts.
-- The player card is faded out (260 ms) and set `INVISIBLE`; `TransitionLayout.setVisibility` is pushed back to hidden
-  while the mode is on (re-entry guarded), because the carousel re-applies a visible view state after `bindPlayer`.
-- Transitions: 380 ms enter (backdrop fades in, cover grows out of the small album cover's on-screen bounds with a
-  scale/flight animation), 300 ms exit (cover fades and shrinks, card fades back). Toggling mid-animation cancels the
-  previous animators; a generation token keeps a stale end action from removing a newer overlay.
-- Song changes and re-binds: `bindPlayer` re-attaches the overlay to the new holder/window if needed, forces the card
-  hidden again and polls the artwork 8 × 150 ms (bounded, stops when the mode closes) so the cover and colours follow
-  the new track. Artwork is read from the album drawable/background, `mPrevArtwork`, or `MediaData.artwork` (Icon).
-- The mode closes immediately on `notifyKeyguardGoingAway`, `KeyguardMediaController.onMediaHostVisibilityChanged(false)`
-  (shade moving the carousel off the keyguard), panel `onDestroy`, dozing, and when the **Album art wallpaper** switch
-  is turned off.
-- Not verified on a device. Logs, filter `AlbumArtWallpaper`: `album art wallpaper on` / `off`, plus once-per-panel
-  reasons when the tap is ignored (`not on the keyguard media host`, `no artwork bitmap yet`).
-
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,
