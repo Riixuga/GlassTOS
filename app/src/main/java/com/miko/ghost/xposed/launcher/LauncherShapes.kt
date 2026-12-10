@@ -16,8 +16,11 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.os.SystemClock
 import android.view.Choreographer
 import com.miko.ghost.xposed.glass.GlassActivity
+import com.miko.ghost.xposed.glass.GlassPerf
+import com.miko.ghost.xposed.glass.RepaintGate
 import android.view.View
 import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.glass.ComposeLiquidGlass
@@ -109,6 +112,7 @@ object LauncherShapes {
         // Launcher glass sits on the wallpaper and must keep redrawing while the screen is idle. Otherwise its
         // backdrop frame goes stale and the body falls back to the dark shape.
         ComposeLiquidGlass.keepAlive(view, true)
+        val started = System.nanoTime()
         val live = Guard.run(tag, false) {
             ComposeLiquidGlass.drawView(
                 view,
@@ -126,6 +130,7 @@ object LauncherShapes {
                 shape = shape
             )
         }
+        GlassPerf.body(System.nanoTime() - started)
         if (!live) state.sheet.drawBody(canvas, rect, radius, shape)
         return live
     }
@@ -346,6 +351,7 @@ internal object FolderGlassShape {
     // back once the home screen settled. Icon tiles had the same problem and solved it with their own frame loop;
     // folder tiles do the same: invalidate each tracked tile and reassert the stock blur switch-off every frame.
     private val tiles = WeakHashMap<View, Boolean>()
+    private val gates = WeakHashMap<View, RepaintGate>()
     private var frameCallback: Choreographer.FrameCallback? = null
     private val measure = PathMeasure()
     private val fitMatrix = Matrix()
@@ -570,12 +576,21 @@ internal object FolderGlassShape {
                     return
                 }
                 var live = false
+                var count = 0
+                val now = SystemClock.uptimeMillis()
                 tiles.keys.toList().forEach { tile ->
                     if (!tile.isAttachedToWindow || !tile.isShown) return@forEach
                     live = true
+                    count++
                     LauncherGlass.disableStockBlur(tile)
-                    tile.invalidate()
+                    // Only a tile that moved, resized or changed transform since its last repaint, or one that is
+                    // due for the heartbeat (see RepaintGate); the others would draw the same glass again.
+                    val due = gates.getOrPut(tile) { RepaintGate() }.due(tile, now)
+                    GlassPerf.repaint(due)
+                    if (due) tile.invalidate()
                 }
+                GlassPerf.folders = count
+                GlassPerf.frame(frameTimeNanos)
                 if (!live) {
                     stopFrameLoop()
                     return
