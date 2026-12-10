@@ -1,9 +1,11 @@
 package com.miko.ghost.xposed.glass
 
+import android.graphics.Matrix
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
+import com.miko.ghost.xposed.hook.HookEnv
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.WeakHashMap
 
@@ -162,4 +164,123 @@ internal object GlassActivity {
         }
         BackdropCapture.captureNow()
     }
+}
+
+// Decides whether a glass tile has to be repainted on this frame of a frame loop.
+//
+// The loops used to invalidate every tile on every vsync. A tile whose place on the screen, size and transform did
+// not change since its last repaint draws exactly the same glass, so it is left alone until the heartbeat. That is
+// every tile at rest, and, while a page is scrolled, the tiles that stay where they are (the dock). A tile that
+// moves, scales or fades is repainted on every frame, as before. With many folders on one page the loops were the
+// largest part of the main-thread work.
+internal class RepaintGate {
+
+    private val matrix = Matrix()
+    private val scratch = FloatArray(9)
+    private val values = FloatArray(9)
+    private var width = 0
+    private var height = 0
+    private var alpha = 0f
+    private var at = 0L
+
+    fun due(view: View, now: Long): Boolean {
+        if (!GlassActivity.enabled) return true
+        matrix.reset()
+        view.transformMatrixToGlobal(matrix)
+        matrix.getValues(scratch)
+        var changed = at == 0L || width != view.width || height != view.height || alpha != view.alpha
+        if (!changed) {
+            for (index in 0 until 9) {
+                if (scratch[index] != values[index]) {
+                    changed = true
+                    break
+                }
+            }
+        }
+        if (!changed && now - at < GlassActivity.REST_INTERVAL_MS) return false
+        scratch.copyInto(values)
+        width = view.width
+        height = view.height
+        alpha = view.alpha
+        at = now
+        return true
+    }
+}
+
+// Frame statistics of the home screen glass, one log line ("GlassPerf") every few seconds while it is in use. They
+// tell a main-thread problem (slow frames with a high draw time) from a GPU one (slow frames with a low draw time).
+// Everything runs on the main thread.
+internal object GlassPerf {
+
+    private const val WINDOW_MS = 3_000L
+    private const val SLOW_FRAME_NANOS = 20_000_000L
+
+    var folders = 0
+
+    private var windowStart = 0L
+    private var lastFrame = 0L
+    private var frames = 0
+    private var slow = 0
+    private var repainted = 0
+    private var skipped = 0
+    private var bodies = 0
+    private var bodyNanos = 0L
+    private var bodyMax = 0L
+    private var iconRuns = 0
+    private var iconNanos = 0L
+    private var iconMax = 0L
+
+    fun frame(frameTimeNanos: Long) {
+        if (frameTimeNanos == lastFrame) return
+        if (lastFrame != 0L && GlassActivity.isActive() && frameTimeNanos - lastFrame < 1_000_000_000L) {
+            frames++
+            if (frameTimeNanos - lastFrame > SLOW_FRAME_NANOS) slow++
+        }
+        lastFrame = frameTimeNanos
+        flush()
+    }
+
+    fun repaint(done: Boolean) {
+        if (done) repainted++ else skipped++
+    }
+
+    fun body(nanos: Long) {
+        bodies++
+        bodyNanos += nanos
+        if (nanos > bodyMax) bodyMax = nanos
+    }
+
+    fun icons(nanos: Long) {
+        iconRuns++
+        iconNanos += nanos
+        if (nanos > iconMax) iconMax = nanos
+    }
+
+    private fun flush() {
+        val now = SystemClock.uptimeMillis()
+        if (windowStart == 0L) windowStart = now
+        val elapsed = now - windowStart
+        if (elapsed < WINDOW_MS) return
+        if (frames > 0 || bodies > 0 || iconRuns > 0) {
+            val fps = frames * 1000f / elapsed
+            HookEnv.log(
+                "GlassPerf: fps=${"%.0f".format(fps)} slow=$slow/$frames folders=$folders repaint=$repainted skipped=$skipped " +
+                    "body=${ms(bodyNanos, bodies)}ms(max ${ms(bodyMax, 1)}) icons=${ms(iconNanos, iconRuns)}ms(max ${ms(iconMax, 1)}) " +
+                    "active=${GlassActivity.isActive()}"
+            )
+        }
+        windowStart = now
+        frames = 0
+        slow = 0
+        repainted = 0
+        skipped = 0
+        bodies = 0
+        bodyNanos = 0L
+        bodyMax = 0L
+        iconRuns = 0
+        iconNanos = 0L
+        iconMax = 0L
+    }
+
+    private fun ms(nanos: Long, count: Int): String = if (count <= 0) "0" else "%.2f".format(nanos / 1_000_000f / count)
 }
