@@ -296,8 +296,10 @@ Home-screen icon glass, from XOS's own dormant classes in `classes3.dex` (`com/t
   `GlassToggle.LAUNCHER_ICONS` -> pref `launcher_icons`, level `GlassLevel.ICON_TINT` -> `launcher_icons_tint`,
   surface `GlassSurface.ICONS`). The toggle is on by default like the other launcher pages; the tint defaults to 0 and,
   when raised, writes a translucent white wash (`0.35 * level`, the same scale as the dock/folder tint) as the
-  `IconGlassView` background, which the outline path clips to the icon tile. Style/blur sliders are not exposed because
-  the blur radius is XOS's own (`DockBlurPrefs.folderRadius`, i.e. the stock folder blur percentage).
+  `IconGlassView` background, which the outline path clips to the icon tile. XOS only supplies the tile path now: the
+  glass inside it is drawn by the module (`ComposeLiquidGlass.drawView` with the `launcher_icons` surface style), so the
+  page shows the same glass sliders as a folder tile (blur, refraction, reflection, rim, shadow), stored per surface as
+  `launcher_icons_<param>`.
 - Not verified on a device: whether the launcher's union blur applies to a `CellLayout` child added this late, and
   whether the blurred sample includes the icons above the tile. Log: `LauncherIcons icons: hooking CellLayout.onLayout`
   and, from the module's own hooks, whether `LauncherIcons: 1 hooks` shows up in the hook report.

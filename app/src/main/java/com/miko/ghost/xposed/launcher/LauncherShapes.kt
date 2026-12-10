@@ -687,8 +687,27 @@ internal class GlassSheet {
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
     }
     private val light = FloatArray(2)
+
+    // Rim geometry: the outline cut into open arcs with a break at the top-right and bottom-left corner.
+    private val measure = PathMeasure()
+    private val point = FloatArray(2)
+    private val rimSegs = Array(3) { Path() }
+    private var rimSegCount = 0
+    private var sampleX = FloatArray(0)
+    private var sampleY = FloatArray(0)
+    private var builtSegWidth = -1f
+    private var builtSegHeight = -1f
+    private var builtSegRadius = -1f
+    private var builtSegShaped = false
+
+    // One cached vertical shade per shadow layer (ambient, contact).
+    private val shadowShades = arrayOfNulls<Shader>(2)
+    private val shadowShadeHeight = FloatArray(2) { -1f }
+    private val shadowShadeSpread = FloatArray(2) { -1f }
+    private val shadowShadeDy = FloatArray(2) { -1f }
 
     private var bodyShade: Shader? = null
     private var bodyHeight = -1f
@@ -779,7 +798,7 @@ internal class GlassSheet {
         val count = canvas.save()
         try {
             canvas.translate(rect.left, rect.top)
-            drawShadow(canvas, density, style, alpha, if (thin) minSide * THIN_SHADOW_FRACTION else null)
+            drawShadow(canvas, density, style, alpha, height, if (thin) minSide * THIN_SHADOW_FRACTION else null)
             canvas.clipPath(outline)
             if (style.reflection > 0f) {
                 fill.shader = sheen
@@ -789,7 +808,7 @@ internal class GlassSheet {
                 canvas.drawRect(0f, 0f, width, height, fill)
                 fill.shader = null
             }
-            if (style.rim > 0f) drawRim(canvas, density)
+            if (style.rim > 0f) drawRim(canvas, density, width, height, radius, shape != null)
             if (!thin) {
                 line.alpha = 255
                 line.shader = depth
@@ -806,45 +825,184 @@ internal class GlassSheet {
     // stroked centred on the path and clipped to the shape, so only the inner half is visible and the line never
     // spills outside the tile. The gradient runs along the light vector, so the lit corner is the brightest point
     // and the opposite corner keeps a faint bounce light instead of going fully dark.
-    private fun drawRim(canvas: Canvas, density: Float) {
+    //
+    // The outline is not one closed ring: it is cut into open arcs with a small break at the top-right and
+    // bottom-left corner, so the rim reads as two separate highlights instead of a connected border.
+    private fun drawRim(canvas: Canvas, density: Float, width: Float, height: Float, radius: Float, shaped: Boolean) {
+        buildRimSegments(width, height, radius, shaped)
+        val split = rimSegCount > 0
         rim.shader = rimGlow
         rim.strokeWidth = 2f * RIM_GLOW_DP * density
-        canvas.drawPath(outline, rim)
+        if (split) for (i in 0 until rimSegCount) canvas.drawPath(rimSegs[i], rim) else canvas.drawPath(outline, rim)
         rim.shader = rimLine
         rim.strokeWidth = 2f * RIM_DP * density
-        canvas.drawPath(outline, rim)
+        if (split) for (i in 0 until rimSegCount) canvas.drawPath(rimSegs[i], rim) else canvas.drawPath(outline, rim)
         rim.shader = null
+    }
+
+    // Cuts the outline where it passes the top-right and bottom-left corner. Those two points are found on the
+    // sampled outline itself (the sample that reaches furthest along each diagonal), so this needs no corner
+    // radius and works for the folder clip path as well as for a rounded rect. The result is cached per geometry.
+    private fun buildRimSegments(width: Float, height: Float, radius: Float, shaped: Boolean) {
+        if (builtSegWidth == width && builtSegHeight == height && builtSegRadius == radius && builtSegShaped == shaped) return
+        builtSegWidth = width
+        builtSegHeight = height
+        builtSegRadius = radius
+        builtSegShaped = shaped
+        rimSegCount = 0
+        rimSegs.forEach { it.rewind() }
+        val reach = min(width, height) * RIM_GAP_FRACTION
+        if (reach < 1f) return
+        measure.setPath(outline, true)
+        val length = measure.length
+        if (length < 16f) return
+        val count = (length / RIM_SAMPLE_STEP).toInt().coerceIn(RIM_MIN_SAMPLES, RIM_MAX_SAMPLES)
+        if (sampleX.size < count) {
+            sampleX = FloatArray(count)
+            sampleY = FloatArray(count)
+        }
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        for (i in 0 until count) {
+            if (!measure.getPosTan(length * i / count, point, null)) return
+            sampleX[i] = point[0]
+            sampleY[i] = point[1]
+            minX = min(minX, point[0])
+            maxX = max(maxX, point[0])
+            minY = min(minY, point[1])
+            maxY = max(maxY, point[1])
+        }
+        val centerX = (minX + maxX) / 2f
+        val centerY = (minY + maxY) / 2f
+        var topRight = -1
+        var bottomLeft = -1
+        var bestTopRight = -Float.MAX_VALUE
+        var bestBottomLeft = -Float.MAX_VALUE
+        for (i in 0 until count) {
+            val x = sampleX[i]
+            val y = sampleY[i]
+            if (x > centerX && y < centerY && x - y > bestTopRight) {
+                bestTopRight = x - y
+                topRight = i
+            }
+            if (x < centerX && y > centerY && y - x > bestBottomLeft) {
+                bestBottomLeft = y - x
+                bottomLeft = i
+            }
+        }
+        if (topRight < 0 || bottomLeft < 0) return
+        val reachSq = reach * reach
+
+        fun inGap(i: Int): Boolean {
+            val dx = sampleX[i] - sampleX[topRight]
+            val dy = sampleY[i] - sampleY[topRight]
+            if (dx * dx + dy * dy <= reachSq) return true
+            val ex = sampleX[i] - sampleX[bottomLeft]
+            val ey = sampleY[i] - sampleY[bottomLeft]
+            return ex * ex + ey * ey <= reachSq
+        }
+
+        var start = -1
+        for (i in 0 until count) {
+            if (!inGap(i)) {
+                start = i
+                break
+            }
+        }
+        if (start < 0) return
+        var target = 0
+        var drawing = false
+        for (k in 0..count) {
+            val i = (start + k) % count
+            if (inGap(i)) {
+                drawing = false
+                continue
+            }
+            if (drawing) {
+                rimSegs[target].lineTo(sampleX[i], sampleY[i])
+            } else {
+                if (target >= rimSegs.size) break
+                rimSegs[target].moveTo(sampleX[i], sampleY[i])
+                rimSegCount = target + 1
+                drawing = true
+            }
+            if (inGap((start + k + 1) % count)) {
+                drawing = false
+                target++
+            }
+        }
     }
 
     // Shadow in two layers, like iOS material: a wide ambient shadow that lifts the shape off the page and a
     // tight contact shadow that keeps the edge from looking detached. Each layer is clipped out of the shape and
     // stacked from thin to thick strokes; the alphas are chosen so the stack adds up to the wanted peak right at
-    // the edge and decays smoothly outward.
-    private fun drawShadow(canvas: Canvas, density: Float, style: LiquidGlassStyle, alpha: Float, maxSpread: Float? = null) {
+    // the edge and decays smoothly outward. The strokes fade out toward the top of the shape, so the shadow
+    // sits under the bottom edge only and never shows as a dark ring around the sides.
+    private fun drawShadow(
+        canvas: Canvas,
+        density: Float,
+        style: LiquidGlassStyle,
+        alpha: Float,
+        height: Float,
+        maxSpread: Float? = null
+    ) {
         if (style.shadow <= 0f) return
         val cap = maxSpread ?: Float.MAX_VALUE
         val count = canvas.save()
         canvas.clipOutPath(outline)
-        drawShadowLayer(canvas, min(SHADOW_AMBIENT_DP * density, cap), SHADOW_AMBIENT_DY_DP * density, SHADOW_AMBIENT_ALPHA * style.shadow * alpha)
-        drawShadowLayer(canvas, min(SHADOW_CONTACT_DP * density, cap), SHADOW_CONTACT_DY_DP * density, SHADOW_CONTACT_ALPHA * style.shadow * alpha)
+        drawShadowLayer(
+            canvas, 0, height, min(SHADOW_AMBIENT_DP * density, cap), SHADOW_AMBIENT_DY_DP * density,
+            SHADOW_AMBIENT_ALPHA * style.shadow * alpha
+        )
+        drawShadowLayer(
+            canvas, 1, height, min(SHADOW_CONTACT_DP * density, cap), SHADOW_CONTACT_DY_DP * density,
+            SHADOW_CONTACT_ALPHA * style.shadow * alpha
+        )
         canvas.restoreToCount(count)
     }
 
-    private fun drawShadowLayer(canvas: Canvas, spread: Float, dy: Float, peak: Float) {
+    private fun drawShadowLayer(canvas: Canvas, slot: Int, height: Float, spread: Float, dy: Float, peak: Float) {
         val strength = peak.coerceIn(0f, 1f)
         if (strength <= 0f || spread <= 0f) return
         val count = canvas.save()
         canvas.translate(0f, dy)
-        line.shader = null
-        line.color = Color.BLACK
-        // One stroke of every step must not add up past `peak` at the edge.
+        line.shader = shadowShade(slot, height, spread, dy)
+        // One stroke of every step must not add up past `peak` at the edge. Paint alpha scales the shader too.
         val stepAlpha = 1f - (1f - strength).pow(1f / SHADOW_STEPS)
         line.alpha = (stepAlpha * 255f).toInt().coerceIn(1, 255)
         for (step in SHADOW_STEPS downTo 1) {
             line.strokeWidth = 2f * spread * step / SHADOW_STEPS
             canvas.drawPath(outline, line)
         }
+        line.shader = null
         canvas.restoreToCount(count)
+    }
+
+    // Vertical shade that holds the shadow below the shape: transparent down to most of the height, strongest
+    // just under the bottom edge. The canvas is already moved down by dy, so the shape spans dy..height+dy.
+    private fun shadowShade(slot: Int, height: Float, spread: Float, dy: Float): Shader {
+        val cached = shadowShades[slot]
+        if (cached != null && shadowShadeHeight[slot] == height && shadowShadeSpread[slot] == spread &&
+            shadowShadeDy[slot] == dy
+        ) {
+            return cached
+        }
+        val gradient = LinearGradient(
+            0f,
+            height * SHADOW_FADE_TOP + dy,
+            0f,
+            height + dy + spread,
+            intArrayOf(black(0f), black(SHADOW_FADE_EDGE), black(1f)),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        shadowShades[slot] = gradient
+        shadowShadeHeight[slot] = height
+        shadowShadeSpread[slot] = spread
+        shadowShadeDy[slot] = dy
+        return gradient
     }
 
     private fun ensureShaders(width: Float, height: Float, density: Float, style: LiquidGlassStyle, alpha: Float) {
@@ -947,6 +1105,10 @@ internal class GlassSheet {
         const val SHADOW_CONTACT_ALPHA = 0.12f
         const val SHADOW_STEPS = 8
 
+        // The shadow starts at this fraction of the shape height and never shows above it.
+        const val SHADOW_FADE_TOP = 0.72f
+        const val SHADOW_FADE_EDGE = 0.45f
+
         const val SHEEN_ALPHA = 0.14f
         const val SHEEN_SPAN = 0.55f
         const val SHEEN_MAX_DP = 32f
@@ -962,6 +1124,13 @@ internal class GlassSheet {
         const val RIM_MID = 0.20f
         const val RIM_FAR = 0.12f
         const val RIM_GLOW_SCALE = 0.16f
+
+        // Break in the rim at the top-right and bottom-left corner: reach of the gap along the outline, as a
+        // fraction of the short side.
+        const val RIM_GAP_FRACTION = 0.085f
+        const val RIM_SAMPLE_STEP = 1.5f
+        const val RIM_MIN_SAMPLES = 48
+        const val RIM_MAX_SAMPLES = 720
 
         const val DEPTH_DP = 2.5f
         const val DEPTH_ALPHA = 0.16f

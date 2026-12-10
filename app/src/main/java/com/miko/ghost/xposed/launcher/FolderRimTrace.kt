@@ -99,7 +99,8 @@ internal object FolderRimTrace {
                 "rimScale=${n(scaled.rimWidth)} edgeScale=${n(scaled.edgeWidth)} " +
                 "rimBand≈${n(rimBandPx)}px(${dp(rimBandPx, density)}) " +
                 "edgeBand≈${n(edgeBandPx)}px(${dp(edgeBandPx, density)}) " +
-                "edgePass=rim(0.9dp line + 2.2dp glow) shadow=2 layers cap=${dp(minSide * 0.06f, density)}"
+                "edgePass=rim(0.9dp line + 2.2dp glow, gap topRight/bottomLeft) " +
+                "shadow=2 layers, bottom only, cap=${dp(minSide * 0.06f, density)}"
         }
     }
 

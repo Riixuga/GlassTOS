@@ -320,8 +320,9 @@ enum class GlassPage(
         R.string.mod_icons_summary,
         GlassToggle.LAUNCHER_ICONS,
         GlassSurface.ICONS,
-        // The tile blur and its path come from XOS's own IconGlass classes, so there is no glass style here.
-        false,
+        // XOS only supplies the tile path; the glass inside it is drawn by the module, so every style slider
+        // applies here as well (blur, refraction, reflection, rim, shadow).
+        true,
         listOf(GlassLevel.ICON_TINT)
     ),
     LAUNCHER_SEARCH(
