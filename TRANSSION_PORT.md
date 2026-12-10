@@ -366,6 +366,27 @@ Shade / notification lag, without changing how anything looks. Three independent
   `BackdropCapture` (or raise `ACTIVE_WINDOW_MS`); setting `allowsIdleBackoff` to `false` in `ComposeLiquidGlass`
   turns the backoff off completely.
 
+## Folder tiles were never detected (`folders=0`)
+
+The report showed `GlassPerf folders=0` although the page had many folders. Cause, read from
+`launcher-need-hook` (XOS Launcher 17.3.0.505): nothing in that APK calls `FolderIcon.drawBackground`, the
+method the folder glass was hooked on. A home-screen folder tile paints its background as a delegated cell
+drawing: `PreviewBackground.delegateDrawing` calls `CellLayout.addDelegatedCellDrawing(this)`, and
+`CellLayout.onDraw` then calls `PreviewBackground.drawUnderItem(Canvas)` -> (XOS)
+`TrFolderPreviewBackground.drawUnderItem`, which translates the canvas and draws the stock tile.
+
+- `LauncherGlass` now hooks `drawUnderItem(Canvas)` on both `PreviewBackground` and `TrFolderPreviewBackground`.
+  The owner tile is read from `mInvalidateDelegate` / `mInvalidateView`; while the folder glass is on, the stock
+  tile is skipped (only once the tile has resolved its geometry, so a tile with unreadable offsets keeps its
+  stock background instead of going empty). Log: `folder: stock preview background skipped`.
+- The glass body is now drawn from `FolderIcon` / `TrFolderIcon.dispatchDraw` **before** the stock call (the
+  canvas is the tile's own, the space `mPreviewOffsetX/Y` and `mPreviewWidth/Height` are reported in) and the
+  edge pass stays after the preview icons. The body serial in the shape state keeps the two hooked classes from
+  painting one frame twice. `drawBackground` stays hooked for builds that still call it.
+- The tile registers in the folder frame loop again, so at-rest repaints and `GlassPerf folders=` work.
+- Not verified on a device. Check the report for `folder: drawUnderItem hooks=2` at install time and then
+  `folders=` above 0 in `GlassPerf`.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,

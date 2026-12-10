@@ -624,6 +624,10 @@ internal object FolderGlassShape {
         tiles.clear()
     }
 
+    // True once this tile has resolved its geometry. The stock preview background is skipped from that point on, so
+    // a tile whose offsets cannot be read keeps its stock background instead of going empty.
+    fun prepared(view: View): Boolean = states[view]?.valid == true
+
     fun body(view: View, canvas: Canvas): Boolean {
         val state = resolve(view) ?: return false
         if (state.bodyFrame != view.drawingTime) {

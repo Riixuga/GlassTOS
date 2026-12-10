@@ -52,6 +52,8 @@ object LauncherGlass {
     private const val FOLDER = "com.android.launcher3.folder.Folder"
     private const val FOLDER_ICON = "com.android.launcher3.folder.FolderIcon"
     private const val FOLDER_ICON_XOS = "com.android.launcher3.folder.TrFolderIcon"
+    private const val PREVIEW_BACKGROUND = "com.android.launcher3.folder.PreviewBackground"
+    private const val PREVIEW_BACKGROUND_XOS = "com.android.launcher3.folder.TrFolderPreviewBackground"
     private const val OVERLAY_LAYOUT = "com.transsion.launcher3.widgets.view.SmoothRoundWidgetLayout"
     private const val BLUR_HELPER = "com.transsion.launcher3.gaussian.TrUnionGaussianBlurHelper"
     private const val ROOT_VIEW = "com.android.launcher3.LauncherRootView"
@@ -64,6 +66,7 @@ object LauncherGlass {
     private const val TAG_DOCK_BODY = "LauncherGlass.dock.body"
     private const val TAG_DOCK_EDGE = "LauncherGlass.dock.edge"
     private const val TAG_FOLDER_BODY = "LauncherGlass.folder.body"
+    private const val TAG_FOLDER_EDGE = "LauncherGlass.folder.edge"
     private const val TAG_HOTSEAT = "LauncherGlass.hotseat"
     private const val TAG_BLUR = "LauncherGlass.blur"
     private const val TAG_PANEL = "LauncherGlass.panel"
@@ -210,12 +213,41 @@ object LauncherGlass {
 
     // Both classes are hooked when both declare the method: TrFolderIcon overrides it, so hooking only the base
     // class never runs. The per-frame serial in the shape state keeps a super call from painting twice.
+    //
+    // On XOS 17.3 nothing calls FolderIcon.drawBackground: the tile is registered as a delegated cell drawing
+    // (PreviewBackground.delegateDrawing -> CellLayout.addDelegatedCellDrawing) and CellLayout.onDraw paints it
+    // through PreviewBackground.drawUnderItem. That is why the folder count stayed at 0. drawBackground is kept for
+    // builds that still call it, and the under-item pass both skips the stock tile and hands the body to
+    // FolderIcon.dispatchDraw (see installFolderEdge).
     private fun installFolderBackground(): Int {
         val methods = listOfNotNull(HookEnv.findClass(FOLDER_ICON_XOS), HookEnv.findClass(FOLDER_ICON))
             .mapNotNull { it.declaredIn("drawBackground", 1) }
             .distinct()
-        note("folder: drawBackground hooks=${methods.size} classes=${methods.map { it.declaringClass.name }}")
-        return methods.sumOf { hook(it) { chain -> folderBackground(chain) } }
+        val underItem = listOfNotNull(HookEnv.findClass(PREVIEW_BACKGROUND_XOS), HookEnv.findClass(PREVIEW_BACKGROUND))
+            .mapNotNull { it.declaredIn("drawUnderItem", 1) }
+            .distinct()
+        note(
+            "folder: drawBackground hooks=${methods.size} classes=${methods.map { it.declaringClass.name }} " +
+                "drawUnderItem hooks=${underItem.size} classes=${underItem.map { it.declaringClass.name }}"
+        )
+        return methods.sumOf { hook(it) { chain -> folderBackground(chain) } } +
+            underItem.sumOf { hook(it) { chain -> folderUnderItem(chain) } }
+    }
+
+    // The stock preview background is painted by CellLayout before the folder icon itself draws. It is skipped while
+    // the glass owns the tile, so the glass body drawn in dispatchDraw is the only background. `this` is the
+    // PreviewBackground, not the view: the tile is mInvalidateDelegate (AOSP) or mInvalidateView (XOS).
+    private fun folderUnderItem(chain: Chain): Any? {
+        val background = chain.thisObject ?: return chain.proceed()
+        if (!LauncherShapes.active || !GlassConfig.launcherFolder || LauncherShapes.stock) return chain.proceed()
+        val owner = background.field("mInvalidateDelegate") ?: background.field("mInvalidateView")
+        val view = owner as? View ?: return chain.proceed()
+        if (!view.javaClass.name.contains("FolderIcon")) return chain.proceed()
+        // Only once the tile knows its geometry: on the first frame the stock tile is drawn and the body pass paints
+        // over it, which cannot leave an empty tile when the geometry cannot be read.
+        if (!FolderGlassShape.prepared(view)) return chain.proceed()
+        note("folder: stock preview background skipped")
+        return null
     }
 
     private fun folderBackground(chain: Chain): Any? {
@@ -253,16 +285,25 @@ object LauncherGlass {
             }
         }
 
+    // The body is drawn here, before the stock dispatchDraw runs the preview icons, because this is the only folder
+    // entry point the home screen still calls (FolderIcon.drawBackground is dead on XOS 17.3) and the canvas is the
+    // tile's own, which is the space PreviewBackground reports its offsets in. The edge pass stays after the icons.
     private fun installFolderEdge(): Int {
         val methods = listOfNotNull(HookEnv.findClass(FOLDER_ICON_XOS), HookEnv.findClass(FOLDER_ICON))
             .mapNotNull { it.declaredIn("dispatchDraw", 1) }
             .distinct()
         return methods.sumOf {
             hook(it) { chain ->
-                val result = chain.proceed()
                 val view = chain.thisObject as? View
                 val canvas = chain.args.firstOrNull() as? Canvas
-                if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherFolder) FolderGlassShape.edge(view, canvas)
+                if (view == null || canvas == null || !LauncherShapes.active || !GlassConfig.launcherFolder) {
+                    return@hook chain.proceed()
+                }
+                val handled = Guard.run(TAG_FOLDER_BODY, false) { FolderGlassShape.body(view, canvas) }
+                FolderRimTrace.stock(view, handled)
+                if (handled) disableStockBlur(view) else FolderRimTrace.skip(view, "dispatchDraw body not resolved class=${view.javaClass.name}")
+                val result = chain.proceed()
+                Guard.run(TAG_FOLDER_EDGE, Unit) { FolderGlassShape.edge(view, canvas) }
                 result
             }
         }
