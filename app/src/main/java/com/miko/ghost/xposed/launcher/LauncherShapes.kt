@@ -37,6 +37,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 // Replacement shapes for the launcher dock pill and the home-screen folder tiles.
@@ -682,6 +683,11 @@ internal class GlassSheet {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
     }
+    // Separate paint for the rim: the shadow loop below rewrites `line` every pass.
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+    }
     private val light = FloatArray(2)
 
     private var bodyShade: Shader? = null
@@ -689,7 +695,8 @@ internal class GlassSheet {
 
     private var sheen: Shader? = null
     private var glint: Shader? = null
-    private var bevel: Shader? = null
+    private var rimLine: Shader? = null
+    private var rimGlow: Shader? = null
     private var depth: Shader? = null
     private var builtWidth = -1f
     private var builtHeight = -1f
@@ -744,9 +751,9 @@ internal class GlassSheet {
         }
     }
 
-    // Edge pass, meant to run over the icons: shadow outside the shape, then inside it the sheen, the glint,
-    // the far-side depth and the bevel. The light direction comes from the view's own transform (GlassLight),
-    // the same vector the liquid glass shader uses, so the highlights agree with the body.
+    // Edge pass, meant to run over the icons: two-layer shadow outside the shape, then inside it the sheen, the
+    // glint, the rim (crisp line + inner glow) and the far-side depth. The light direction comes from the view's
+    // own transform (GlassLight), the same vector the liquid glass shader uses, so the highlights agree.
     fun drawEdge(
         view: View,
         canvas: Canvas,
@@ -765,8 +772,8 @@ internal class GlassSheet {
         buildOutline(width, height, radius, shape)
         ensureShaders(width, height, density, style, alpha)
 
-        // Folder tiles have no border at all: the glass body is the whole tile. Only its soft contact shadow and
-        // the interior sheen/glint are kept, so nothing draws a ring around a 1x1 tile.
+        // Folder tiles get the same rim and shadow as the rest, just with the shadow capped to the short side so
+        // it stays inside the little space the launcher gives a tile.
         val minSide = min(width, height)
 
         val count = canvas.save()
@@ -782,13 +789,7 @@ internal class GlassSheet {
                 canvas.drawRect(0f, 0f, width, height, fill)
                 fill.shader = null
             }
-            if (style.rim > 0f) {
-                line.alpha = 255
-                line.shader = bevel
-                line.strokeWidth = 2f * BEVEL_DP * density
-                canvas.drawPath(outline, line)
-                line.shader = null
-            }
+            if (style.rim > 0f) drawRim(canvas, density)
             if (!thin) {
                 line.alpha = 255
                 line.shader = depth
@@ -801,17 +802,44 @@ internal class GlassSheet {
         }
     }
 
-    // Soft contact shadow, drawn only outside the shape (clipOut), nudged down a little.
+    // iOS-style rim: one crisp light line on the outline plus a narrow inner glow that falls off fast. Both are
+    // stroked centred on the path and clipped to the shape, so only the inner half is visible and the line never
+    // spills outside the tile. The gradient runs along the light vector, so the lit corner is the brightest point
+    // and the opposite corner keeps a faint bounce light instead of going fully dark.
+    private fun drawRim(canvas: Canvas, density: Float) {
+        rim.shader = rimGlow
+        rim.strokeWidth = 2f * RIM_GLOW_DP * density
+        canvas.drawPath(outline, rim)
+        rim.shader = rimLine
+        rim.strokeWidth = 2f * RIM_DP * density
+        canvas.drawPath(outline, rim)
+        rim.shader = null
+    }
+
+    // Shadow in two layers, like iOS material: a wide ambient shadow that lifts the shape off the page and a
+    // tight contact shadow that keeps the edge from looking detached. Each layer is clipped out of the shape and
+    // stacked from thin to thick strokes; the alphas are chosen so the stack adds up to the wanted peak right at
+    // the edge and decays smoothly outward.
     private fun drawShadow(canvas: Canvas, density: Float, style: LiquidGlassStyle, alpha: Float, maxSpread: Float? = null) {
-        val strength = (SHADOW_ALPHA * style.shadow * alpha).coerceIn(0f, 1f)
-        if (strength <= 0f) return
-        val spread = min(SHADOW_SPREAD_DP * density, maxSpread ?: Float.MAX_VALUE)
+        if (style.shadow <= 0f) return
+        val cap = maxSpread ?: Float.MAX_VALUE
         val count = canvas.save()
         canvas.clipOutPath(outline)
-        canvas.translate(0f, SHADOW_DY_DP * density)
+        drawShadowLayer(canvas, min(SHADOW_AMBIENT_DP * density, cap), SHADOW_AMBIENT_DY_DP * density, SHADOW_AMBIENT_ALPHA * style.shadow * alpha)
+        drawShadowLayer(canvas, min(SHADOW_CONTACT_DP * density, cap), SHADOW_CONTACT_DY_DP * density, SHADOW_CONTACT_ALPHA * style.shadow * alpha)
+        canvas.restoreToCount(count)
+    }
+
+    private fun drawShadowLayer(canvas: Canvas, spread: Float, dy: Float, peak: Float) {
+        val strength = peak.coerceIn(0f, 1f)
+        if (strength <= 0f || spread <= 0f) return
+        val count = canvas.save()
+        canvas.translate(0f, dy)
         line.shader = null
         line.color = Color.BLACK
-        line.alpha = (strength / SHADOW_STEPS * 255f).toInt().coerceIn(1, 255)
+        // One stroke of every step must not add up past `peak` at the edge.
+        val stepAlpha = 1f - (1f - strength).pow(1f / SHADOW_STEPS)
+        line.alpha = (stepAlpha * 255f).toInt().coerceIn(1, 255)
         for (step in SHADOW_STEPS downTo 1) {
             line.strokeWidth = 2f * spread * step / SHADOW_STEPS
             canvas.drawPath(outline, line)
@@ -822,7 +850,7 @@ internal class GlassSheet {
     private fun ensureShaders(width: Float, height: Float, density: Float, style: LiquidGlassStyle, alpha: Float) {
         val lx = light[0]
         val ly = light[1]
-        if (sheen != null && builtWidth == width && builtHeight == height && builtLightX == lx && builtLightY == ly &&
+        if (sheen != null && rimLine != null && builtWidth == width && builtHeight == height && builtLightX == lx && builtLightY == ly &&
             builtDensity == density && builtAlpha == alpha && builtRim == style.rim &&
             builtReflection == style.reflection && builtShadow == style.shadow
         ) {
@@ -864,12 +892,29 @@ internal class GlassSheet {
             null,
             Shader.TileMode.CLAMP
         )
-        bevel = LinearGradient(
+        rimLine = LinearGradient(
             litX,
             litY,
             farX,
             farY,
-            intArrayOf(white(BEVEL_LIT * alpha * style.rim), white(0f), white(BEVEL_FAR * alpha * style.rim)),
+            intArrayOf(
+                white(RIM_LIT * alpha * style.rim),
+                white(RIM_MID * alpha * style.rim),
+                white(RIM_FAR * alpha * style.rim)
+            ),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        rimGlow = LinearGradient(
+            litX,
+            litY,
+            farX,
+            farY,
+            intArrayOf(
+                white(RIM_LIT * RIM_GLOW_SCALE * alpha * style.rim),
+                white(RIM_MID * RIM_GLOW_SCALE * alpha * style.rim),
+                white(RIM_FAR * RIM_GLOW_SCALE * alpha * style.rim)
+            ),
             floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -893,10 +938,14 @@ internal class GlassSheet {
         const val BODY_SHEEN = 0.10f
         const val BODY_FOOT = 0.18f
 
-        const val SHADOW_ALPHA = 0.20f
-        const val SHADOW_SPREAD_DP = 7f
-        const val SHADOW_DY_DP = 2f
-        const val SHADOW_STEPS = 5
+        // Ambient layer: wide, low, mostly downward. Contact layer: narrow, tight to the edge.
+        const val SHADOW_AMBIENT_DP = 11f
+        const val SHADOW_AMBIENT_DY_DP = 2.5f
+        const val SHADOW_AMBIENT_ALPHA = 0.16f
+        const val SHADOW_CONTACT_DP = 2f
+        const val SHADOW_CONTACT_DY_DP = 0.5f
+        const val SHADOW_CONTACT_ALPHA = 0.12f
+        const val SHADOW_STEPS = 8
 
         const val SHEEN_ALPHA = 0.14f
         const val SHEEN_SPAN = 0.55f
@@ -906,14 +955,18 @@ internal class GlassSheet {
         const val GLINT_REACH = 0.8f
         const val GLINT_RADIUS = 0.6f
 
-        const val BEVEL_DP = 1f
-        const val BEVEL_LIT = 0.38f
-        const val BEVEL_FAR = 0.12f
+        // Rim: 0.9dp line, brightest where the light hits, faint on the far side, plus a 2.2dp inner glow.
+        const val RIM_DP = 0.9f
+        const val RIM_GLOW_DP = 2.2f
+        const val RIM_LIT = 0.62f
+        const val RIM_MID = 0.20f
+        const val RIM_FAR = 0.12f
+        const val RIM_GLOW_SCALE = 0.16f
 
         const val DEPTH_DP = 2.5f
         const val DEPTH_ALPHA = 0.16f
 
         // Thin mode (folder tiles) draws no border; only the contact shadow is capped to the tile's short side.
-        const val THIN_SHADOW_FRACTION = 0.03f
+        const val THIN_SHADOW_FRACTION = 0.06f
     }
 }

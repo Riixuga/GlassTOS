@@ -93,7 +93,7 @@ object LiquidGlassShader {
             float shade = clamp(dot(normal, normalize(float2(0.5, 0.85))), 0.0, 1.0);
 
             if (overlay > 0.5) {
-                half highlight = half(clamp(rim * rimBand * (0.18 + 0.5 * light) + reflection * lift * 0.12 * light, 0.0, 1.0));
+                half highlight = half(clamp(rim * rimBand * (0.12 + 0.40 * light) + reflection * lift * 0.12 * light, 0.0, 1.0));
                 half darken = half(clamp(shadow * lift * 0.06 * shade, 0.0, 1.0));
                 return half4(highlight, highlight, highlight, clamp(highlight + darken, 0.0, 1.0));
             }
@@ -109,7 +109,7 @@ object LiquidGlassShader {
             color.rgb = clamp(mix(half3(luma), color.rgb, half(saturation)), 0.0, 1.0);
             color.rgb = mix(color.rgb, half3(dim.rgb), half(dim.a));
 
-            half lit = half(clamp(rim * rimBand * (0.18 + 0.5 * light) + reflection * lift * 0.12 * light, 0.0, 1.0));
+            half lit = half(clamp(rim * rimBand * (0.12 + 0.40 * light) + reflection * lift * 0.12 * light, 0.0, 1.0));
             half dark = half(clamp(shadow * lift * 0.06 * shade, 0.0, 1.0));
             color.rgb += half3(lit);
             color.rgb -= half3(dark * color.a);

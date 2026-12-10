@@ -11,9 +11,15 @@ import android.graphics.Shader
 
 internal object GlassRim {
 
-    private const val STROKE_DP = 1f
-    private const val TOP_ALPHA = 0.2f
-    private const val BOTTOM_ALPHA = 0.06f
+    // iOS-style rim: one crisp light line on the edge plus a narrow inner glow that falls off fast. The line is
+    // brightest at the top (the light comes from above the screen), stays faintly visible at the middle and keeps
+    // a small bounce light at the bottom, so the shape never reads as a dark outline.
+    private const val STROKE_DP = 0.9f
+    private const val GLOW_STROKE_DP = 2.2f
+    private const val GLOW_SCALE = 0.16f
+    private const val TOP_ALPHA = 0.62f
+    private const val MID_ALPHA = 0.20f
+    private const val BOTTOM_ALPHA = 0.12f
     private const val SHEEN_ALPHA = 0.14f
     private const val SHEEN_SPAN = 0.55f
     private const val SHEEN_MAX_DP = 32f
@@ -21,7 +27,10 @@ internal object GlassRim {
     private const val SEAM_ALPHA = 0.04f
     private const val SEAM_RADIUS_DP = 8f
 
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+    }
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val rect = RectF()
@@ -33,7 +42,6 @@ internal object GlassRim {
 
     fun draw(canvas: Canvas, bounds: RectF, radii: FloatArray, density: Float, alpha: Float, sheen: Boolean = true, rim: Float = 1f, reflection: Float = 1f) {
         if (bounds.isEmpty || alpha <= 0f) return
-        val stroke = STROKE_DP * density
         if (sheen && reflection > 0f) {
             path.rewind()
             path.addRoundRect(bounds, radii, Path.Direction.CW)
@@ -49,21 +57,16 @@ internal object GlassRim {
             canvas.drawPath(path, sheenPaint)
         }
         if (rim <= 0f) return
-        path.rewind()
-        rect.set(bounds.left + stroke / 2f, bounds.top + stroke / 2f, bounds.right - stroke / 2f, bounds.bottom - stroke / 2f)
-        val inset = FloatArray(radii.size) { (radii[it] - stroke / 2f).coerceAtLeast(0f) }
-        path.addRoundRect(rect, inset, Path.Direction.CW)
-        strokePaint.strokeWidth = stroke
-        strokePaint.shader = LinearGradient(
-            0f,
-            bounds.top,
-            0f,
-            bounds.bottom,
-            intArrayOf(white(TOP_ALPHA * alpha * rim), Color.TRANSPARENT, white(BOTTOM_ALPHA * alpha * rim)),
-            floatArrayOf(0f, FADE_STOP, 1f),
-            Shader.TileMode.CLAMP
+        val inset = FloatArray(radii.size) { (radii[it] - STROKE_DP * density / 2f).coerceAtLeast(0f) }
+        rect.set(
+            bounds.left + STROKE_DP * density / 2f,
+            bounds.top + STROKE_DP * density / 2f,
+            bounds.right - STROKE_DP * density / 2f,
+            bounds.bottom - STROKE_DP * density / 2f
         )
-        canvas.drawPath(path, strokePaint)
+        path.rewind()
+        path.addRoundRect(rect, inset, Path.Direction.CW)
+        stroke(canvas, bounds, density, alpha, rim, TOP_ALPHA, MID_ALPHA, BOTTOM_ALPHA)
     }
 
     fun drawSegment(canvas: Canvas, bounds: Rect, radii: FloatArray, density: Float, alpha: Float, rim: Float = 1f, reflection: Float = 1f) {
@@ -87,27 +90,56 @@ internal object GlassRim {
             canvas.drawPath(path, sheenPaint)
         }
         if (rim <= 0f) return
-        val stroke = STROKE_DP * density
-        rect.set(bounds.left + stroke / 2f, bounds.top + stroke / 2f, bounds.right - stroke / 2f, bounds.bottom - stroke / 2f)
-        val inset = FloatArray(radii.size) { (radii[it] - stroke / 2f).coerceAtLeast(0f) }
+        val inset = FloatArray(radii.size) { (radii[it] - STROKE_DP * density / 2f).coerceAtLeast(0f) }
+        rect.set(
+            bounds.left + STROKE_DP * density / 2f,
+            bounds.top + STROKE_DP * density / 2f,
+            bounds.right - STROKE_DP * density / 2f,
+            bounds.bottom - STROKE_DP * density / 2f
+        )
         path.rewind()
         path.addRoundRect(rect, inset, Path.Direction.CW)
-        strokePaint.strokeWidth = stroke
-        strokePaint.shader = LinearGradient(
-            0f,
-            bounds.top.toFloat(),
-            0f,
-            bounds.bottom.toFloat(),
-            intArrayOf(
-                white((if (openTop) SEAM_ALPHA else TOP_ALPHA) * alpha * rim),
-                white(SEAM_ALPHA * alpha * rim),
-                white((if (openBottom) SEAM_ALPHA else BOTTOM_ALPHA) * alpha * rim)
-            ),
-            floatArrayOf(0f, FADE_STOP, 1f),
-            Shader.TileMode.CLAMP
+        stroke(
+            canvas,
+            bounds,
+            density,
+            alpha,
+            rim,
+            if (openTop) SEAM_ALPHA else TOP_ALPHA,
+            SEAM_ALPHA,
+            if (openBottom) SEAM_ALPHA else BOTTOM_ALPHA
         )
-        canvas.drawPath(path, strokePaint)
     }
+
+    // Glow first (wide, low alpha), then the crisp line on top of it.
+    private fun stroke(
+        canvas: Canvas,
+        bounds: RectF,
+        density: Float,
+        alpha: Float,
+        rim: Float,
+        top: Float,
+        mid: Float,
+        bottom: Float
+    ) {
+        strokePaint.strokeWidth = GLOW_STROKE_DP * density
+        strokePaint.shader = gradient(bounds, top * GLOW_SCALE * alpha * rim, mid * GLOW_SCALE * alpha * rim, bottom * GLOW_SCALE * alpha * rim)
+        canvas.drawPath(path, strokePaint)
+        strokePaint.strokeWidth = STROKE_DP * density
+        strokePaint.shader = gradient(bounds, top * alpha * rim, mid * alpha * rim, bottom * alpha * rim)
+        canvas.drawPath(path, strokePaint)
+        strokePaint.shader = null
+    }
+
+    private fun gradient(bounds: RectF, top: Float, mid: Float, bottom: Float): Shader = LinearGradient(
+        0f,
+        bounds.top,
+        0f,
+        bounds.bottom,
+        intArrayOf(white(top), white(mid), white(bottom)),
+        floatArrayOf(0f, FADE_STOP, 1f),
+        Shader.TileMode.CLAMP
+    )
 
     private fun white(alpha: Float): Int = Color.argb((alpha.coerceIn(0f, 1f) * 255).toInt(), 255, 255, 255)
 }

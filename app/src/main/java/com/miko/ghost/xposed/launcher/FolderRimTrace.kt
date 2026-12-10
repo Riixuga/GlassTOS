@@ -18,7 +18,8 @@ import kotlin.math.roundToInt
 //   2. LiquidGlassShader edge band: min(side) * 0.18 capped at 40px, the wide bright wash near the edge. It is
 //      derived from the tile size, so on a 61dp tile it covers most of the face and reads as a thick border.
 //      Folders narrow it through style.edgeWidth (see LauncherShapes.folderEdgeScale).
-//   3. GlassSheet.drawEdge        : bevel/depth strokes (skipped for folders, thin = true) and the contact shadow.
+//   3. GlassSheet.drawEdge        : the crisp rim line + inner glow, the depth stroke (skipped for folders,
+//      thin = true) and the two-layer shadow.
 //
 // Each line is logged once per view and per geometry, so a 1x1 tile and a 2x2 tile both report their own values,
 // and a tile logs again when it is resized (folder open/close, grid change).
@@ -98,7 +99,7 @@ internal object FolderRimTrace {
                 "rimScale=${n(scaled.rimWidth)} edgeScale=${n(scaled.edgeWidth)} " +
                 "rimBand≈${n(rimBandPx)}px(${dp(rimBandPx, density)}) " +
                 "edgeBand≈${n(edgeBandPx)}px(${dp(edgeBandPx, density)}) " +
-                "edgePass=thin(bevel/depth off) contactShadow=${dp(minSide * 0.03f, density)}"
+                "edgePass=rim(0.9dp line + 2.2dp glow) shadow=2 layers cap=${dp(minSide * 0.06f, density)}"
         }
     }
 
