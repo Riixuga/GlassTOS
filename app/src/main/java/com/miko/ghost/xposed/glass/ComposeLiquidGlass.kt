@@ -143,7 +143,12 @@ object ComposeLiquidGlass : BackdropClient {
     private var displayRefreshRate = DEFAULT_REFRESH_RATE
 
     override val refreshRate: Float
-        get() = if (launcherCovered) 1f else if (ambientCapture) minOf(AMBIENT_REFRESH_RATE, displayRefreshRate) else displayRefreshRate
+        get() {
+            if (launcherCovered) return 1f
+            val rate = if (ambientCapture) minOf(AMBIENT_REFRESH_RATE, displayRefreshRate) else displayRefreshRate
+            // The launcher at rest: each capture invalidates every glass view, so a slower capture is a slower redraw.
+            return if (excludeOwnWindows && !GlassActivity.isActive()) minOf(rate, GlassActivity.REST_FPS) else rate
+        }
 
     val isAvailable: Boolean
         get() = BackdropCapture.isAvailable && localToScreen != null
@@ -276,8 +281,9 @@ object ComposeLiquidGlass : BackdropClient {
         val root = ghostRoot ?: view.rootView
         val now = SystemClock.uptimeMillis()
 
+        var created = false
         val surface = synchronized(surfaces) {
-            surfaces.getOrPut(view) { GlassSurface() }.also {
+            surfaces.getOrPut(view) { created = true; GlassSurface() }.also {
                 if (captureBounds != null && ghostRoot == null) {
                     it.rect.set(
                         viewLocation[0] + captureBounds.left,
@@ -304,6 +310,8 @@ object ComposeLiquidGlass : BackdropClient {
             }
         }
         views[view] = now
+        // A new glass surface has to be drawn promptly, whatever the rest state of the launcher is.
+        if (created && excludeOwnWindows) GlassActivity.poke()
 
         refreshExcludedLayers()
         if (!registered) {
@@ -753,7 +761,10 @@ object ComposeLiquidGlass : BackdropClient {
                 GateVerdict.Accept -> {
                     val wasCovered = launcherCovered
                     launcherCovered = false
-                    if (wasCovered) BackdropCapture.captureNow()
+                    if (wasCovered) {
+                        BackdropCapture.captureNow()
+                        if (excludeOwnWindows) GlassActivity.poke()
+                    }
                     // Freezing the previous frame is what keeps a root transition from sampling a capture buffer that
                     // has since been overwritten, but doing it every frame (a hardware bitmap copy) is expensive. A copy
                     // no older than FREEZE_INTERVAL_MS is safe: the shade can only appear after the launcher loses focus,
@@ -768,6 +779,7 @@ object ComposeLiquidGlass : BackdropClient {
                 }
             }
         }
+        GlassActivity.covered = launcherCovered
         if (!rejected) {
             frameCount++
             frameState?.call("setIntValue", frameCount)
@@ -826,10 +838,12 @@ object ComposeLiquidGlass : BackdropClient {
             }
         }
         if (movedViews.isNotEmpty()) {
+            if (excludeOwnWindows) GlassActivity.poke()
             movedViews.forEach { it.invalidate() }
             movedViews.clear()
         }
         if (composeMoved) {
+            if (excludeOwnWindows) GlassActivity.poke()
             frameCount++
             frameState?.call("setIntValue", frameCount)
         }
