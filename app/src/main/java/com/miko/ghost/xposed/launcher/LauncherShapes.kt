@@ -17,6 +17,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.view.Choreographer
+import com.miko.ghost.xposed.glass.GlassActivity
 import android.view.View
 import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.glass.ComposeLiquidGlass
@@ -579,16 +580,30 @@ internal object FolderGlassShape {
                     stopFrameLoop()
                     return
                 }
-                Choreographer.getInstance().postFrameCallback(this)
+                // Every vsync while the launcher is used, a slow tick while it is at rest (see GlassActivity).
+                if (GlassActivity.isActive()) {
+                    Choreographer.getInstance().postFrameCallback(this)
+                } else {
+                    Choreographer.getInstance().postFrameCallbackDelayed(this, GlassActivity.REST_INTERVAL_MS)
+                }
             }
         }
         frameCallback = callback
+        GlassActivity.addWakeListener(wakeFrameLoop)
         Choreographer.getInstance().postFrameCallback(callback)
+    }
+
+    private val wakeFrameLoop = Runnable {
+        frameCallback?.let {
+            Choreographer.getInstance().removeFrameCallback(it)
+            Choreographer.getInstance().postFrameCallback(it)
+        }
     }
 
     private fun stopFrameLoop() {
         frameCallback?.let { Choreographer.getInstance().removeFrameCallback(it) }
         frameCallback = null
+        GlassActivity.removeWakeListener(wakeFrameLoop)
         // The tile only registers again when it draws, which is exactly when the loop has to run again (the folder
         // glass was switched off and back on, or the tile is reused by another page).
         tiles.clear()
