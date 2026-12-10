@@ -1,10 +1,14 @@
 package com.miko.ghost.xposed.launcher
 
 import android.content.pm.ApplicationInfo
+import android.view.MotionEvent
 import com.miko.ghost.xposed.glass.ComposeLiquidGlass
+import com.miko.ghost.xposed.glass.GlassActivity
 import com.miko.ghost.xposed.hook.HookEnv
+import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.prefs.ModulePrefs
 import com.miko.ghost.xposed.systemui.ButtonGlass
+import com.miko.ghost.xposed.systemui.CapturePacing
 import com.miko.ghost.xposed.systemui.GlassConfig
 import com.miko.ghost.xposed.systemui.SliderGlass
 import com.miko.ghost.xposed.systemui.SwitchGlass
@@ -33,10 +37,22 @@ object LauncherModule {
         "LauncherIcons" to LauncherIcons::install,
         "LauncherPanels" to LauncherPanels::install,
         "LauncherWidgets" to LauncherWidgets::install,
-        "SurfaceProbe" to SurfaceProbe::install
+        "SurfaceProbe" to SurfaceProbe::install,
+        "InputActivity" to ::installInputActivity
     )
 
     fun claim(): Boolean = started.compareAndSet(false, true)
+
+    // Every touch tells GlassActivity that the home screen is in use (full redraw rate); see GlassActivity. If the hook
+    // cannot be installed the throttling stays off, so the glass can never be left slow by a missing signal.
+    private fun installInputActivity(): Int {
+        val hooks = HookEnv.findClass("android.view.ViewRootImpl").hookAll("enqueueInputEvent") { chain ->
+            if (chain.args.firstOrNull() is MotionEvent) GlassActivity.poke()
+            chain.proceed()
+        }
+        GlassActivity.enabled = hooks > 0
+        return hooks
+    }
 
     fun start(info: ApplicationInfo?) {
         // Live backdrop stays on here: unlike Settings, the launcher is drawn straight over the
@@ -62,6 +78,13 @@ object LauncherModule {
             }
         }
         HookEnv.owner = ""
+        // The launcher captured at the panel rate (90/120 Hz); SystemUI has always been held to the Full-rate cap and
+        // the performance / battery saver / thermal settings by this. Same pacing here.
+        try {
+            CapturePacing.start(::refresh)
+        } catch (throwable: Throwable) {
+            HookEnv.log("Launcher pacing failed", throwable)
+        }
     }
 
     private fun refresh() {
