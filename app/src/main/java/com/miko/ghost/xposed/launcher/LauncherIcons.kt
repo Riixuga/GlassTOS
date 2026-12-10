@@ -12,8 +12,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.TextView
+import android.os.SystemClock
 import android.view.Choreographer
 import com.miko.ghost.xposed.glass.GlassActivity
+import com.miko.ghost.xposed.glass.GlassPerf
+import com.miko.ghost.xposed.glass.RepaintGate
 import com.miko.ghost.xposed.glass.ComposeLiquidGlass
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
@@ -799,9 +802,15 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
                     stopFrameLoop()
                     return
                 }
-                // Only invalidate: the page's onPreDraw listener rebuilds the per-icon path before the draw pass.
-                glassOf(page)?.invalidate()
-                page.invalidate()
+                // Only invalidate: the page's onPreDraw listener rebuilds the per-icon path before the draw pass. A page
+                // that has not moved, resized or changed transform since its last repaint is left until the heartbeat.
+                val due = gate.due(page, SystemClock.uptimeMillis())
+                GlassPerf.repaint(due)
+                if (due) {
+                    glassOf(page)?.invalidate()
+                    page.invalidate()
+                }
+                GlassPerf.frame(frameTimeNanos)
                 // Every vsync while the launcher is used, a slow tick while it is at rest (see GlassActivity).
                 if (GlassActivity.isActive()) {
                     Choreographer.getInstance().postFrameCallback(this)
@@ -838,8 +847,18 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
     }
 
     private var lastUpdateResult: Any? = null
+    private val gate = RepaintGate()
 
     fun update() {
+        val started = System.nanoTime()
+        try {
+            updateNow()
+        } finally {
+            GlassPerf.icons(System.nanoTime() - started)
+        }
+    }
+
+    private fun updateNow() {
         if (page.width <= 0 || page.height <= 0) return
         // Builds the per-icon paths and the IconGlassView; a changed geometry invalidates the tile itself.
         // The reflective lookups are done once (IconGlassBridge): this runs in every pre-draw, and scanning
