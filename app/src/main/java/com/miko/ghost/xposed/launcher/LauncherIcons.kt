@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.TextView
 import android.view.Choreographer
+import com.miko.ghost.xposed.glass.GlassActivity
 import com.miko.ghost.xposed.glass.ComposeLiquidGlass
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
@@ -721,6 +722,58 @@ private fun note(message: String) {
     if (logged.add(message)) HookEnv.log("LauncherIcons $message")
 }
 
+// IconGlass.update / ensure, resolved once. The instance is cached when XOS exposes one (static method, getInstance(),
+// INSTANCE or instance); a class that has to be constructed keeps getting a fresh instance per call, as before.
+private object IconGlassBridge {
+
+    class Bridge(
+        val update: java.lang.reflect.Method,
+        val ensure: java.lang.reflect.Method?,
+        val isStatic: Boolean,
+        private val fixed: Any?,
+        private val create: java.lang.reflect.Constructor<*>?
+    ) {
+        fun target(): Any? = if (create != null) create.newInstance() else fixed
+    }
+
+    private const val RETRY_MS = 1_000L
+
+    private var bridge: Bridge? = null
+    private var triedAt = 0L
+
+    fun get(): Bridge? {
+        bridge?.let { return it }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (triedAt != 0L && now - triedAt < RETRY_MS) return null
+        triedAt = now
+        val type = HookEnv.findClass(ICON_GLASS) ?: return null
+        val update = type.declaredMethods.firstOrNull { it.name == "update" && it.parameterTypes.size == 1 } ?: return null
+        update.isAccessible = true
+        val isStatic = java.lang.reflect.Modifier.isStatic(update.modifiers)
+        var fixed: Any? = null
+        var create: java.lang.reflect.Constructor<*>? = null
+        if (!isStatic) {
+            fixed = try {
+                type.getDeclaredMethod("getInstance").invoke(null)
+            } catch (_: Throwable) {
+                try {
+                    type.getDeclaredField("INSTANCE").get(null)
+                } catch (_: Throwable) {
+                    try {
+                        type.getDeclaredField("instance").get(null)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            }
+            if (fixed == null) create = type.getDeclaredConstructor()
+        }
+        val ensure = type.declaredMethods.firstOrNull { it.name == "ensure" && it.parameterTypes.size == 1 }
+            ?.also { it.isAccessible = true }
+        return Bridge(update, ensure, isStatic, fixed, create).also { bridge = it }
+    }
+}
+
 private fun glassOf(page: ViewGroup): View? {
     for (index in 0 until page.childCount) {
         val child = page.getChildAt(index)
@@ -749,16 +802,30 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
                 // Only invalidate: the page's onPreDraw listener rebuilds the per-icon path before the draw pass.
                 glassOf(page)?.invalidate()
                 page.invalidate()
-                Choreographer.getInstance().postFrameCallback(this)
+                // Every vsync while the launcher is used, a slow tick while it is at rest (see GlassActivity).
+                if (GlassActivity.isActive()) {
+                    Choreographer.getInstance().postFrameCallback(this)
+                } else {
+                    Choreographer.getInstance().postFrameCallbackDelayed(this, GlassActivity.REST_INTERVAL_MS)
+                }
             }
         }
         frameCallback = cb
+        GlassActivity.addWakeListener(wakeFrameLoop)
         Choreographer.getInstance().postFrameCallback(cb)
+    }
+
+    private val wakeFrameLoop = Runnable {
+        frameCallback?.let {
+            Choreographer.getInstance().removeFrameCallback(it)
+            Choreographer.getInstance().postFrameCallback(it)
+        }
     }
 
     private fun stopFrameLoop() {
         frameCallback?.let { Choreographer.getInstance().removeFrameCallback(it) }
         frameCallback = null
+        GlassActivity.removeWakeListener(wakeFrameLoop)
     }
 
     override fun onPreDraw(): Boolean {
@@ -770,47 +837,29 @@ private class IconTiles(private val page: ViewGroup) : ViewTreeObserver.OnPreDra
         return true
     }
 
+    private var lastUpdateResult: Any? = null
+
     fun update() {
         if (page.width <= 0 || page.height <= 0) return
         // Builds the per-icon paths and the IconGlassView; a changed geometry invalidates the tile itself.
-        val iconGlass = HookEnv.findClass(ICON_GLASS)
-        if (iconGlass == null) {
+        // The reflective lookups are done once (IconGlassBridge): this runs in every pre-draw, and scanning
+        // declaredMethods and building log strings per frame was a cost of its own on the main thread.
+        val bridge = IconGlassBridge.get()
+        if (bridge == null) {
             note("icons: IconGlass missing in update")
         } else {
             try {
-                val m = iconGlass.declaredMethods.firstOrNull { it.name == "update" && it.parameterTypes.size == 1 }
-                    ?: throw NoSuchMethodException("update")
-                m.isAccessible = true
-                val target = if (java.lang.reflect.Modifier.isStatic(m.modifiers)) {
-                    null
-                } else {
-                    // Not a static entry point: try common instance accessors.
-                    try {
-                        iconGlass.getDeclaredMethod("getInstance").invoke(null)
-                    } catch (_: Throwable) {
-                        try {
-                            iconGlass.getDeclaredField("INSTANCE").get(null)
-                        } catch (_: Throwable) {
-                            try {
-                                iconGlass.getDeclaredField("instance").get(null)
-                            } catch (_: Throwable) {
-                                iconGlass.getDeclaredConstructor().newInstance()
-                            }
-                        }
-                    }
+                val r = bridge.update.invoke(bridge.target(), page)
+                if (r != lastUpdateResult) {
+                    lastUpdateResult = r
+                    note("icons: IconGlass.update param=${bridge.update.parameterTypes[0].name} static=${bridge.isStatic} -> $r")
                 }
-                val r = m.invoke(target, page)
-                note("icons: IconGlass.update param=${m.parameterTypes[0].name} static=${java.lang.reflect.Modifier.isStatic(m.modifiers)} -> $r")
             } catch (t: Throwable) {
                 note("icons: IconGlass.update failed: ${t}")
                 HookEnv.log("LauncherIcons update failed", t)
             }
             try {
-                val m = iconGlass.declaredMethods.firstOrNull { it.name == "ensure" && it.parameterTypes.size == 1 }
-                if (m != null) {
-                    m.isAccessible = true
-                    m.invoke(null, page)
-                }
+                bridge.ensure?.invoke(null, page)
             } catch (t: Throwable) {
                 note("icons: IconGlass.ensure failed: ${t}")
             }
