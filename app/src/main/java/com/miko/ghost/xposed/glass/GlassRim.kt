@@ -101,7 +101,7 @@ internal object GlassRim {
         path.addRoundRect(rect, inset, Path.Direction.CW)
         stroke(
             canvas,
-            bounds,
+            rect,
             density,
             alpha,
             rim,
