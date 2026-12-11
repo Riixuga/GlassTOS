@@ -32,8 +32,12 @@ object TranssionGlassOverlay {
     private const val TR_ICON_FRAME = "com.transsion.systemui.qs.tileimpl.TrIconFrame"
     private const val TR_TILE_VIEW = "com.transsion.systemui.qs.tileimpl.TrQSTileView"
     private const val TR_SEEKBAR = "com.transsion.systemui.widget.TrSeekbar"
+    private const val QC_TOGGLE_SEEKBAR = "com.transsion.systemui.widget.QcToggleSeekBar"
     private const val MEDIA_VIEW = "com.android.systemui.controls.media.QuickCenterMediaView"
     private const val QS_ITEM_BG = "com.transsion.systemui.qs.tileimpl.QsItemBgView"
+    private const val PLUGIN_QS_ITEM_VIEW = "com.transsion.systemui.qs.tileimpl.PluginQsItemView"
+    private const val TR_EXTENSION_VOLUME_VIEW = "com.android.systemui.volume.TrExtensionVolumeView"
+    private const val TR_VOLUME_FRAME_LAYOUT_VIEW = "com.android.systemui.volume.TrVolumeFrameLayoutView"
 
     private const val STATE_ACTIVE = 2
     private const val MIN_SIZE = 8f
@@ -53,6 +57,7 @@ object TranssionGlassOverlay {
 
     private val loggedKeys = HashSet<String>()
     private val liveLogged = HashSet<String>()
+    private val loggedShadowCallers = HashSet<String>()
     private val mediaCardLogged = java.util.concurrent.atomic.AtomicBoolean(false)
     private var loggedActiveTile = false
     private var loggedVolume = false
@@ -111,9 +116,50 @@ object TranssionGlassOverlay {
             }
         }
 
+        // Plugin tiles (joy connect, Hr & Sp02 and other IoT/custom tiles) paint their LiquidGlassShadow directly.
+        // Mark the frame as a tile so the shadow hook below draws the glass over it.
+        hooks += HookEnv.findClass(PLUGIN_QS_ITEM_VIEW).hookAll("onDraw") { chain ->
+            around(inTile, chain.thisObject as? View) { chain.proceed() }
+        }
+        // Brightness tile slider uses its own seek bar with a LiquidGlassShadow.
+        hooks += HookEnv.findClass(QC_TOGGLE_SEEKBAR).hookAll("onDraw") { chain ->
+            around(inTile, chain.thisObject as? View) { chain.proceed() }
+        }
+        // Volume panel containers that paint a LiquidGlassShadow.
+        hooks += HookEnv.findClass(TR_EXTENSION_VOLUME_VIEW).hookAll("onDraw") { chain ->
+            inVolume.set(true)
+            volumeDrawn.set(false)
+            liveView.set(chain.thisObject as? View)
+            try {
+                chain.proceed()
+            } finally {
+                inVolume.set(false)
+                volumeDrawn.set(false)
+                liveView.set(null)
+            }
+        }
+        hooks += HookEnv.findClass(TR_VOLUME_FRAME_LAYOUT_VIEW).hookAll("onDraw") { chain ->
+            inVolume.set(true)
+            volumeDrawn.set(false)
+            liveView.set(chain.thisObject as? View)
+            try {
+                chain.proceed()
+            } finally {
+                inVolume.set(false)
+                volumeDrawn.set(false)
+                liveView.set(null)
+            }
+        }
+
         hooks += shadowClass.hookAllAfter("draw") { chain, _ ->
             val key = surfaceKey()
             if (key == null) {
+                val caller = Thread.currentThread().stackTrace.firstOrNull { frame ->
+                    frame.className.contains("systemui") && !frame.className.contains("LiquidGlassShadow")
+                }?.className?.substringAfterLast('.')
+                if (caller != null && loggedShadowCallers.add(caller)) {
+                    HookEnv.log("TranssionGlassOverlay: shadow draw without a QS/media/volume marker from $caller, skipped")
+                }
                 if (!loggedNoSurface) {
                     loggedNoSurface = true
                     HookEnv.log("TranssionGlassOverlay: shadow draw without a QS/media/volume marker, skipped")
@@ -129,10 +175,16 @@ object TranssionGlassOverlay {
                 drawShadow(chain.thisObject, canvas, key)
             }
         }
+        val pluginItemBgClass = HookEnv.findClass(PLUGIN_QS_ITEM_VIEW)
+        val qcToggleClass = HookEnv.findClass(QC_TOGGLE_SEEKBAR)
+        val extVolumeClass = HookEnv.findClass(TR_EXTENSION_VOLUME_VIEW)
+        val volumeFrameClass = HookEnv.findClass(TR_VOLUME_FRAME_LAYOUT_VIEW)
         HookEnv.log(
             "TranssionGlassOverlay: hooks=$hooks shadow=${shadowClass != null} " +
                 "iconFrame=${iconFrameClass != null} tileView=${tileViewClass != null} " +
-                "seekbar=${seekbarClass != null} media=${mediaClass != null} itemBg=${itemBgClass != null} " +
+                "seekbar=${seekbarClass != null} qcToggle=${qcToggleClass != null} " +
+                "pluginItem=${pluginItemBgClass != null} extVolume=${extVolumeClass != null} " +
+                "volumeFrame=${volumeFrameClass != null} media=${mediaClass != null} itemBg=${itemBgClass != null} " +
                 "tilesActive=${GlassConfig.tilesActive} volumeActive=${GlassConfig.volumeActive} mediaActive=${GlassConfig.mediaActive}"
         )
         return hooks
