@@ -495,7 +495,7 @@ object GlassConfig {
         keyboardAccentTint = percent(PrefKeys.KEYBOARD_ACCENT_TINT, PrefKeys.DEFAULT_KEYBOARD_ACCENT_TINT)
 
         // Removed menu entries: keep their effects disabled.
-        tiles = false
+        // QS tiles and the volume slider are still wired through TranssionGlassOverlay, so honor their toggles.
         footer = false
         brightness = false
         statusBarChips = false
@@ -505,7 +505,6 @@ object GlassConfig {
         bouncer = false
         unlockRipple = false
         chargingRipple = false
-        volume = false
         volumePanel = false
         dialogs = false
         powerMenu = false
