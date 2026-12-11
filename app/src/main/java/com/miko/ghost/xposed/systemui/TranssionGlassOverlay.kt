@@ -8,14 +8,17 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.SystemClock
 import android.view.View
 import com.miko.ghost.data.source.PrefKeys
+import com.miko.ghost.xposed.glass.ComposeLiquidGlass
 import com.miko.ghost.xposed.glass.LiquidGlassStyle
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
+import com.miko.ghost.xposed.hook.setField
 import io.github.libxposed.api.XposedInterface.Chain
 
 /**
@@ -34,11 +37,14 @@ object TranssionGlassOverlay {
 
     private const val STATE_ACTIVE = 2
     private const val MIN_SIZE = 8f
+    private const val MEDIA_HANDLED_MS = 120L
 
     private val inTile = ThreadLocal<Boolean>()
     private val inVolume = ThreadLocal<Boolean>()
-    private val inMedia = ThreadLocal<Boolean>()
     private val volumeDrawn = ThreadLocal<Boolean>()
+    // The view whose onDraw is running. ComposeLiquidGlass needs it to find the screen position of the surface and
+    // to reach the backdrop capture, which is what turns the flat body below into real blur and refraction.
+    private val liveView = ThreadLocal<View?>()
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
@@ -46,9 +52,10 @@ object TranssionGlassOverlay {
     private val volumeRect = RectF()
 
     private val loggedKeys = HashSet<String>()
+    private val liveLogged = HashSet<String>()
+    private val mediaCardLogged = java.util.concurrent.atomic.AtomicBoolean(false)
     private var loggedActiveTile = false
     private var loggedVolume = false
-    private var loggedMedia = false
     private var loggedNoSurface = false
 
     fun install(): Int {
@@ -59,7 +66,9 @@ object TranssionGlassOverlay {
         val seekbarClass = HookEnv.findClass(TR_SEEKBAR)
         val mediaClass = HookEnv.findClass(MEDIA_VIEW)
         val itemBgClass = HookEnv.findClass(QS_ITEM_BG)
-        hooks += iconFrameClass.hookAll("onDraw") { chain -> around(inTile) { chain.proceed() } }
+        hooks += iconFrameClass.hookAll("onDraw") { chain ->
+            around(inTile, chain.thisObject as? View) { chain.proceed() }
+        }
         hooks += HookEnv.findClass(TR_ICON_FRAME).hookAllAfter("onDraw") { chain, _ ->
             if (!GlassConfig.tilesActive) return@hookAllAfter
             val view = chain.thisObject as? View ?: return@hookAllAfter
@@ -71,13 +80,16 @@ object TranssionGlassOverlay {
                     HookEnv.log("TranssionGlassOverlay: active tile draw ${view.width}x${view.height}")
                 }
                 scratch.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
-                drawSurface(canvas, scratch, minOf(view.width, view.height) / 2f, PrefKeys.TILES)
+                withView(view) { drawSurface(canvas, scratch, minOf(view.width, view.height) / 2f, PrefKeys.TILES) }
             }
         }
-        hooks += HookEnv.findClass(TR_TILE_VIEW).hookAll("onDraw") { chain -> around(inTile) { chain.proceed() } }
+        hooks += HookEnv.findClass(TR_TILE_VIEW).hookAll("onDraw") { chain ->
+            around(inTile, chain.thisObject as? View) { chain.proceed() }
+        }
         hooks += HookEnv.findClass(TR_SEEKBAR).hookAll("onDraw") { chain ->
             inVolume.set(true)
             volumeDrawn.set(false)
+            liveView.set(chain.thisObject as? View)
             try {
                 val result = chain.proceed()
                 if (GlassConfig.volumeActive && volumeDrawn.get() != true) {
@@ -87,10 +99,16 @@ object TranssionGlassOverlay {
             } finally {
                 inVolume.set(false)
                 volumeDrawn.set(false)
+                liveView.set(null)
             }
         }
         hooks += itemBgClass.hookAll("onDraw") { chain ->
-            if (mediaClass?.isInstance(chain.thisObject) == true) around(inMedia) { chain.proceed() } else chain.proceed()
+            val view = chain.thisObject as? View
+            if (mediaClass?.isInstance(chain.thisObject) != true || view == null) {
+                chain.proceed()
+            } else {
+                drawMediaCard(chain, view)
+            }
         }
 
         hooks += shadowClass.hookAllAfter("draw") { chain, _ ->
@@ -122,26 +140,71 @@ object TranssionGlassOverlay {
 
     fun refresh() = Unit
 
-    private inline fun around(flag: ThreadLocal<Boolean>, block: () -> Any?): Any? {
+    // MediaGlass also paints a glass pane over the whole media container. While the card itself is glassed here,
+    // that pane only added a second, oversized rim over the card and its neighbours.
+    fun mediaCardHandled(): Boolean = SystemClock.uptimeMillis() - mediaCardAt < MEDIA_HANDLED_MS
+
+    private var mediaCardAt = 0L
+
+    private inline fun around(flag: ThreadLocal<Boolean>, view: View?, block: () -> Any?): Any? {
+        val previous = liveView.get()
         flag.set(true)
+        liveView.set(view)
         return try {
             block()
         } finally {
             flag.set(false)
+            liveView.set(previous)
         }
     }
 
+    private inline fun withView(view: View, block: () -> Unit) {
+        val previous = liveView.get()
+        liveView.set(view)
+        try {
+            block()
+        } finally {
+            liveView.set(previous)
+        }
+    }
+
+    // The media card skips the stock shadow (see drawMediaCard), so the media marker is no longer needed here.
     private fun surfaceKey(): String? = when {
         inVolume.get() == true -> PrefKeys.VOLUME
-        inMedia.get() == true -> {
-            if (!loggedMedia) {
-                loggedMedia = true
-                HookEnv.log("TranssionGlassOverlay: media draw marker reached")
-            }
-            PrefKeys.MEDIA
-        }
         inTile.get() == true -> PrefKeys.TILES
         else -> null
+    }
+
+    // The card's own glass is drawn here instead of through the shadow, so the stock shadow is skipped and the
+    // glass covers exactly the card. The children (artwork, title, buttons) still draw on top of it.
+    private fun drawMediaCard(chain: Chain, view: View): Any? {
+        val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
+        if (!GlassConfig.mediaActive) {
+            view.setField("mShouldDrawLiquidFrame", true)
+            return chain.proceed()
+        }
+        view.setField("mShouldDrawLiquidFrame", false)
+        val result = chain.proceed()
+        Guard.run("TranssionGlassOverlay.media_card", Unit) {
+            val width = view.width
+            val height = view.height
+            if (width < MIN_SIZE || height < MIN_SIZE) return@run
+            mediaCardAt = SystemClock.uptimeMillis()
+            val corner = view.field("mLiquidGlassShadow")?.field("cornerRadius") as? Float ?: 0f
+            val density = Resources.getSystem().displayMetrics.density
+            val radius = if (corner > 1f) corner else 28f * density
+            if (mediaCardLogged.compareAndSet(false, true)) {
+                HookEnv.log(
+                    "TranssionGlassOverlay: media card draw ${width}x${height} " +
+                        "radius=${radius.toInt()} stockShadow=off"
+                )
+            }
+            withView(view) {
+                scratch.set(0f, 0f, width.toFloat(), height.toFloat())
+                drawSurface(canvas, scratch, radius, PrefKeys.MEDIA)
+            }
+        }
+        return result
     }
 
     private fun active(key: String): Boolean = when (key) {
@@ -192,6 +255,10 @@ object TranssionGlassOverlay {
         val width = rect.width()
         val height = rect.height()
         if (width < MIN_SIZE || height < MIN_SIZE) return
+        // Real glass first: ComposeLiquidGlass samples the live backdrop, so the surface gets blur and refraction
+        // instead of only the flat body and the rim drawn below. It returns false until the first capture frame
+        // exists (and whenever the capture is unavailable), and then the flat body is the fallback.
+        if (drawLive(canvas, rect, radius, key)) return
         val style = GlassConfig.surface(key).style
         val density = Resources.getSystem().displayMetrics.density
         val r = radius.coerceIn(0f, minOf(width, height) / 2f)
@@ -211,6 +278,36 @@ object TranssionGlassOverlay {
             paint.style = Paint.Style.FILL
             canvas.restoreToCount(save)
         }
+    }
+
+    private fun drawLive(canvas: Canvas, rect: RectF, radius: Float, key: String): Boolean {
+        val view = liveView.get() ?: return false
+        if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return false
+        val surface = GlassConfig.surface(key)
+        val half = minOf(rect.width(), rect.height()) / 2f
+        val r = radius.coerceIn(0f, half)
+        val drawn = Guard.run("TranssionGlassOverlay.live", false) {
+            ComposeLiquidGlass.drawView(
+                view,
+                canvas,
+                rect.left,
+                rect.top,
+                rect.width(),
+                rect.height(),
+                FloatArray(8) { r },
+                surface.blurRadiusPx,
+                Color.TRANSPARENT,
+                surface.style
+            )
+        }
+        if (liveLogged.add(key)) {
+            HookEnv.log(
+                "TranssionGlassOverlay: live glass key=$key drawn=$drawn " +
+                    "rect=${rect.left.toInt()},${rect.top.toInt()} ${rect.width().toInt()}x${rect.height().toInt()} " +
+                    "radius=${r.toInt()}"
+            )
+        }
+        return drawn
     }
 
     private fun body(canvas: Canvas, style: LiquidGlassStyle, width: Float, height: Float) {

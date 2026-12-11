@@ -236,6 +236,9 @@ object MediaGlass {
         // after bindPlayer) is swapped here on every frame, not only once per bind.
         keepStockMediaBackground(view)
         val radius = view.extra(MEDIA_OVERLAY_FIELD) as? Float ?: return
+        // The QS media card is glassed on the card itself (TranssionGlassOverlay). This container pane is larger
+        // than the card, so both together read as a second, thick rim over the card and its neighbours.
+        if (TranssionGlassOverlay.mediaCardHandled()) return
         Guard.run("MediaGlass.media_overlay", Unit) {
             ComposeLiquidGlass.drawView(
                 view,
