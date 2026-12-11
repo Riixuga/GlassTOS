@@ -1,7 +1,7 @@
 package com.miko.ghost.xposed.systemui
 
-import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -30,13 +30,13 @@ object QsTileGlass {
     private const val TILE_DEFAULTS = "${SystemUiModule.PACKAGE}.qs.panels.ui.compose.infinitegrid.TileDefaults"
     private const val TILE_KT = "${SystemUiModule.PACKAGE}.qs.panels.ui.compose.infinitegrid.TileKt"
     private const val TR_ICON_FRAME = "com.transsion.systemui.qs.tileimpl.TrIconFrame"
+    private const val TR_TILE_VIEW = "com.transsion.systemui.qs.tileimpl.TrQSTileView"
     private const val STATE_ACTIVE = 2
     private const val RGB_MASK = 0x00FFFFFF
-    private const val OPAQUE = 255
-    private const val RADII = 8
     private const val EXPANDABLE_CONTROLLER_KT = "com.android.compose.animation.ExpandableControllerKt"
 
     private val tileModifierToOriginal = WeakHashMap<Any, Any>()
+    private val frameFills = WeakHashMap<View, GradientDrawable>()
     private val recomposeScopes = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     private val mainHandler = Handler(Looper.getMainLooper())
     private val composing = ArrayDeque<ExpandableState>()
@@ -60,15 +60,15 @@ object QsTileGlass {
             captureRecomposeScope(chain.executable as Method, chain.args)
             if (GlassConfig.tilesActive) applyGlassTileAlpha(chain.args.firstOrNull(), result)
         }
-        // Transsion's QS uses view tiles, not the Compose tile path. The round tile background is painted by
-        // TrIconFrame, so draw our glass there and skip the stock liquid-glass frame.
+        // Transsion's QS uses view tiles, not the Compose tile path. Attach the glass underlay to the round
+        // icon frame and skip the stock liquid-glass frame so only our glass is drawn.
+        hooks += HookEnv.findClass(TR_TILE_VIEW).hookAllAfter("handleStateChanged") { chain, _ ->
+            val tile = chain.thisObject as? View ?: return@hookAllAfter
+            val frame = tile.field("mIconFrame") as? View ?: return@hookAllAfter
+            Guard.run("QsTileGlass.attach", Unit) { attachFrame(frame) }
+        }
         hooks += HookEnv.findClass(TR_ICON_FRAME).hookAll("onDraw") { chain ->
             if (!GlassConfig.tilesActive) return@hookAll chain.proceed()
-            val view = chain.thisObject as? View ?: return@hookAll chain.proceed()
-            val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAll chain.proceed()
-            Guard.run("QsTileGlass.icon_frame", Unit) {
-                drawViewGlass(view, canvas, view.field("mState") as? Int ?: 1)
-            }
             null
         }
         return hooks
@@ -109,26 +109,29 @@ object QsTileGlass {
         }
     }
 
-    private fun drawViewGlass(view: View, canvas: Canvas, state: Int) {
-        if (view.width <= 0 || view.height <= 0 || !view.isAttachedToWindow) return
-        val active = state == STATE_ACTIVE
-        val tint = if (active) GlassConfig.activeTileTint else GlassConfig.tileTint
-        val base = if (active) Color.WHITE else Color.BLACK
-        val color = ColorUtils.setAlphaComponent(base, (OPAQUE * tint).roundToInt().coerceIn(0, OPAQUE))
-        val radius = minOf(view.width, view.height) / 2f
-        val surface = GlassConfig.surface(PrefKeys.TILES)
-        ComposeLiquidGlass.drawView(
-            view,
-            canvas,
-            0f,
-            0f,
-            view.width.toFloat(),
-            view.height.toFloat(),
-            FloatArray(RADII) { radius },
-            surface.blurRadiusPx,
-            color,
-            surface.style
+    private fun attachFrame(frame: View) {
+        val fill = frameFills.getOrPut(frame) { GradientDrawable() }
+        ViewGlassUnderlay.attach(
+            frame,
+            PrefKeys.TILES,
+            { GlassConfig.tilesActive },
+            {
+                if ((frame.field("mState") as? Int) == STATE_ACTIVE) GlassConfig.activeTileTint
+                else GlassConfig.tileTint
+            },
+            source = { frameFill(frame, fill) },
+            rimOnTop = true
         )
+    }
+
+    private fun frameFill(frame: View, fill: GradientDrawable): GradientDrawable {
+        val active = (frame.field("mState") as? Int) == STATE_ACTIVE
+        fill.setColor(if (active) Color.WHITE else Color.BLACK)
+        val width = frame.width.coerceAtLeast(1)
+        val height = frame.height.coerceAtLeast(1)
+        fill.setSize(width, height)
+        fill.cornerRadius = minOf(width, height) / 2f
+        return fill
     }
 
     private fun drawTileGlass(drawScope: Any, shape: Any, state: ExpandableState) {
