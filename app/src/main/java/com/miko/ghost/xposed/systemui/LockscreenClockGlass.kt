@@ -28,7 +28,6 @@ import com.miko.ghost.xposed.hook.findMethod
 import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.hookConstructorsAfter
-import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -583,7 +582,10 @@ internal object ClockGearSync {
     private const val MAX_LOGS = 40
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var interactor: WeakReference<Any>? = null
+    // Every KeyguardClockInteractor that was created or called. XOS can have more than one (a preview, another
+    // display) and only one of them drives the clock on screen, so the gear is switched on all of them:
+    // switchClockGear does nothing on an interactor that has no clock view.
+    private val interactors = WeakHashMap<Any, Boolean>()
     private var context: Context? = null
     private var observing = false
     private var calling = false
@@ -608,11 +610,11 @@ internal object ClockGearSync {
         // keeping the clock tall that first call may never come after a restart, and the setting observer would have
         // nothing to call when the lockscreen is swiped up.
         var hooks = type.hookConstructorsAfter { chain ->
-            chain.thisObject?.let { interactor = WeakReference(it) }
+            chain.thisObject?.let { remember(it) }
         }
         hooks += type.hookAll("switchClockGear") { chain ->
             val requested = chain.args.firstOrNull()
-            chain.thisObject?.let { interactor = WeakReference(it) }
+            chain.thisObject?.let { remember(it) }
             // Never replace the gear the system asks for: that is the notification, media and ioslock scroll
             // shrink. Only our own call from sync() is already on the wanted gear.
             lastGear = (requested as? Enum<*>)?.name
@@ -635,8 +637,8 @@ internal object ClockGearSync {
     fun sync() {
         if (!following() || calling) return
         val value = setting()
-        val target = interactor?.get()
-        if (target == null) {
+        val targets = synchronized(interactors) { interactors.keys.toList() }
+        if (targets.isEmpty()) {
             log("setting=$value changed, no clock interactor captured yet")
             return
         }
@@ -649,23 +651,30 @@ internal object ClockGearSync {
             log("setting=$value changed, clock is already on $name")
             return
         }
-        val method = target.javaClass.findMethod("switchClockGear")
-        if (method == null) {
-            log("switchClockGear not found on ${target.javaClass.name}")
-            return
-        }
-        val gear = method.parameterTypes.firstOrNull()?.enumConstants?.firstOrNull { (it as Enum<*>).name == name }
-        if (gear == null) {
-            log("no ClockGear named $name")
-            return
-        }
+        var switched = 0
         calling = true
         try {
-            log("setting changed, switchClockGear $name")
-            method.invoke(target, gear)
+            targets.forEach { target ->
+                try {
+                    val method = target.javaClass.findMethod("switchClockGear") ?: return@forEach
+                    val gear = method.parameterTypes.firstOrNull()?.enumConstants
+                        ?.firstOrNull { (it as Enum<*>).name == name } ?: return@forEach
+                    method.invoke(target, gear)
+                    switched++
+                } catch (t: Throwable) {
+                    log("switchClockGear failed on ${target.javaClass.name}@${System.identityHashCode(target)}: $t")
+                }
+            }
         } finally {
             calling = false
         }
+        lastGear = name
+        animatingUntil = SystemClock.uptimeMillis() + ANIMATION_MS
+        log("setting=$value changed, switchClockGear $name on $switched of ${targets.size} interactor(s)")
+    }
+
+    private fun remember(target: Any) {
+        synchronized(interactors) { interactors[target] = true }
     }
 
     private fun following(): Boolean = GlassConfig.isActive && GlassConfig.lockscreenClock
