@@ -30,6 +30,7 @@ object TranssionGlassOverlay {
     private const val TR_TILE_VIEW = "com.transsion.systemui.qs.tileimpl.TrQSTileView"
     private const val TR_SEEKBAR = "com.transsion.systemui.widget.TrSeekbar"
     private const val MEDIA_VIEW = "com.android.systemui.controls.media.QuickCenterMediaView"
+    private const val QS_ITEM_BG = "com.transsion.systemui.qs.tileimpl.QsItemBgView"
 
     private const val STATE_ACTIVE = 2
     private const val MIN_SIZE = 8f
@@ -44,7 +45,7 @@ object TranssionGlassOverlay {
     private val scratch = RectF()
     private val volumeRect = RectF()
 
-    private var loggedShadow = false
+    private val loggedKeys = HashSet<String>()
     private var loggedActiveTile = false
     private var loggedVolume = false
     private var loggedMedia = false
@@ -57,6 +58,7 @@ object TranssionGlassOverlay {
         val tileViewClass = HookEnv.findClass(TR_TILE_VIEW)
         val seekbarClass = HookEnv.findClass(TR_SEEKBAR)
         val mediaClass = HookEnv.findClass(MEDIA_VIEW)
+        val itemBgClass = HookEnv.findClass(QS_ITEM_BG)
         hooks += iconFrameClass.hookAll("onDraw") { chain -> around(inTile) { chain.proceed() } }
         hooks += HookEnv.findClass(TR_ICON_FRAME).hookAllAfter("onDraw") { chain, _ ->
             if (!GlassConfig.tilesActive) return@hookAllAfter
@@ -87,7 +89,9 @@ object TranssionGlassOverlay {
                 volumeDrawn.set(false)
             }
         }
-        hooks += HookEnv.findClass(MEDIA_VIEW).hookAll("onDraw") { chain -> around(inMedia) { chain.proceed() } }
+        hooks += itemBgClass.hookAll("onDraw") { chain ->
+            if (mediaClass?.isInstance(chain.thisObject) == true) around(inMedia) { chain.proceed() } else chain.proceed()
+        }
 
         hooks += shadowClass.hookAllAfter("draw") { chain, _ ->
             val key = surfaceKey()
@@ -101,8 +105,7 @@ object TranssionGlassOverlay {
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
             Guard.run("TranssionGlassOverlay.shadow", Unit) {
                 if (key == PrefKeys.VOLUME) volumeDrawn.set(true)
-                if (!loggedShadow) {
-                    loggedShadow = true
+                if (loggedKeys.add(key)) {
                     HookEnv.log("TranssionGlassOverlay: first shadow draw key=$key active=${active(key)}")
                 }
                 drawShadow(chain.thisObject, canvas, key)
@@ -111,7 +114,7 @@ object TranssionGlassOverlay {
         HookEnv.log(
             "TranssionGlassOverlay: hooks=$hooks shadow=${shadowClass != null} " +
                 "iconFrame=${iconFrameClass != null} tileView=${tileViewClass != null} " +
-                "seekbar=${seekbarClass != null} media=${mediaClass != null} " +
+                "seekbar=${seekbarClass != null} media=${mediaClass != null} itemBg=${itemBgClass != null} " +
                 "tilesActive=${GlassConfig.tilesActive} volumeActive=${GlassConfig.volumeActive} mediaActive=${GlassConfig.mediaActive}"
         )
         return hooks
