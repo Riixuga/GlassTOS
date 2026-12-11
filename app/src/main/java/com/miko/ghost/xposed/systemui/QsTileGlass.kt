@@ -72,7 +72,12 @@ object QsTileGlass {
     private fun applyTileGlass(method: Method, args: Array<Any?>, state: ExpandableState) {
         val types = method.parameterTypes
         val modifierIndex = types.indexOfFirst { it.name == ComposeToolkit.MODIFIER_CLASS }
-        val shapeIndex = types.indexOfFirst { it.name == ComposeToolkit.SHAPE_CLASS }
+        val shapeClass = ComposeToolkit.loadClass(ComposeToolkit.SHAPE_CLASS)
+        val shapeIndex = types.indexOfFirst { type ->
+            type.name == ComposeToolkit.SHAPE_CLASS ||
+                shapeClass?.isAssignableFrom(type) == true ||
+                type.name.endsWith("RoundedCornerShape")
+        }
         if (modifierIndex == -1 || shapeIndex == -1) return
 
         val modifier = args[modifierIndex] ?: return
