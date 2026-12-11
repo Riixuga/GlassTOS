@@ -380,7 +380,7 @@ object GlassConfig {
         mediaTint = percent(PrefKeys.MEDIA_TINT, PrefKeys.DEFAULT_MEDIA_TINT)
         backgroundDim = percent(PrefKeys.BACKGROUND_DIM, PrefKeys.DEFAULT_BACKGROUND_DIM)
         backgroundBlur = percent(PrefKeys.BACKGROUND_BLUR, PrefKeys.DEFAULT_BACKGROUND_BLUR)
-        wallpaperDimOn = ModulePrefs.boolean(PrefKeys.WALLPAPER_DIM, false)
+        wallpaperDimOn = ModulePrefs.boolean(PrefKeys.WALLPAPER_DIM, true)
         wallpaperDim = percent(PrefKeys.WALLPAPER_DIM_AMOUNT, PrefKeys.DEFAULT_WALLPAPER_DIM)
         tiles = ModulePrefs.boolean(PrefKeys.TILES, PrefKeys.DEFAULT_MODULE)
         footer = ModulePrefs.boolean(PrefKeys.FOOTER, PrefKeys.DEFAULT_MODULE)
