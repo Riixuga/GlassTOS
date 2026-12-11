@@ -27,7 +27,9 @@ import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.findMethod
 import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
+import com.miko.ghost.xposed.hook.proceedWithArgs
 import com.miko.ghost.xposed.hook.hookConstructorsAfter
+import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -561,16 +563,14 @@ private const val TAG_GUARD = "ClockDepthGuard.sync"
  * Keeps the SystemUI clock, the one the glass is drawn on, on the same gear as the original clock.
  *
  * The original (wallpaper) clock is sized by `Settings.Secure` `key_switch_gear_to_small`: "1" = normal (small)
- * clock, "0" = tall clock. SystemUI writes it when the notification count changes, and ioslock rewrites it from its
- * own dock scroll and media card. The SystemUI clock has its own call for the same event,
- * `KeyguardClockInteractor.switchClockGear(ClockGear)`, which ioslock does not touch, so the setting is mirrored onto
- * that call as well.
+ * clock, "0" = tall clock. SystemUI writes it when the notification count changes, and ioslock rewrites it so the
+ * clock stays tall until the lockscreen is swiped up. The SystemUI clock has its own call for the same event,
+ * `KeyguardClockInteractor.switchClockGear(ClockGear)`, which ioslock does not touch, so without this the glass
+ * clock would shrink as soon as there is one notification.
  *
- * - Every switchClockGear call the system makes is left alone. XOS shrinks the clock when notifications are scrolled
- *   and when the lockscreen media player or album art opens, and ioslock shrinks it while its notification dock is
- *   scrolled; all of those arrive as a normal call, so they keep working with the glass clock on.
- * - A change of the setting calls switchClockGear itself. ioslock writes the setting when its dock scroll passes
- *   its gear point, which is how the scroll and album art shrinks reach the SystemUI clock with ioslock installed.
+ * - With ioslock installed the setting is the truth: the gear of every switchClockGear call is replaced by the
+ *   one the setting names, and a later change of the setting calls switchClockGear itself.
+ * - Without ioslock nothing is replaced, the stock call is the truth; only a change of the setting is followed.
  *
  * XOS animates the change itself (an 800 ms animator in FontManager), so this adds no animation of its own.
  */
@@ -578,6 +578,7 @@ internal object ClockGearSync {
 
     private const val GEAR_KEY = "key_switch_gear_to_small"
     private const val INTERACTOR = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
+    private const val IOSLOCK = "com.miko.ioslock"
     private const val ANIMATION_MS = 900L
     private const val MAX_LOGS = 40
 
@@ -586,10 +587,16 @@ internal object ClockGearSync {
     // display) and only one of them drives the clock on screen, so the gear is switched on all of them:
     // switchClockGear does nothing on an interactor that has no clock view.
     private val interactors = WeakHashMap<Any, Boolean>()
+
+    // The arguments of the last real call on each interactor. The method on this firmware takes more than the gear
+    // (the log said "expected 3, got 1"), so a call made from here repeats the other arguments of a real one.
+    private val lastArgs = WeakHashMap<Any, Array<Any?>>()
     private var context: Context? = null
     private var observing = false
     private var calling = false
     private var lastGear: String? = null
+    private var ioslockKnown = false
+    private var ioslockInstalled = false
     private var logs = 0
     private var frame = 0
 
@@ -614,23 +621,15 @@ internal object ClockGearSync {
         }
         hooks += type.hookAll("switchClockGear") { chain ->
             val requested = chain.args.firstOrNull()
-            chain.thisObject?.let { remember(it) }
-            val requestedName = (requested as? Enum<*>)?.name
-            // ioslock only shrinks the clock once its dock is scrolled up (state 3) and when album art opens. It
-            // records that as key_switch_gear_to_small = "1". A direct call that asks for the small gear while the
-            // setting still says "0" (tall, i.e. pill/expand states) is the premature shrink; drop it. Calls that
-            // restore the tall gear, or arrive after the setting flipped to "1", pass through.
-            if (requestedName == "SMALL" && setting() == "0") {
-                lastGear = "LARGE"
-                log("switchClockGear SMALL blocked, setting still 0 (state 1/2) (own=$calling)")
-                return@hookAll null
+            chain.thisObject?.let { self ->
+                remember(self)
+                if (!calling) synchronized(interactors) { lastArgs[self] = chain.args.toList().toTypedArray() }
             }
-            // Never replace the gear the system asks for: that is the notification, media and ioslock scroll
-            // shrink. Only our own call from sync() is already on the wanted gear.
-            lastGear = requestedName
+            val wanted = if (!calling && following() && followsSetting()) gearFor(requested) else requested
+            lastGear = (wanted as? Enum<*>)?.name
             animatingUntil = SystemClock.uptimeMillis() + ANIMATION_MS
-            log("switchClockGear $lastGear from the system (setting=${setting()}, own=$calling)")
-            chain.proceed()
+            log("switchClockGear ${(requested as? Enum<*>)?.name} -> $lastGear (setting=${setting()}, own=$calling)")
+            if (wanted == null || wanted === requested) chain.proceed() else chain.proceedWithArgs { it[0] = wanted }
         }
         return hooks
     }
@@ -666,13 +665,35 @@ internal object ClockGearSync {
         try {
             targets.forEach { target ->
                 try {
-                    val method = target.javaClass.findMethod("switchClockGear") ?: return@forEach
-                    val gear = method.parameterTypes.firstOrNull()?.enumConstants
-                        ?.firstOrNull { (it as Enum<*>).name == name } ?: return@forEach
-                    method.invoke(target, gear)
+                    val real = synchronized(interactors) { lastArgs[target] }
+                    val methods = target.javaClass.declaredMethods.filter {
+                        it.name == "switchClockGear" && !it.isSynthetic && it.parameterTypes.firstOrNull()?.isEnum == true
+                    }
+                    val method = methods.firstOrNull { real != null && it.parameterTypes.size == real.size }
+                        ?: methods.firstOrNull()
+                    if (method == null) {
+                        log("no switchClockGear(ClockGear, ...) on ${target.javaClass.name}")
+                        return@forEach
+                    }
+                    method.isAccessible = true
+                    val types = method.parameterTypes
+                    val gear = types[0].enumConstants?.firstOrNull { (it as Enum<*>).name == name }
+                    if (gear == null) {
+                        log("no ClockGear named $name")
+                        return@forEach
+                    }
+                    val args = arrayOfNulls<Any?>(types.size)
+                    for (index in types.indices) {
+                        args[index] = when {
+                            index == 0 -> gear
+                            real != null && index < real.size -> real[index]
+                            else -> defaultFor(types[index])
+                        }
+                    }
+                    method.invoke(target, *args)
                     switched++
                 } catch (t: Throwable) {
-                    log("switchClockGear failed on ${target.javaClass.name}@${System.identityHashCode(target)}: $t")
+                    log("switchClockGear failed on ${target.javaClass.name}@${System.identityHashCode(target)}: ${t.cause ?: t}")
                 }
             }
         } finally {
@@ -683,11 +704,39 @@ internal object ClockGearSync {
         log("setting=$value changed, switchClockGear $name on $switched of ${targets.size} interactor(s)")
     }
 
+    // A value for a parameter that no real call has been seen to fill.
+    private fun defaultFor(type: Class<*>): Any? = when (type) {
+        java.lang.Boolean.TYPE -> false
+        java.lang.Integer.TYPE -> 0
+        java.lang.Long.TYPE -> 0L
+        java.lang.Float.TYPE -> 0f
+        java.lang.Double.TYPE -> 0.0
+        java.lang.Short.TYPE -> 0.toShort()
+        java.lang.Byte.TYPE -> 0.toByte()
+        java.lang.Character.TYPE -> 0.toChar()
+        else -> null
+    }
+
     private fun remember(target: Any) {
         synchronized(interactors) { interactors[target] = true }
     }
 
     private fun following(): Boolean = GlassConfig.isActive && GlassConfig.lockscreenClock
+
+    private fun followsSetting(): Boolean {
+        if (!ioslockKnown) {
+            val app = context ?: HostApplication.get() ?: return false
+            ioslockInstalled = try {
+                app.packageManager.getPackageInfo(IOSLOCK, 0)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            ioslockKnown = true
+            log("ioslock installed=$ioslockInstalled")
+        }
+        return ioslockInstalled
+    }
 
     private fun setting(): String? {
         val app = context ?: HostApplication.get() ?: return null
@@ -702,6 +751,12 @@ internal object ClockGearSync {
         "1" -> "SMALL"
         "0" -> "LARGE"
         else -> null
+    }
+
+    private fun gearFor(requested: Any?): Any? {
+        val name = nameFor(setting()) ?: return requested
+        val type = requested?.javaClass?.let { if (it.isEnum) it else it.superclass } ?: return requested
+        return type.enumConstants?.firstOrNull { (it as Enum<*>).name == name } ?: requested
     }
 
     private fun log(message: String) {
