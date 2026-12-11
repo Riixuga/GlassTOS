@@ -26,7 +26,7 @@ object WallpaperDim {
     private const val LEVELS = 100f
 
     // Last value handed to the system, in 1/100 steps. -1 means nothing was applied yet in this process.
-    private var applied = -1
+    private var applied = -1f
     private var loggedFailure = false
 
     fun install(): Int {
