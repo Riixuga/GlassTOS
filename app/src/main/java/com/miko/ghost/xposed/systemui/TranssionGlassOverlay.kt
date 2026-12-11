@@ -44,15 +44,30 @@ object TranssionGlassOverlay {
     private val scratch = RectF()
     private val volumeRect = RectF()
 
+    private var loggedShadow = false
+    private var loggedActiveTile = false
+    private var loggedVolume = false
+    private var loggedMedia = false
+    private var loggedNoSurface = false
+
     fun install(): Int {
         var hooks = 0
-        hooks += HookEnv.findClass(TR_ICON_FRAME).hookAll("onDraw") { chain -> around(inTile) { chain.proceed() } }
+        val shadowClass = HookEnv.findClass(SHADOW)
+        val iconFrameClass = HookEnv.findClass(TR_ICON_FRAME)
+        val tileViewClass = HookEnv.findClass(TR_TILE_VIEW)
+        val seekbarClass = HookEnv.findClass(TR_SEEKBAR)
+        val mediaClass = HookEnv.findClass(MEDIA_VIEW)
+        hooks += iconFrameClass.hookAll("onDraw") { chain -> around(inTile) { chain.proceed() } }
         hooks += HookEnv.findClass(TR_ICON_FRAME).hookAllAfter("onDraw") { chain, _ ->
             if (!GlassConfig.tilesActive) return@hookAllAfter
             val view = chain.thisObject as? View ?: return@hookAllAfter
             if ((view.field("mState") as? Int) != STATE_ACTIVE) return@hookAllAfter
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
             Guard.run("TranssionGlassOverlay.active_tile", Unit) {
+                if (!loggedActiveTile) {
+                    loggedActiveTile = true
+                    HookEnv.log("TranssionGlassOverlay: active tile draw ${view.width}x${view.height}")
+                }
                 scratch.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
                 drawSurface(canvas, scratch, minOf(view.width, view.height) / 2f, PrefKeys.TILES)
             }
@@ -74,14 +89,31 @@ object TranssionGlassOverlay {
         }
         hooks += HookEnv.findClass(MEDIA_VIEW).hookAll("onDraw") { chain -> around(inMedia) { chain.proceed() } }
 
-        hooks += HookEnv.findClass(SHADOW).hookAllAfter("draw") { chain, _ ->
-            val key = surfaceKey() ?: return@hookAllAfter
+        hooks += shadowClass.hookAllAfter("draw") { chain, _ ->
+            val key = surfaceKey()
+            if (key == null) {
+                if (!loggedNoSurface) {
+                    loggedNoSurface = true
+                    HookEnv.log("TranssionGlassOverlay: shadow draw without a QS/media/volume marker, skipped")
+                }
+                return@hookAllAfter
+            }
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
             Guard.run("TranssionGlassOverlay.shadow", Unit) {
                 if (key == PrefKeys.VOLUME) volumeDrawn.set(true)
+                if (!loggedShadow) {
+                    loggedShadow = true
+                    HookEnv.log("TranssionGlassOverlay: first shadow draw key=$key active=${active(key)}")
+                }
                 drawShadow(chain.thisObject, canvas, key)
             }
         }
+        HookEnv.log(
+            "TranssionGlassOverlay: hooks=$hooks shadow=${shadowClass != null} " +
+                "iconFrame=${iconFrameClass != null} tileView=${tileViewClass != null} " +
+                "seekbar=${seekbarClass != null} media=${mediaClass != null} " +
+                "tilesActive=${GlassConfig.tilesActive} volumeActive=${GlassConfig.volumeActive} mediaActive=${GlassConfig.mediaActive}"
+        )
         return hooks
     }
 
@@ -98,7 +130,13 @@ object TranssionGlassOverlay {
 
     private fun surfaceKey(): String? = when {
         inVolume.get() == true -> PrefKeys.VOLUME
-        inMedia.get() == true -> PrefKeys.MEDIA
+        inMedia.get() == true -> {
+            if (!loggedMedia) {
+                loggedMedia = true
+                HookEnv.log("TranssionGlassOverlay: media draw marker reached")
+            }
+            PrefKeys.MEDIA
+        }
         inTile.get() == true -> PrefKeys.TILES
         else -> null
     }
@@ -136,6 +174,10 @@ object TranssionGlassOverlay {
         val width = view.width
         val height = view.height
         if (width < 16 || height < 40) return
+        if (!loggedVolume) {
+            loggedVolume = true
+            HookEnv.log("TranssionGlassOverlay: volume fallback draw ${width}x${height}")
+        }
         val track = (view.field("mCurrentTrackWidth") as? Float) ?: width.toFloat()
         val trackWidth = if (track < 12f || track > width) width.toFloat() else track
         val half = trackWidth / 2f
