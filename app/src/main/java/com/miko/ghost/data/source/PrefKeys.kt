@@ -29,6 +29,9 @@ object PrefKeys {
     const val MEDIA_TINT = "media_tint"
     const val BACKGROUND_DIM = "background_dim"
     const val BACKGROUND_BLUR = "background_blur"
+    // Toggle and amount need separate keys: a toggle and a level must not share one preference.
+    const val WALLPAPER_DIM = "wallpaper_dim"
+    const val WALLPAPER_DIM_AMOUNT = "wallpaper_dim_amount"
     const val LAUNCHER = "launcher"
     const val DOCK = "dock"
     const val DOCK_TINT = "dock_tint"
@@ -175,6 +178,8 @@ object PrefKeys {
     const val DEFAULT_MEDIA_TINT = 60f
     const val DEFAULT_BACKGROUND_DIM = 40f
     const val DEFAULT_BACKGROUND_BLUR = 40f
+    // Off by default: the stock wallpaper is already tuned, this only darkens it.
+    const val DEFAULT_WALLPAPER_DIM = 0f
     const val DEFAULT_NOTIFICATION_TINT = 55f
     const val DEFAULT_DOCK_TINT = 30f
     const val DEFAULT_DOCK_CORNER = 0f

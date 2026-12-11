@@ -27,7 +27,6 @@ import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.findMethod
 import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
-import com.miko.ghost.xposed.hook.proceedWithArgs
 import com.miko.ghost.xposed.hook.hookConstructorsAfter
 import java.lang.ref.WeakReference
 import java.util.Collections
@@ -563,14 +562,16 @@ private const val TAG_GUARD = "ClockDepthGuard.sync"
  * Keeps the SystemUI clock, the one the glass is drawn on, on the same gear as the original clock.
  *
  * The original (wallpaper) clock is sized by `Settings.Secure` `key_switch_gear_to_small`: "1" = normal (small)
- * clock, "0" = tall clock. SystemUI writes it when the notification count changes, and ioslock rewrites it so the
- * clock stays tall until the lockscreen is swiped up. The SystemUI clock has its own call for the same event,
- * `KeyguardClockInteractor.switchClockGear(ClockGear)`, which ioslock does not touch, so without this the glass
- * clock would shrink as soon as there is one notification.
+ * clock, "0" = tall clock. SystemUI writes it when the notification count changes, and ioslock rewrites it from its
+ * own dock scroll and media card. The SystemUI clock has its own call for the same event,
+ * `KeyguardClockInteractor.switchClockGear(ClockGear)`, which ioslock does not touch, so the setting is mirrored onto
+ * that call as well.
  *
- * - With ioslock installed the setting is the truth: the gear of every switchClockGear call is replaced by the
- *   one the setting names, and a later change of the setting calls switchClockGear itself.
- * - Without ioslock nothing is replaced, the stock call is the truth; only a change of the setting is followed.
+ * - Every switchClockGear call the system makes is left alone. XOS shrinks the clock when notifications are scrolled
+ *   and when the lockscreen media player or album art opens, and ioslock shrinks it while its notification dock is
+ *   scrolled; all of those arrive as a normal call, so they keep working with the glass clock on.
+ * - A change of the setting calls switchClockGear itself. ioslock writes the setting when its dock scroll passes
+ *   its gear point, which is how the scroll and album art shrinks reach the SystemUI clock with ioslock installed.
  *
  * XOS animates the change itself (an 800 ms animator in FontManager), so this adds no animation of its own.
  */
@@ -578,7 +579,6 @@ internal object ClockGearSync {
 
     private const val GEAR_KEY = "key_switch_gear_to_small"
     private const val INTERACTOR = "com.transsion.keyguard.clock.domain.interactor.KeyguardClockInteractor"
-    private const val IOSLOCK = "com.miko.ioslock"
     private const val ANIMATION_MS = 900L
     private const val MAX_LOGS = 40
 
@@ -588,8 +588,6 @@ internal object ClockGearSync {
     private var observing = false
     private var calling = false
     private var lastGear: String? = null
-    private var ioslockKnown = false
-    private var ioslockInstalled = false
     private var logs = 0
     private var frame = 0
 
@@ -615,11 +613,12 @@ internal object ClockGearSync {
         hooks += type.hookAll("switchClockGear") { chain ->
             val requested = chain.args.firstOrNull()
             chain.thisObject?.let { interactor = WeakReference(it) }
-            val wanted = if (!calling && following() && followsSetting()) gearFor(requested) else requested
-            lastGear = (wanted as? Enum<*>)?.name
+            // Never replace the gear the system asks for: that is the notification, media and ioslock scroll
+            // shrink. Only our own call from sync() is already on the wanted gear.
+            lastGear = (requested as? Enum<*>)?.name
             animatingUntil = SystemClock.uptimeMillis() + ANIMATION_MS
-            log("switchClockGear ${(requested as? Enum<*>)?.name} -> $lastGear (setting=${setting()}, own=$calling)")
-            if (wanted == null || wanted === requested) chain.proceed() else chain.proceedWithArgs { it[0] = wanted }
+            log("switchClockGear $lastGear from the system (setting=${setting()}, own=$calling)")
+            chain.proceed()
         }
         return hooks
     }
@@ -671,21 +670,6 @@ internal object ClockGearSync {
 
     private fun following(): Boolean = GlassConfig.isActive && GlassConfig.lockscreenClock
 
-    private fun followsSetting(): Boolean {
-        if (!ioslockKnown) {
-            val app = context ?: HostApplication.get() ?: return false
-            ioslockInstalled = try {
-                app.packageManager.getPackageInfo(IOSLOCK, 0)
-                true
-            } catch (_: Throwable) {
-                false
-            }
-            ioslockKnown = true
-            log("ioslock installed=$ioslockInstalled")
-        }
-        return ioslockInstalled
-    }
-
     private fun setting(): String? {
         val app = context ?: HostApplication.get() ?: return null
         return try {
@@ -699,12 +683,6 @@ internal object ClockGearSync {
         "1" -> "SMALL"
         "0" -> "LARGE"
         else -> null
-    }
-
-    private fun gearFor(requested: Any?): Any? {
-        val name = nameFor(setting()) ?: return requested
-        val type = requested?.javaClass?.let { if (it.isEnum) it else it.superclass } ?: return requested
-        return type.enumConstants?.firstOrNull { (it as Enum<*>).name == name } ?: requested
     }
 
     private fun log(message: String) {

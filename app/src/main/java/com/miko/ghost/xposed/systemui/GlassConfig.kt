@@ -37,6 +37,10 @@ object GlassConfig {
         private set
     var backgroundBlur = PrefKeys.DEFAULT_BACKGROUND_BLUR / 100f
         private set
+    var wallpaperDimOn = PrefKeys.DEFAULT_MODULE
+        private set
+    var wallpaperDim = PrefKeys.DEFAULT_WALLPAPER_DIM / 100f
+        private set
     var tiles = PrefKeys.DEFAULT_MODULE
         private set
     var footer = PrefKeys.DEFAULT_MODULE
@@ -253,6 +257,10 @@ object GlassConfig {
     val shadeBackgroundActive: Boolean
         get() = isActive && shadeBackground
 
+    // Dimming the wallpaper is not glass, so the power-saver pause and the glass availability do not apply.
+    val wallpaperDimActive: Boolean
+        get() = masterEnabled && wallpaperDimOn
+
     val notificationsActive: Boolean
         get() = isActive && notifications
 
@@ -372,6 +380,8 @@ object GlassConfig {
         mediaTint = percent(PrefKeys.MEDIA_TINT, PrefKeys.DEFAULT_MEDIA_TINT)
         backgroundDim = percent(PrefKeys.BACKGROUND_DIM, PrefKeys.DEFAULT_BACKGROUND_DIM)
         backgroundBlur = percent(PrefKeys.BACKGROUND_BLUR, PrefKeys.DEFAULT_BACKGROUND_BLUR)
+        wallpaperDimOn = ModulePrefs.boolean(PrefKeys.WALLPAPER_DIM, false)
+        wallpaperDim = percent(PrefKeys.WALLPAPER_DIM_AMOUNT, PrefKeys.DEFAULT_WALLPAPER_DIM)
         tiles = ModulePrefs.boolean(PrefKeys.TILES, PrefKeys.DEFAULT_MODULE)
         footer = ModulePrefs.boolean(PrefKeys.FOOTER, PrefKeys.DEFAULT_MODULE)
         brightness = ModulePrefs.boolean(PrefKeys.BRIGHTNESS, PrefKeys.DEFAULT_MODULE)

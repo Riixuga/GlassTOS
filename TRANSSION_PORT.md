@@ -389,6 +389,22 @@ drawing: `PreviewBackground.delegateDrawing` calls `CellLayout.addDelegatedCellD
 - Not verified on a device. Check the report for `folder: drawUnderItem hooks=2` at install time and then
   `folders=` above 0 in `GlassPerf`.
 
+## Wallpaper group and lockscreen clock shrink
+
+- New **Wallpaper** group (icon `ic_section_wallpaper`) with one page, **Dim** (`GlassPage.WALLPAPER_DIM`, toggle
+  `wallpaper_dim`, amount `wallpaper_dim_amount`, default off / 0). `xposed/systemui/WallpaperDim.kt` calls
+  `WallpaperManager.setWallpaperDimAmount` (hidden SystemApi, reflection). The value rides on the wallpaper itself, so
+  the home screen and the lock screen are dimmed together and every glass surface stays as bright as before. The call
+  needs `SET_WALLPAPER_DIM_AMOUNT`, which privileged SystemUI is expected to hold; a refusal is logged once as
+  `WallpaperDim: cannot call setWallpaperDimAmount ...` and nothing else changes. Off writes 0 back. Not verified on a
+  device.
+- `ClockGearSync` no longer replaces the gear the system asks for. The old code forced every
+  `KeyguardClockInteractor.switchClockGear` call to the gear named by `key_switch_gear_to_small`, which is what kept
+  the clock tall with ioslock installed when notifications were scrolled or the media card opened. Now those calls pass
+  through, so XOS's own shrink (notifications, lockscreen media and album art) reaches the SystemUI clock again, and
+  ioslock's scroll gear still arrives through the setting, which the observer keeps applying. Not verified on a device;
+  filter the log for `ClockGearSync: switchClockGear`.
+
 ## Build
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,

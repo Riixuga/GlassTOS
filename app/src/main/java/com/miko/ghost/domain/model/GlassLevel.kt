@@ -10,6 +10,7 @@ enum class GlassLevel(val min: Float = 0f, val max: Float = 100f, val unit: Leve
     MEDIA_TINT,
     BACKGROUND_DIM,
     BACKGROUND_BLUR,
+    WALLPAPER_DIM,
     DOCK_TINT,
     DOCK_CORNER,
     FOLDER_TINT,

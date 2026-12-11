@@ -46,12 +46,14 @@
     <string name="group_quick_settings">Quick settings</string>
     <string name="group_notifications">Notifications</string>
     <string name="group_lockscreen">Lockscreen</string>
+    <string name="group_wallpaper">Wallpaper</string>
     <string name="group_volume">Volume</string>
     <string name="group_dialogs">Dialogs and menus</string>
     <string name="group_controls">Controls</string>
     <string name="group_navigation">Navigation</string>
 
     <string name="section_tint">Tint</string>
+    <string name="section_dim">Dim</string>
     <string name="section_glass">Glass</string>
     <string name="performance_full">Full</string>
     <string name="performance_full_summary">Matches the display refresh rate</string>
@@ -105,6 +107,9 @@
     <string name="mod_background">Background</string>
     <string name="mod_background_summary">Scrim tint and blur behind the shade</string>
     <string name="page_background_title">Shade background</string>
+    <string name="mod_wallpaper_dim">Dim</string>
+    <string name="mod_wallpaper_dim_summary">Darkens the wallpaper on the home and lock screen</string>
+    <string name="page_wallpaper_dim_title">Wallpaper dim</string>
     <string name="mod_tiles">Tiles</string>
     <string name="mod_tiles_summary">Glass quick settings tiles</string>
     <string name="page_tiles_title">Quick settings tiles</string>
@@ -215,6 +220,7 @@
     <string name="level_active_volume_tint">Active tint</string>
     <string name="level_media_tint">Media tint</string>
     <string name="level_background_dim">Scrim tint</string>
+    <string name="level_wallpaper_dim">Dim</string>
     <string name="level_background_blur">Background blur</string>
     <string name="level_notification_tint">Notification tint</string>
     <string name="level_notification_footer_tint">Footer button tint</string>

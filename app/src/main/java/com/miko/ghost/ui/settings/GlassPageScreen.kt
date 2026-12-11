@@ -97,7 +97,12 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
                     shadow = styleValue(StyleParam.SHADOW) / PERCENT,
                     tints = page.levels.map { levelValue(it) / PERCENT },
                     pieces = rememberPreviewPieces(page),
-                    sceneDim = if (page == GlassPage.BACKGROUND) levelValue(GlassLevel.BACKGROUND_DIM) / PERCENT else 0f,
+                    // The wallpaper page shows its own dim on the preview scene instead of a glass piece.
+                    sceneDim = when (page) {
+                        GlassPage.BACKGROUND -> levelValue(GlassLevel.BACKGROUND_DIM) / PERCENT
+                        GlassPage.WALLPAPER_DIM -> levelValue(GlassLevel.WALLPAPER_DIM) / PERCENT
+                        else -> 0f
+                    },
                     sceneBlurDp = if (page == GlassPage.BACKGROUND) levelValue(GlassLevel.BACKGROUND_BLUR) / PERCENT * SCENE_BLUR_MAX else 0f,
                     showGlass = page.hasStyle,
                     modifier = dimmed
@@ -176,7 +181,8 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
             }
         }
         if (page.levels.isNotEmpty()) {
-            item(key = "tint_label") { SectionLabel(stringResource(R.string.section_tint), Modifier.animateItem(), R.drawable.ic_section_tint) }
+            val levelsTitle = if (page == GlassPage.WALLPAPER_DIM) R.string.section_dim else R.string.section_tint
+            item(key = "tint_label") { SectionLabel(stringResource(levelsTitle), Modifier.animateItem(), R.drawable.ic_section_tint) }
             item(key = "tints") {
                 GlassContainer(CardShape, dimmed.animateItem(), enabled = active) {
                     page.levels.forEachIndexed { index, level ->

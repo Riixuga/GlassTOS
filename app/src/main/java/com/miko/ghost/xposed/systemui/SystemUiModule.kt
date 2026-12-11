@@ -20,6 +20,7 @@ object SystemUiModule {
         "DisplayRootTracker" to DisplayRootTracker::install,
         "WindowDimTracker" to WindowDimTracker::install,
         "DozeTracker" to DozeTracker::install,
+        "WallpaperDim" to WallpaperDim::install,
         "ShadeGlass" to ShadeGlass::install,
         "XosShadeTweaks" to XosShadeTweaks::install,
         "QsTileGlass" to QsTileGlass::install,
@@ -52,6 +53,7 @@ object SystemUiModule {
     private val refreshers: List<() -> Unit> = listOf(
         ViewGlassUnderlay::refresh,
         CapturePacing::refresh,
+        WallpaperDim::refresh,
         ShadeGlass::refresh,
         QsTileGlass::refresh,
         MediaGlass::refresh,

@@ -25,6 +25,11 @@ enum class ModGroup(@param:StringRes val title: Int, @param:DrawableRes val icon
         R.drawable.ic_section_lockscreen,
         listOf(GlassPage.LOCKSCREEN_CLOCK, GlassPage.LOCKSCREEN_NOTIFICATIONS, GlassPage.LOCKSCREEN_PILL)
     ),
+    WALLPAPER(
+        R.string.group_wallpaper,
+        R.drawable.ic_section_wallpaper,
+        listOf(GlassPage.WALLPAPER_DIM)
+    ),
     LAUNCHER(
         R.string.group_launcher,
         R.drawable.ic_section_system_apps,

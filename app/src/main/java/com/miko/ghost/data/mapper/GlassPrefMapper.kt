@@ -15,6 +15,7 @@ object GlassPrefMapper {
         GlassToggle.BRIGHTNESS -> PrefKeys.BRIGHTNESS
         GlassToggle.MEDIA -> PrefKeys.MEDIA
         GlassToggle.SHADE_BACKGROUND -> PrefKeys.SHADE_BACKGROUND
+        GlassToggle.WALLPAPER_DIM -> PrefKeys.WALLPAPER_DIM
         GlassToggle.NOTIFICATIONS -> PrefKeys.NOTIFICATIONS
         GlassToggle.HEADS_UP -> PrefKeys.HEADS_UP
         GlassToggle.LOCKSCREEN_NOTIFICATIONS -> PrefKeys.LOCKSCREEN_NOTIFICATIONS
@@ -55,6 +56,7 @@ object GlassPrefMapper {
 
     fun default(toggle: GlassToggle): Boolean = when (toggle) {
         GlassToggle.ENABLED -> PrefKeys.DEFAULT_ENABLED
+        GlassToggle.WALLPAPER_DIM -> false
         GlassToggle.DYNAMIC_ISLAND, GlassToggle.ISLAND_LANDSCAPE -> PrefKeys.DEFAULT_ISLAND
         GlassToggle.LOCKSCREEN_NOTIFICATIONS, GlassToggle.LOCKSCREEN_PILL, GlassToggle.LOCKSCREEN_SHORTCUTS, GlassToggle.LOCKSCREEN_CLOCK, GlassToggle.FINGERPRINT, GlassToggle.BOUNCER -> PrefKeys.DEFAULT_LOCKSCREEN
         else -> PrefKeys.DEFAULT_MODULE
@@ -70,6 +72,7 @@ object GlassPrefMapper {
         GlassLevel.MEDIA_TINT -> PrefKeys.MEDIA_TINT
         GlassLevel.BACKGROUND_DIM -> PrefKeys.BACKGROUND_DIM
         GlassLevel.BACKGROUND_BLUR -> PrefKeys.BACKGROUND_BLUR
+        GlassLevel.WALLPAPER_DIM -> PrefKeys.WALLPAPER_DIM_AMOUNT
         GlassLevel.NOTIFICATION_TINT -> PrefKeys.NOTIFICATION_TINT
         GlassLevel.DOCK_TINT -> PrefKeys.DOCK_TINT
         GlassLevel.DOCK_CORNER -> PrefKeys.DOCK_CORNER
@@ -135,6 +138,7 @@ object GlassPrefMapper {
         GlassLevel.MEDIA_TINT -> PrefKeys.DEFAULT_MEDIA_TINT
         GlassLevel.BACKGROUND_DIM -> PrefKeys.DEFAULT_BACKGROUND_DIM
         GlassLevel.BACKGROUND_BLUR -> PrefKeys.DEFAULT_BACKGROUND_BLUR
+        GlassLevel.WALLPAPER_DIM -> PrefKeys.DEFAULT_WALLPAPER_DIM
         GlassLevel.NOTIFICATION_TINT -> PrefKeys.DEFAULT_NOTIFICATION_TINT
         GlassLevel.DOCK_TINT -> PrefKeys.DEFAULT_DOCK_TINT
         GlassLevel.DOCK_CORNER -> PrefKeys.DEFAULT_DOCK_CORNER

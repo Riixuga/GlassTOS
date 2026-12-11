@@ -32,6 +32,15 @@ enum class GlassPage(
         false,
         listOf(GlassLevel.BACKGROUND_DIM, GlassLevel.BACKGROUND_BLUR)
     ),
+    WALLPAPER_DIM(
+        R.string.mod_wallpaper_dim,
+        R.string.page_wallpaper_dim_title,
+        R.string.mod_wallpaper_dim_summary,
+        GlassToggle.WALLPAPER_DIM,
+        null,
+        false,
+        listOf(GlassLevel.WALLPAPER_DIM)
+    ),
     TILES(
         R.string.mod_tiles,
         R.string.page_tiles_title,
