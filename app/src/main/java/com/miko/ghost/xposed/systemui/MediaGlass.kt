@@ -253,8 +253,9 @@ object MediaGlass {
         }
     }
 
-    private fun mediaContentAlpha(hasArt: Boolean): Float =
-        if (hasArt) 1f - (1f - GlassConfig.mediaTint) * ART_TRANSPARENCY_RATIO else GlassConfig.mediaTint
+    // The media card carries the glass itself. Keep the artwork and controls at full opacity so the old stock
+    // tint/scrim does not read through the glass.
+    private fun mediaContentAlpha(hasArt: Boolean): Float = FULL_ALPHA
 
     private fun refreshLegacyMedia() {
         mainHandler.post { mediaPanels.toList().forEach { applyLegacyMediaGlass(it) } }

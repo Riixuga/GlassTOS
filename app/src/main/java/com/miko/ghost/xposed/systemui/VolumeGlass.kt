@@ -26,7 +26,6 @@ import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.hookMatching
 import com.miko.ghost.xposed.hook.hookMatchingBefore
 import com.miko.ghost.xposed.hook.proceedWithArgs
-import com.miko.ghost.xposed.hook.setField
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.util.Collections
@@ -39,7 +38,6 @@ object VolumeGlass {
     private const val RINGER_BINDER = "${SystemUiModule.PACKAGE}.volume.dialog.ringer.ui.binder.VolumeDialogRingerViewBinder"
     private const val SETTINGS_BINDER = "${SystemUiModule.PACKAGE}.volume.dialog.settings.ui.binder.VolumeDialogSettingsButtonViewBinder"
     private const val TR_DIALOG = "${SystemUiModule.PACKAGE}.volume.TrVolumeDialogImpl"
-    private const val TR_SEEKBAR = "com.transsion.systemui.widget.TrSeekbar"
     private const val SLIDER_TRACK_KT = "${SystemUiModule.PACKAGE}.volume.dialog.sliders.ui.compose.VolumeDialogSliderTrackKt"
     private const val SLIDER_DEFAULTS = "androidx.compose.material3.SliderDefaults"
     private const val VOLUME_SLIDER_PACKAGE = "${SystemUiModule.PACKAGE}.volume.dialog.sliders."
@@ -49,10 +47,8 @@ object VolumeGlass {
     private const val PANEL_ID = "volume_dialog_background"
     private const val RINGER_ID = "ringer_buttons_background"
     private const val TRANSITION_ALPHA = "mAlpha"
-    private const val SHADOW_FIELD = "mLiquidGlassShadow"
 
     private val views = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
-    private val seekbarFills = WeakHashMap<View, GradientDrawable>()
     private val watchedRoots = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private var panelRef: WeakReference<View>? = null
     private val track = TrackGlass("VolumeGlass", PrefKeys.VOLUME) { panelDim() }
@@ -80,17 +76,6 @@ object VolumeGlass {
         }
         hooks += HookEnv.findClass(TR_DIALOG).hookAllAfter("showH") { chain, _ ->
             wrapDialog(chain.thisObject)
-        }
-        hooks += HookEnv.findClass(TR_SEEKBAR).hookAll("onDraw") { chain ->
-            if (!GlassConfig.volumeActive) return@hookAll chain.proceed()
-            val view = chain.thisObject as? View ?: return@hookAll chain.proceed()
-            val shadow = view.field(SHADOW_FIELD)
-            if (shadow != null) view.setField(SHADOW_FIELD, null)
-            try {
-                chain.proceed()
-            } finally {
-                if (shadow != null) view.setField(SHADOW_FIELD, shadow)
-            }
         }
         val ringer = HookEnv.findClass(RINGER_BINDER)
         hooks += ringer.hookAllAfter("updateBackground") { chain, _ ->
@@ -143,26 +128,6 @@ object VolumeGlass {
         root.post { Guard.run("VolumeGlass.dialog", Unit) { wrapTree(root) } }
     }
 
-    private fun attachSeekbar(view: View) {
-        val fill = seekbarFills.getOrPut(view) { GradientDrawable() }
-        ViewGlassUnderlay.attach(
-            view,
-            PrefKeys.VOLUME,
-            { GlassConfig.volumeActive },
-            { GlassConfig.volumeTint },
-            source = { seekbarFill(view, fill) }
-        )
-    }
-
-    private fun seekbarFill(view: View, fill: GradientDrawable): GradientDrawable {
-        fill.setColor(Color.WHITE)
-        val width = view.width.coerceAtLeast(1)
-        val height = view.height.coerceAtLeast(1)
-        fill.setSize(width, height)
-        fill.cornerRadius = minOf(width, height) / 2f
-        return fill
-    }
-
     private fun watch(root: View) {
         if (!watchedRoots.add(root)) return
         root.viewTreeObserver.addOnGlobalLayoutListener(
@@ -173,7 +138,6 @@ object VolumeGlass {
     }
 
     private fun discover(view: View) {
-        if (view.javaClass.name == TR_SEEKBAR) attachSeekbar(view)
         if (view !in views && SolidShapes.of(view.background) != null) track(view)
         if (view is ImageButton && !ViewGlassUnderlay.isAttached(view) && SolidShapes.of(view.drawable) != null) {
             ViewGlassUnderlay.attach(
@@ -192,7 +156,6 @@ object VolumeGlass {
     }
 
     private fun wrapTree(view: View) {
-        if (view.javaClass.name == TR_SEEKBAR) attachSeekbar(view)
         if (SolidShapes.of(view.background) != null) track(view)
         if (view is ImageButton && !ViewGlassUnderlay.isAttached(view) && SolidShapes.of(view.drawable) != null) {
             ViewGlassUnderlay.attach(
