@@ -179,7 +179,7 @@ object PrefKeys {
     const val DEFAULT_BACKGROUND_DIM = 40f
     const val DEFAULT_BACKGROUND_BLUR = 40f
     // Off by default: the stock wallpaper is already tuned, this only darkens it.
-    const val DEFAULT_WALLPAPER_DIM = 0f
+    const val DEFAULT_WALLPAPER_DIM = 40f
     const val DEFAULT_NOTIFICATION_TINT = 55f
     const val DEFAULT_DOCK_TINT = 30f
     const val DEFAULT_DOCK_CORNER = 0f

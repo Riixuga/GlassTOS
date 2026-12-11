@@ -615,9 +615,19 @@ internal object ClockGearSync {
         hooks += type.hookAll("switchClockGear") { chain ->
             val requested = chain.args.firstOrNull()
             chain.thisObject?.let { remember(it) }
+            val requestedName = (requested as? Enum<*>)?.name
+            // ioslock only shrinks the clock once its dock is scrolled up (state 3) and when album art opens. It
+            // records that as key_switch_gear_to_small = "1". A direct call that asks for the small gear while the
+            // setting still says "0" (tall, i.e. pill/expand states) is the premature shrink; drop it. Calls that
+            // restore the tall gear, or arrive after the setting flipped to "1", pass through.
+            if (requestedName == "SMALL" && setting() == "0") {
+                lastGear = "LARGE"
+                log("switchClockGear SMALL blocked, setting still 0 (state 1/2) (own=$calling)")
+                return@hookAll
+            }
             // Never replace the gear the system asks for: that is the notification, media and ioslock scroll
             // shrink. Only our own call from sync() is already on the wanted gear.
-            lastGear = (requested as? Enum<*>)?.name
+            lastGear = requestedName
             animatingUntil = SystemClock.uptimeMillis() + ANIMATION_MS
             log("switchClockGear $lastGear from the system (setting=${setting()}, own=$calling)")
             chain.proceed()
