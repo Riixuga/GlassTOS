@@ -11,6 +11,8 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.ImageButton
+import android.widget.ImageView
 import androidx.core.graphics.ColorUtils
 import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.compose.ComposeToolkit
@@ -121,6 +123,17 @@ object VolumeGlass {
 
     private fun discover(view: View) {
         if (view !in views && SolidShapes.of(view.background) != null) track(view)
+        if (view is ImageButton && !ViewGlassUnderlay.isAttached(view) && SolidShapes.of(view.drawable) != null) {
+            ViewGlassUnderlay.attach(
+                view,
+                PrefKeys.VOLUME,
+                { GlassConfig.volumeActive },
+                { GlassConfig.volumeTint },
+                source = { (it as? ImageView)?.drawable?.let { icon -> SolidShapes.of(icon) } },
+                imageContent = true,
+                rimOnTop = true
+            )
+        }
         if (view is ViewGroup) {
             for (index in 0 until view.childCount) discover(view.getChildAt(index))
         }
@@ -128,6 +141,17 @@ object VolumeGlass {
 
     private fun wrapTree(view: View) {
         if (SolidShapes.of(view.background) != null) track(view)
+        if (view is ImageButton && !ViewGlassUnderlay.isAttached(view) && SolidShapes.of(view.drawable) != null) {
+            ViewGlassUnderlay.attach(
+                view,
+                PrefKeys.VOLUME,
+                { GlassConfig.volumeActive },
+                { GlassConfig.volumeTint },
+                source = { (it as? ImageView)?.drawable?.let { icon -> SolidShapes.of(icon) } },
+                imageContent = true,
+                rimOnTop = true
+            )
+        }
         if (view is ViewGroup) {
             for (index in 0 until view.childCount) wrapTree(view.getChildAt(index))
         }
