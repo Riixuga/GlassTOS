@@ -1,8 +1,10 @@
 package com.miko.ghost.xposed.systemui
 
+import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import androidx.core.graphics.ColorUtils
 import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.compose.ComposeModifiers
@@ -27,8 +29,11 @@ object QsTileGlass {
 
     private const val TILE_DEFAULTS = "${SystemUiModule.PACKAGE}.qs.panels.ui.compose.infinitegrid.TileDefaults"
     private const val TILE_KT = "${SystemUiModule.PACKAGE}.qs.panels.ui.compose.infinitegrid.TileKt"
+    private const val TR_ICON_FRAME = "com.transsion.systemui.qs.tileimpl.TrIconFrame"
     private const val STATE_ACTIVE = 2
     private const val RGB_MASK = 0x00FFFFFF
+    private const val OPAQUE = 255
+    private const val RADII = 8
     private const val EXPANDABLE_CONTROLLER_KT = "com.android.compose.animation.ExpandableControllerKt"
 
     private val tileModifierToOriginal = WeakHashMap<Any, Any>()
@@ -54,6 +59,17 @@ object QsTileGlass {
         hooks += HookEnv.findClass(TILE_DEFAULTS).hookAllAfter("getColorForState") { chain, result ->
             captureRecomposeScope(chain.executable as Method, chain.args)
             if (GlassConfig.tilesActive) applyGlassTileAlpha(chain.args.firstOrNull(), result)
+        }
+        // Transsion's QS uses view tiles, not the Compose tile path. The round tile background is painted by
+        // TrIconFrame, so draw our glass there and skip the stock liquid-glass frame.
+        hooks += HookEnv.findClass(TR_ICON_FRAME).hookAll("onDraw") { chain ->
+            if (!GlassConfig.tilesActive) return@hookAll chain.proceed()
+            val view = chain.thisObject as? View ?: return@hookAll chain.proceed()
+            val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAll chain.proceed()
+            Guard.run("QsTileGlass.icon_frame", Unit) {
+                drawViewGlass(view, canvas, view.field("mState") as? Int ?: 1)
+            }
+            null
         }
         return hooks
     }
@@ -91,6 +107,28 @@ object QsTileGlass {
             tileModifierToOriginal[it] = original
             args[modifierIndex] = it
         }
+    }
+
+    private fun drawViewGlass(view: View, canvas: Canvas, state: Int) {
+        if (view.width <= 0 || view.height <= 0 || !view.isAttachedToWindow) return
+        val active = state == STATE_ACTIVE
+        val tint = if (active) GlassConfig.activeTileTint else GlassConfig.tileTint
+        val base = if (active) Color.WHITE else Color.BLACK
+        val color = ColorUtils.setAlphaComponent(base, (OPAQUE * tint).roundToInt().coerceIn(0, OPAQUE))
+        val radius = minOf(view.width, view.height) / 2f
+        val surface = GlassConfig.surface(PrefKeys.TILES)
+        ComposeLiquidGlass.drawView(
+            view,
+            canvas,
+            0f,
+            0f,
+            view.width.toFloat(),
+            view.height.toFloat(),
+            FloatArray(RADII) { radius },
+            surface.blurRadiusPx,
+            color,
+            surface.style
+        )
     }
 
     private fun drawTileGlass(drawScope: Any, shape: Any, state: ExpandableState) {

@@ -1,6 +1,7 @@
 package com.miko.ghost.xposed.systemui
 
 import android.app.Dialog
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.DrawableWrapper
@@ -16,6 +17,7 @@ import android.widget.ImageView
 import androidx.core.graphics.ColorUtils
 import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.compose.ComposeToolkit
+import com.miko.ghost.xposed.glass.ComposeLiquidGlass
 import com.miko.ghost.xposed.glass.GlassJoin
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
@@ -25,6 +27,7 @@ import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.hookMatching
 import com.miko.ghost.xposed.hook.hookMatchingBefore
 import com.miko.ghost.xposed.hook.proceedWithArgs
+import com.miko.ghost.xposed.hook.setField
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.util.Collections
@@ -36,6 +39,8 @@ object VolumeGlass {
     private const val DIALOG_BINDER = "${SystemUiModule.PACKAGE}.volume.dialog.ui.binder.VolumeDialogViewBinder"
     private const val RINGER_BINDER = "${SystemUiModule.PACKAGE}.volume.dialog.ringer.ui.binder.VolumeDialogRingerViewBinder"
     private const val SETTINGS_BINDER = "${SystemUiModule.PACKAGE}.volume.dialog.settings.ui.binder.VolumeDialogSettingsButtonViewBinder"
+    private const val TR_DIALOG = "${SystemUiModule.PACKAGE}.volume.TrVolumeDialogImpl"
+    private const val TR_SEEKBAR = "com.transsion.systemui.widget.TrSeekbar"
     private const val SLIDER_TRACK_KT = "${SystemUiModule.PACKAGE}.volume.dialog.sliders.ui.compose.VolumeDialogSliderTrackKt"
     private const val SLIDER_DEFAULTS = "androidx.compose.material3.SliderDefaults"
     private const val VOLUME_SLIDER_PACKAGE = "${SystemUiModule.PACKAGE}.volume.dialog.sliders."
@@ -45,6 +50,8 @@ object VolumeGlass {
     private const val PANEL_ID = "volume_dialog_background"
     private const val RINGER_ID = "ringer_buttons_background"
     private const val TRANSITION_ALPHA = "mAlpha"
+    private const val SHADOW_FIELD = "mLiquidGlassShadow"
+    private const val RADII = 8
 
     private val views = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val watchedRoots = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
@@ -68,6 +75,27 @@ object VolumeGlass {
         hooks += HookEnv.findClass(SETTINGS_BINDER).hookAllAfter("bind") { chain, _ ->
             val root = chain.args.firstOrNull { it is View } as? View ?: return@hookAllAfter
             wrapTree(root)
+        }
+        hooks += HookEnv.findClass(TR_DIALOG).hookAllAfter("initDialog") { chain, _ ->
+            wrapDialog(chain.thisObject)
+        }
+        hooks += HookEnv.findClass(TR_DIALOG).hookAllAfter("showH") { chain, _ ->
+            wrapDialog(chain.thisObject)
+        }
+        hooks += HookEnv.findClass(TR_SEEKBAR).hookAll("onDraw") { chain ->
+            if (!GlassConfig.volumeActive) return@hookAll chain.proceed()
+            val view = chain.thisObject as? View ?: return@hookAll chain.proceed()
+            val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAll chain.proceed()
+            val shadow = view.field(SHADOW_FIELD)
+            Guard.run("VolumeGlass.seekbar", Unit) {
+                if (shadow != null) view.setField(SHADOW_FIELD, null)
+                drawSeekbar(view, canvas)
+            }
+            try {
+                chain.proceed()
+            } finally {
+                if (shadow != null) view.setField(SHADOW_FIELD, shadow)
+            }
         }
         val ringer = HookEnv.findClass(RINGER_BINDER)
         hooks += ringer.hookAllAfter("updateBackground") { chain, _ ->
@@ -110,6 +138,36 @@ object VolumeGlass {
             views.toList().forEach { apply(it) }
             recomposeScopes.toList().forEach { it.call("invalidateForResult", null) }
         }
+    }
+
+    private fun wrapDialog(dialog: Any?) {
+        val root = dialog?.field("mDialogRootView") as? View
+            ?: dialog?.field("mDialogView") as? View
+            ?: return
+        watch(root)
+        root.post { Guard.run("VolumeGlass.dialog", Unit) { wrapTree(root) } }
+    }
+
+    private fun drawSeekbar(view: View, canvas: Canvas) {
+        if (view.width <= 0 || view.height <= 0 || !view.isAttachedToWindow) return
+        val surface = GlassConfig.surface(PrefKeys.VOLUME)
+        val radius = minOf(view.width, view.height) / 2f
+        val color = ColorUtils.setAlphaComponent(
+            Color.WHITE,
+            (OPAQUE * GlassConfig.volumeTint).roundToInt().coerceIn(0, OPAQUE)
+        )
+        ComposeLiquidGlass.drawView(
+            view,
+            canvas,
+            0f,
+            0f,
+            view.width.toFloat(),
+            view.height.toFloat(),
+            FloatArray(RADII) { radius },
+            surface.blurRadiusPx,
+            color,
+            surface.style
+        )
     }
 
     private fun watch(root: View) {
