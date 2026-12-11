@@ -623,7 +623,7 @@ internal object ClockGearSync {
             if (requestedName == "SMALL" && setting() == "0") {
                 lastGear = "LARGE"
                 log("switchClockGear SMALL blocked, setting still 0 (state 1/2) (own=$calling)")
-                return@hookAll
+                return@hookAll null
             }
             // Never replace the gear the system asks for: that is the notification, media and ioslock scroll
             // shrink. Only our own call from sync() is already on the wanted gear.
