@@ -51,7 +51,16 @@ jobs:
           fi
 
       - name: Build Release APK
-        run: ./gradlew assembleRelease
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease --console=plain 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E "^e: |error:|FAILURE:" build.log | head -20 | while IFS= read -r line; do
+              echo "::error title=build::${line}"
+            done
+          fi
+          exit "$status"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
