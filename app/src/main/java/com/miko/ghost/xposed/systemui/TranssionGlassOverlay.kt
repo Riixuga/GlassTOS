@@ -242,10 +242,10 @@ object TranssionGlassOverlay {
         }
     }
 
-    // The media card skips the stock shadow (see drawMediaCard), so the media marker is no longer needed here.
+    // The QS media card is now treated as a quick tile (see drawMediaCard), so any media marker maps to tiles.
     private fun surfaceKey(): String? = when {
         inVolume.get() == true -> PrefKeys.VOLUME
-        inMedia.get() == true -> PrefKeys.MEDIA
+        inMedia.get() == true -> PrefKeys.TILES
         inTile.get() == true -> PrefKeys.TILES
         else -> null
     }
@@ -254,7 +254,7 @@ object TranssionGlassOverlay {
         val lower = caller.lowercase()
         return when {
             lower.contains("volume") || lower.contains("seek") -> PrefKeys.VOLUME
-            lower.contains("media") -> PrefKeys.MEDIA
+            lower.contains("media") -> PrefKeys.TILES
             else -> PrefKeys.TILES
         }
     }
@@ -320,7 +320,7 @@ object TranssionGlassOverlay {
     // glass covers exactly the card. The children (artwork, title, buttons) still draw on top of it.
     private fun drawMediaCard(chain: Chain, view: View): Any? {
         val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
-        if (!GlassConfig.mediaActive) {
+        if (!GlassConfig.tilesActive) {
             view.setField("mShouldDrawLiquidFrame", true)
             return chain.proceed()
         }
@@ -342,7 +342,7 @@ object TranssionGlassOverlay {
             }
             withView(view) {
                 scratch.set(0f, 0f, width.toFloat(), height.toFloat())
-                drawSurface(canvas, scratch, radius, PrefKeys.MEDIA)
+                drawSurface(canvas, scratch, radius, PrefKeys.TILES)
             }
         }
         return result

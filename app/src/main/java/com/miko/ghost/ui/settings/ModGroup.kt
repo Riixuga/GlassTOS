@@ -8,12 +8,12 @@ enum class ModGroup(@param:StringRes val title: Int, @param:DrawableRes val icon
     QUICK_SETTINGS(
         R.string.group_quick_settings,
         R.drawable.ic_section_quick_settings,
-        listOf(GlassPage.BACKGROUND, GlassPage.TILES, GlassPage.FOOTER, GlassPage.VOLUME, GlassPage.MEDIA)
+        listOf(GlassPage.BACKGROUND, GlassPage.TILES, GlassPage.FOOTER, GlassPage.VOLUME)
     ),
     NOTIFICATIONS(
         R.string.group_notifications,
         R.drawable.ic_section_notifications,
-        listOf(GlassPage.NOTIFICATIONS, GlassPage.HEADS_UP)
+        listOf(GlassPage.NOTIFICATIONS, GlassPage.HEADS_UP, GlassPage.MEDIA)
     ),
     DYNAMIC_ISLAND(
         R.string.group_dynamic_island,

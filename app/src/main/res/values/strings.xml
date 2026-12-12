@@ -120,7 +120,7 @@
     <string name="mod_brightness_summary">Glass brightness track</string>
     <string name="page_brightness_title">Brightness slider</string>
     <string name="mod_media">Media player</string>
-    <string name="mod_media_summary">Glass media card</string>
+    <string name="mod_media_summary">Media player in the notification dock</string>
     <string name="page_media_title">Media player</string>
     <string name="mod_notifications">Notifications</string>
     <string name="mod_notifications_summary">Glass notification cards</string>
