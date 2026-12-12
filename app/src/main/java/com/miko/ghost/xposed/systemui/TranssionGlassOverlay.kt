@@ -155,24 +155,34 @@ object TranssionGlassOverlay {
         }
 
                 hooks += shadowClass.hookAllAfter("draw") { chain, _ ->
-            var key = surfaceKey()
+            val shadowObj = chain.thisObject
+            val hadLive = liveView.get() != null
+            val foundView = if (!hadLive) findViewInShadow(shadowObj) else liveView.get()
             val callerFrame = Thread.currentThread().stackTrace.firstOrNull { frame ->
                 frame.className.contains("systemui") && !frame.className.contains("LiquidGlassShadow")
             }
             val callerFull = callerFrame?.className
             val callerSimple = callerFull?.substringAfterLast('.')
+            var key = surfaceKey(foundView)
             if (key == null && callerFull != null) {
-                val lower = callerFull.lowercase()
-                val relevant = lower.contains("tile") || lower.contains("qs") || lower.contains("qc") ||
-                    lower.contains("volume") || lower.contains("media") || lower.contains("seek") ||
-                    lower.contains("control") || lower.contains("detail") || lower.contains("card") ||
-                    lower.contains("item") || lower.contains("panel")
-                if (relevant) {
+                val lowerCaller = callerFull.lowercase()
+                val lowerView = foundView?.javaClass?.name?.lowercase().orEmpty()
+                val isRelevant = relevant(lowerCaller) || relevant(lowerView)
+                if (isRelevant) {
                     if (callerSimple != null && loggedShadowCallers.add(callerSimple)) {
                         HookEnv.log("TranssionGlassOverlay: shadow draw without a QS/media/volume marker from $callerSimple, skipped")
                     }
-                    autoHook(callerFull)
-                    key = inferKey(callerFull)
+                    autoHook(callerFull, callerFrame?.methodName ?: "onDraw")
+                    key = when {
+                        lowerCaller.contains("volume") || lowerCaller.contains("seek") || lowerView.contains("volume") || lowerView.contains("seek") -> PrefKeys.VOLUME
+                        else -> PrefKeys.TILES
+                    }
+                }
+            }
+            if (key == null && foundView != null) {
+                val lowerView = foundView.javaClass.name.lowercase()
+                if (relevant(lowerView)) {
+                    key = if (lowerView.contains("volume") || lowerView.contains("seek")) PrefKeys.VOLUME else PrefKeys.TILES
                 }
             }
             if (key == null) {
@@ -183,10 +193,7 @@ object TranssionGlassOverlay {
                 return@hookAllAfter
             }
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
-            val shadowObj = chain.thisObject
-            val hadLive = liveView.get() != null
-            val autoView = if (!hadLive) findViewInShadow(shadowObj) else null
-            if (autoView != null) liveView.set(autoView)
+            if (!hadLive && foundView != null) liveView.set(foundView)
             Guard.run("TranssionGlassOverlay.shadow", Unit) {
                 if (key == PrefKeys.VOLUME) volumeDrawn.set(true)
                 if (loggedKeys.add(key)) {
@@ -196,7 +203,7 @@ object TranssionGlassOverlay {
                 }
                 drawShadow(shadowObj, canvas, key)
             }
-            if (autoView != null) liveView.set(null)
+            if (!hadLive && foundView != null) liveView.set(null)
         }
         val pluginItemBgClass = HookEnv.findClass(PLUGIN_QS_ITEM_VIEW)
         val qcToggleClass = HookEnv.findClass(QC_TOGGLE_SEEKBAR)
@@ -244,11 +251,24 @@ object TranssionGlassOverlay {
     }
 
     // The QS media card is now treated as a quick tile (see drawMediaCard), so any media marker maps to tiles.
-    private fun surfaceKey(): String? = when {
+    private fun surfaceKey(view: View? = null): String? = when {
         inVolume.get() == true -> PrefKeys.VOLUME
         inMedia.get() == true -> PrefKeys.TILES
         inTile.get() == true -> PrefKeys.TILES
-        else -> null
+        else -> {
+            val name = view?.javaClass?.name?.lowercase().orEmpty()
+            if (name.isEmpty() || !relevant(name)) null
+            else if (name.contains("volume") || name.contains("seek")) PrefKeys.VOLUME
+            else PrefKeys.TILES
+        }
+    }
+
+    private fun relevant(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.contains("tile") || lower.contains("qs") || lower.contains("qc") ||
+            lower.contains("volume") || lower.contains("media") || lower.contains("seek") ||
+            lower.contains("control") || lower.contains("detail") || lower.contains("card") ||
+            lower.contains("item") || lower.contains("panel")
     }
 
     private fun inferKey(caller: String): String? {
@@ -277,14 +297,20 @@ object TranssionGlassOverlay {
         return null
     }
 
-    private fun autoHook(className: String) {
-        if (!autoHooked.add(className)) return
+    private fun autoHook(className: String, methodName: String = "onDraw") {
+        val key = "$className#$methodName"
+        if (!autoHooked.add(key)) return
         val cls = HookEnv.findClass(className) ?: return
         val method = try {
-            cls.getDeclaredMethod("onDraw", Canvas::class.java)
+            cls.declaredMethods.firstOrNull { m ->
+                m.name == methodName && m.parameterTypes.any { it == Canvas::class.java }
+            } ?: cls.declaredMethods.firstOrNull { m ->
+                m.name == "onDraw" && m.parameterTypes.any { it == Canvas::class.java }
+            }
         } catch (_: Throwable) {
             null
         } ?: return
+        method.isAccessible = true
         val lower = className.lowercase()
         val isVolume = lower.contains("volume") || lower.contains("seek")
         val isMedia = lower.contains("media")
@@ -314,7 +340,7 @@ object TranssionGlassOverlay {
                 if (prevLive == null) liveView.remove() else liveView.set(prevLive)
             }
         }
-        HookEnv.log("TranssionGlassOverlay: auto-hooked $className (volume=$isVolume media=$isMedia)")
+        HookEnv.log("TranssionGlassOverlay: auto-hooked $className#$methodName (volume=$isVolume media=$isMedia)")
     }
 
     // The card's own glass is drawn here instead of through the shadow, so the stock shadow is skipped and the

@@ -99,18 +99,47 @@ object MediaGlass {
 
     private fun hideStockMediaGlass(view: View) {
         if (view.extra(MEDIA_STOCK_GLASS_FIELD) != null) return
-        val stock = view.field("glassDrawable") ?: view.field("mGlassDrawable") ?: return
-        view.setExtra(MEDIA_STOCK_GLASS_FIELD, stock)
-        view.setField("glassDrawable", null)
-        if (view.field("mGlassDrawable") != null) view.setField("mGlassDrawable", null)
+        val saved = java.util.ArrayList<Pair<String, Any?>>()
+        var cls: Class<*>? = view.javaClass
+        while (cls != null && cls != Any::class.java) {
+            for (f in cls.declaredFields) {
+                val lower = f.name.lowercase()
+                if (lower.contains("glass") || lower.contains("scrim") || lower.contains("dim")) {
+                    try {
+                        f.isAccessible = true
+                        val value = f.get(view)
+                        if (value != null) {
+                            saved.add(f.name to value)
+                            f.set(view, null)
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            cls = cls.superclass
+        }
+        if (saved.isEmpty()) return
+        view.setExtra(MEDIA_STOCK_GLASS_FIELD, saved)
         mediaGlassViews.add(view)
-        HookEnv.log("MediaGlass: XOS glassDrawable hidden while the media glass draws")
+        HookEnv.log(
+            "MediaGlass: XOS glass/scrim/dim fields hidden on ${view.javaClass.simpleName}: " +
+                saved.map { it.first }
+        )
     }
 
     private fun restoreStockMediaGlass() {
         mediaGlassViews.toList().forEach { view ->
-            val stock = view.extra(MEDIA_STOCK_GLASS_FIELD) as? Any
-            if (stock != null && view.field("glassDrawable") == null) view.setField("glassDrawable", stock)
+            val saved = view.extra(MEDIA_STOCK_GLASS_FIELD)
+            if (saved is List<*>) {
+                saved.forEach { item ->
+                    val pair = item as? Pair<*, *> ?: return@forEach
+                    val name = pair.first as? String ?: return@forEach
+                    try {
+                        view.setField(name, pair.second)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
             view.setExtra(MEDIA_STOCK_GLASS_FIELD, null)
             mediaGlassViews.remove(view)
             view.invalidate()
