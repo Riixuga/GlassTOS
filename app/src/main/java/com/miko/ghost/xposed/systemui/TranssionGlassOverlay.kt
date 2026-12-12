@@ -98,7 +98,9 @@ object TranssionGlassOverlay {
         hooks += HookEnv.findClass(TR_SEEKBAR).hookAll("onDraw") { chain ->
             inVolume.set(true)
             volumeDrawn.set(false)
-            liveView.set(chain.thisObject as? View)
+            val view = chain.thisObject as? View
+            liveView.set(view)
+            view?.let { ComposeLiquidGlass.keepAlive(it, true) }
             try {
                 val result = chain.proceed()
                 if (GlassConfig.volumeActive && volumeDrawn.get() != true) {
@@ -138,7 +140,9 @@ object TranssionGlassOverlay {
         hooks += HookEnv.findClass(TR_EXTENSION_VOLUME_VIEW).hookAll("onDraw") { chain ->
             inVolume.set(true)
             volumeDrawn.set(false)
-            liveView.set(chain.thisObject as? View)
+            val view = chain.thisObject as? View
+            liveView.set(view)
+            view?.let { ComposeLiquidGlass.keepAlive(it, true) }
             try {
                 chain.proceed()
             } finally {
@@ -150,7 +154,9 @@ object TranssionGlassOverlay {
         hooks += HookEnv.findClass(TR_VOLUME_FRAME_LAYOUT_VIEW).hookAll("onDraw") { chain ->
             inVolume.set(true)
             volumeDrawn.set(false)
-            liveView.set(chain.thisObject as? View)
+            val view = chain.thisObject as? View
+            liveView.set(view)
+            view?.let { ComposeLiquidGlass.keepAlive(it, true) }
             try {
                 chain.proceed()
             } finally {
@@ -200,6 +206,8 @@ object TranssionGlassOverlay {
             }
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
             if (!hadLive && foundView != null) liveView.set(foundView)
+            foundView?.let { ComposeLiquidGlass.keepAlive(it, true) }
+            liveView.get()?.let { ComposeLiquidGlass.keepAlive(it, true) }
             Guard.run("TranssionGlassOverlay.shadow", Unit) {
                 if (key == PrefKeys.VOLUME) volumeDrawn.set(true)
                 if (loggedKeys.add(key)) {
@@ -239,6 +247,7 @@ object TranssionGlassOverlay {
         val previous = liveView.get()
         flag.set(true)
         liveView.set(view)
+        view?.let { ComposeLiquidGlass.keepAlive(it, true) }
         return try {
             block()
         } finally {
@@ -339,6 +348,7 @@ object TranssionGlassOverlay {
                 inTile.set(true)
                 liveView.set(view)
             }
+            view?.let { ComposeLiquidGlass.keepAlive(it, true) }
             try {
                 chain.proceed()
             } finally {
@@ -376,8 +386,11 @@ object TranssionGlassOverlay {
                 )
             }
             withView(view) {
+                ComposeLiquidGlass.keepAlive(view, true)
                 scratch.set(0f, 0f, width.toFloat(), height.toFloat())
-                drawSurface(canvas, scratch, radius, PrefKeys.TILES)
+                // Only the real backdrop glass is drawn here. The flat fallback (body/rim) read as the thick fake
+                // rim on the media card, so it is skipped; the card stays plain until the first capture frame.
+                drawLive(canvas, scratch, radius, PrefKeys.TILES)
             }
         }
         return result
@@ -387,6 +400,18 @@ object TranssionGlassOverlay {
         PrefKeys.VOLUME -> GlassConfig.volumeActive
         PrefKeys.MEDIA -> GlassConfig.mediaActive
         else -> GlassConfig.tilesActive
+    }
+
+    private fun tintFor(key: String, view: View?): Int {
+        val fraction = when (key) {
+            PrefKeys.VOLUME -> GlassConfig.volumeTint
+            PrefKeys.MEDIA -> GlassConfig.mediaTint
+            else -> {
+                val state = view?.field("mState") as? Int
+                if (state == STATE_ACTIVE) GlassConfig.activeTileTint else GlassConfig.tileTint
+            }
+        }
+        return Color.argb((fraction * 255f).toInt().coerceIn(0, 255), 0, 0, 0)
     }
 
     private fun drawShadow(shadow: Any?, canvas: Canvas, key: String) {
@@ -428,6 +453,7 @@ object TranssionGlassOverlay {
     }
 
     private fun drawSurface(canvas: Canvas, rect: RectF, radius: Float, key: String) {
+        liveView.get()?.let { ComposeLiquidGlass.keepAlive(it, true) }
         val width = rect.width()
         val height = rect.height()
         if (width < MIN_SIZE || height < MIN_SIZE) return
@@ -459,9 +485,11 @@ object TranssionGlassOverlay {
     private fun drawLive(canvas: Canvas, rect: RectF, radius: Float, key: String): Boolean {
         val view = liveView.get() ?: return false
         if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return false
+        ComposeLiquidGlass.keepAlive(view, true)
         val surface = GlassConfig.surface(key)
         val half = minOf(rect.width(), rect.height()) / 2f
         val r = radius.coerceIn(0f, half)
+        val tint = tintFor(key, view)
         val drawn = Guard.run("TranssionGlassOverlay.live", false) {
             ComposeLiquidGlass.drawView(
                 view,
@@ -472,7 +500,7 @@ object TranssionGlassOverlay {
                 rect.height(),
                 FloatArray(8) { r },
                 surface.blurRadiusPx,
-                Color.TRANSPARENT,
+                tint,
                 surface.style
             )
         }

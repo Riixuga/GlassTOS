@@ -299,7 +299,7 @@ object MediaGlass {
                 view.height.toFloat(),
                 FloatArray(8) { radius },
                 GlassConfig.surface(PrefKeys.MEDIA).blurRadiusPx,
-                Color.TRANSPARENT,
+                Color.argb((GlassConfig.mediaTint * 255f).toInt().coerceIn(0, 255), 0, 0, 0),
                 GlassConfig.surface(PrefKeys.MEDIA).style.copy(overlay = true),
                 key = 1
             )
@@ -377,7 +377,7 @@ object MediaGlass {
                 drawScope,
                 shape,
                 GlassConfig.surface(PrefKeys.MEDIA).blurRadiusPx,
-                Color.TRANSPARENT,
+                Color.argb((GlassConfig.mediaTint * 255f).toInt().coerceIn(0, 255), 0, 0, 0),
                 GlassConfig.surface(PrefKeys.MEDIA).style
             )
         }
@@ -401,7 +401,7 @@ object MediaGlass {
                 drawScope,
                 shape,
                 GlassConfig.surface(PrefKeys.MEDIA).blurRadiusPx,
-                Color.TRANSPARENT,
+                Color.argb((GlassConfig.mediaTint * 255f).toInt().coerceIn(0, 255), 0, 0, 0),
                 GlassConfig.surface(PrefKeys.MEDIA).style.copy(overlay = true),
                 key = 1
             )
