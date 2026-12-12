@@ -48,7 +48,7 @@ enum class GlassPage(
         GlassToggle.TILES,
         GlassSurface.TILES,
         true,
-        listOf(GlassLevel.TILE_TINT, GlassLevel.ACTIVE_TILE_TINT, GlassLevel.TILE_DIM)
+        listOf(GlassLevel.TILE_TINT, GlassLevel.ACTIVE_TILE_TINT)
     ),
     FOOTER(
         R.string.mod_footer,
@@ -84,7 +84,7 @@ enum class GlassPage(
         GlassToggle.NOTIFICATIONS,
         GlassSurface.NOTIFICATIONS,
         true,
-        listOf(GlassLevel.NOTIFICATION_TINT, GlassLevel.NOTIFICATION_DIM, GlassLevel.NOTIFICATION_FOOTER_TINT)
+        listOf(GlassLevel.NOTIFICATION_TINT, GlassLevel.NOTIFICATION_FOOTER_TINT)
     ),
     HEADS_UP(
         R.string.mod_heads_up,
@@ -157,7 +157,7 @@ enum class GlassPage(
         GlassToggle.VOLUME,
         GlassSurface.VOLUME,
         true,
-        listOf(GlassLevel.VOLUME_TINT, GlassLevel.VOLUME_SLIDER_TINT, GlassLevel.ACTIVE_VOLUME_SLIDER_TINT, GlassLevel.VOLUME_DIM)
+        listOf(GlassLevel.VOLUME_TINT, GlassLevel.VOLUME_SLIDER_TINT, GlassLevel.ACTIVE_VOLUME_SLIDER_TINT)
     ),
     POWER_MENU(
         R.string.mod_power_menu,
@@ -205,7 +205,7 @@ enum class GlassPage(
         GlassToggle.VOLUME_PANEL,
         GlassSurface.VOLUME_PANEL,
         true,
-        listOf(GlassLevel.VOLUME_PANEL_TINT, GlassLevel.VOLUME_PANEL_BUTTON_TINT, GlassLevel.ACTIVE_VOLUME_PANEL_BUTTON_TINT, GlassLevel.VOLUME_PANEL_SLIDER_TINT, GlassLevel.ACTIVE_VOLUME_PANEL_SLIDER_TINT, GlassLevel.VOLUME_PANEL_DIM)
+        listOf(GlassLevel.VOLUME_PANEL_TINT, GlassLevel.VOLUME_PANEL_BUTTON_TINT, GlassLevel.ACTIVE_VOLUME_PANEL_BUTTON_TINT, GlassLevel.VOLUME_PANEL_SLIDER_TINT, GlassLevel.ACTIVE_VOLUME_PANEL_SLIDER_TINT)
     ),
     DIALOGS(
         R.string.mod_dialogs,

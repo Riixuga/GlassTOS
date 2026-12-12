@@ -288,7 +288,7 @@ object NotificationGlass {
                     null
                 }
                 val tint = if (tintColor == null) {
-                    Color.argb((GlassConfig.notificationDim * 255).roundToInt().coerceIn(0, 255), 0, 0, 0)
+                    Color.argb(NOTIFICATION_DIM_ALPHA, 0, 0, 0)
                 } else {
                     withOpacity(tintColor, tintLevel * drawableAlpha / 255f * blackTintFactor(tintColor))
                 }
@@ -520,9 +520,8 @@ object NotificationGlass {
     // Darkens the notification glass a little, so white text on a light card stays readable. The colour keeps its own
     // alpha and only its RGB is scaled. Without a row colour, a black tint at NOTIFICATION_DIM_ALPHA is used.
     private fun darkenNotificationTint(tint: Int?): Int {
-        val dim = GlassConfig.notificationDim
-        if (tint == null || Color.alpha(tint) == 0) return Color.argb((dim * 255).roundToInt().coerceIn(0, 255), 0, 0, 0)
-        val keep = 1f - dim
+        if (tint == null || Color.alpha(tint) == 0) return Color.argb(NOTIFICATION_DIM_ALPHA, 0, 0, 0)
+        val keep = 1f - NOTIFICATION_DIM_STRENGTH
         return Color.argb(
             Color.alpha(tint),
             (Color.red(tint) * keep).toInt(),

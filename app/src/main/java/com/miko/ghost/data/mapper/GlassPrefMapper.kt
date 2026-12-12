@@ -74,10 +74,6 @@ object GlassPrefMapper {
         GlassLevel.BACKGROUND_BLUR -> PrefKeys.BACKGROUND_BLUR
         GlassLevel.WALLPAPER_DIM -> PrefKeys.WALLPAPER_DIM_AMOUNT
         GlassLevel.NOTIFICATION_TINT -> PrefKeys.NOTIFICATION_TINT
-        GlassLevel.NOTIFICATION_DIM -> PrefKeys.NOTIFICATION_DIM
-        GlassLevel.TILE_DIM -> PrefKeys.TILE_DIM
-        GlassLevel.VOLUME_DIM -> PrefKeys.VOLUME_DIM
-        GlassLevel.VOLUME_PANEL_DIM -> PrefKeys.VOLUME_PANEL_DIM
         GlassLevel.DOCK_TINT -> PrefKeys.DOCK_TINT
         GlassLevel.DOCK_CORNER -> PrefKeys.DOCK_CORNER
         GlassLevel.FOLDER_TINT -> PrefKeys.FOLDER_TINT
@@ -144,10 +140,6 @@ object GlassPrefMapper {
         GlassLevel.BACKGROUND_BLUR -> PrefKeys.DEFAULT_BACKGROUND_BLUR
         GlassLevel.WALLPAPER_DIM -> PrefKeys.DEFAULT_WALLPAPER_DIM
         GlassLevel.NOTIFICATION_TINT -> PrefKeys.DEFAULT_NOTIFICATION_TINT
-        GlassLevel.NOTIFICATION_DIM -> PrefKeys.DEFAULT_NOTIFICATION_DIM
-        GlassLevel.TILE_DIM -> PrefKeys.DEFAULT_TILE_DIM
-        GlassLevel.VOLUME_DIM -> PrefKeys.DEFAULT_VOLUME_DIM
-        GlassLevel.VOLUME_PANEL_DIM -> PrefKeys.DEFAULT_VOLUME_PANEL_DIM
         GlassLevel.DOCK_TINT -> PrefKeys.DEFAULT_DOCK_TINT
         GlassLevel.DOCK_CORNER -> PrefKeys.DEFAULT_DOCK_CORNER
         GlassLevel.FOLDER_TINT -> PrefKeys.DEFAULT_FOLDER_TINT

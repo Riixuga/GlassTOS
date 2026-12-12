@@ -411,24 +411,7 @@ object TranssionGlassOverlay {
                 if (state == STATE_ACTIVE) GlassConfig.activeTileTint else GlassConfig.tileTint
             }
         }
-        val dim = when (key) {
-            PrefKeys.VOLUME -> GlassConfig.volumeDim
-            else -> GlassConfig.tileDim
-        }
-        // Use the system accent colour instead of a flat black dim, so the glass follows the system palette.
-        val accent = view?.context?.theme?.let { theme ->
-            val value = android.util.TypedValue()
-            if (theme.resolveAttribute(android.R.attr.colorAccent, value, true)) value.data else 0
-        } ?: 0
-        val baseColor = if (accent != 0) accent else Color.WHITE
-        val alpha = (fraction * 255f).toInt().coerceIn(0, 255)
-        val keep = 1f - dim.coerceIn(0f, 1f)
-        return Color.argb(
-            alpha,
-            (Color.red(baseColor) * keep).toInt().coerceIn(0, 255),
-            (Color.green(baseColor) * keep).toInt().coerceIn(0, 255),
-            (Color.blue(baseColor) * keep).toInt().coerceIn(0, 255)
-        )
+        return Color.argb((fraction * 255f).toInt().coerceIn(0, 255), 0, 0, 0)
     }
 
     private fun drawShadow(shadow: Any?, canvas: Canvas, key: String) {
