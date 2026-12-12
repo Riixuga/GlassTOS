@@ -8,6 +8,7 @@ import androidx.core.graphics.ColorUtils
 import com.miko.ghost.domain.model.BatterySaverBackground
 import com.miko.ghost.xposed.compose.ComposeToolkit
 import com.miko.ghost.xposed.glass.BackdropZoom
+import com.miko.ghost.xposed.glass.ComposeLiquidGlass
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.call
@@ -32,6 +33,7 @@ object ShadeGlass {
     private const val PANEL_SCRIM_KT = "${SystemUiModule.PACKAGE}.shade.ui.composable.ShadePanelScrimKt"
     private const val BACKGROUND_KT = "androidx.compose.foundation.BackgroundKt"
     private const val SHADE_WINDOW_TITLE = "NotificationShade"
+    private const val SHADE_WINDOW_VIEW = "${SystemUiModule.PACKAGE}.shade.NotificationShadeWindowView"
     private const val OPAQUE = 255
     private const val SEMI_TRANSPARENT_ALPHA = 0.85f
     private const val SEMI_TRANSPARENT_PANEL_ALPHA = 0.92f
@@ -48,6 +50,8 @@ object ShadeGlass {
     private var behindAlpha = 0f
     private var splitShadeId: Int? = null
     private var panelDepth = 0
+    @Volatile
+    private var shadeOpen = false
     private var panelScrimSeen = false
     private val panelScopes = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
     // Scrim gate. Independent of ComposeLiquidGlass / BackdropCapture (GlassConfig.isActive), which can be false
@@ -145,6 +149,61 @@ object ShadeGlass {
                 val radius = args[1] as? Int ?: return@proceedWithArgs
                 if (radius <= 0) return@proceedWithArgs
                 args[1] = (radius * GlassConfig.backgroundBlur).roundToInt()
+            }
+        }
+
+        // Reset the cached glass backdrop whenever the shade is opened, so it does not keep the app that was on
+        // screen before. The shade window and the status bar controllers are tried in turn; missing classes are
+        // skipped, so the hook degrades gracefully on builds where a name differs.
+        val resetOnOpen: (Any?) -> Unit = { _ ->
+            if (!shadeOpen) {
+                shadeOpen = true
+                mainHandler.post { Guard.run("ShadeGlass.resetBackdrop", Unit) { ComposeLiquidGlass.resetBackdrop() } }
+            }
+        }
+        listOf(
+            SHADE_WINDOW_VIEW,
+            "${SystemUiModule.PACKAGE}.statusbar.phone.StatusBar",
+            "${SystemUiModule.PACKAGE}.statusbar.phone.CentralSurfacesImpl",
+            "${SystemUiModule.PACKAGE}.shade.ShadeControllerImpl"
+        ).forEach { className ->
+            val cls = HookEnv.findClass(className) ?: return@forEach
+            listOf("expandNotificationsPanel", "expandSettingsPanel", "expandQs", "postExpandNotificationPanel", "openQs", "showQs").forEach { methodName ->
+                try {
+                    if (cls.declaredMethods.any { it.name == methodName }) {
+                        hooks += cls.hookAllAfter(methodName) { _, _ ->
+                            mainHandler.post { Guard.run("ShadeGlass.resetBackdrop", Unit) { ComposeLiquidGlass.resetBackdrop() } }
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            try {
+                hooks += cls.hookAll("setVisibility") { chain ->
+                    val view = chain.thisObject as? View
+                    val visible = chain.args.firstOrNull() as? Int
+                    if (visible == View.VISIBLE && !shadeOpen) {
+                        shadeOpen = true
+                        mainHandler.post { Guard.run("ShadeGlass.resetBackdrop", Unit) { ComposeLiquidGlass.resetBackdrop() } }
+                    } else if (visible != null && visible != View.VISIBLE) {
+                        shadeOpen = false
+                    }
+                    chain.proceed()
+                }
+            } catch (_: Throwable) {
+            }
+            try {
+                hooks += cls.hookAll("onWindowVisibilityChanged") { chain ->
+                    val visible = chain.args.firstOrNull() as? Int
+                    if (visible == View.VISIBLE && !shadeOpen) {
+                        shadeOpen = true
+                        mainHandler.post { Guard.run("ShadeGlass.resetBackdrop", Unit) { ComposeLiquidGlass.resetBackdrop() } }
+                    } else if (visible != null && visible != View.VISIBLE) {
+                        shadeOpen = false
+                    }
+                    chain.proceed()
+                }
+            } catch (_: Throwable) {
             }
         }
         return hooks

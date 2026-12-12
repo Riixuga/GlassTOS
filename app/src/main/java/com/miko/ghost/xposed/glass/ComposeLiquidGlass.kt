@@ -892,6 +892,29 @@ object ComposeLiquidGlass : BackdropClient {
         if (on) keepAliveViews[view] = true else keepAliveViews.remove(view)
     }
 
+    @Volatile
+    private var lastBackdropReset = 0L
+
+    // Drops the cached backdrop frames so a stale picture (e.g. the app that was on screen before the shade opened)
+    // is not reused. The capture loop is woken up and asked to take a fresh frame right away. Debounced so a burst of
+    // open events (several controllers firing at once) does not reset the backdrop several times in one gesture.
+    fun resetBackdrop() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastBackdropReset < 500L) return
+        lastBackdropReset = now
+        frame = null
+        frames.clear()
+        previousFrames.clear()
+        previousFrameFrozenAt.clear()
+        topRoot = null
+        heldRoots.clear()
+        lastFrameAt = 0L
+        frameInterval = 0L
+        releaseBackdrops()
+        BackdropCapture.wake()
+        BackdropCapture.captureNow()
+    }
+
     private fun isLauncherRoot(root: View): Boolean = keepAliveViews.keys.any { it.rootView === root }
 
     // Launcher glass only accepts frames that hold the wallpaper. While the notification shade / quick settings or
