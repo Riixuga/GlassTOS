@@ -38,6 +38,7 @@ object MediaGlass {
 
     private const val MEDIA_KT = "${SystemUiModule.PACKAGE}.media.remedia.ui.compose.MediaKt"
     private const val MEDIA_PANEL = "${SystemUiModule.PACKAGE}.media.controls.ui.controller.MediaControlPanel"
+    private const val TR_BASE_MEDIA_PANEL = "${SystemUiModule.PACKAGE}.media.controls.ui.controller.TrBaseMediaControlPanel"
     private const val TRANSITION_LAYOUT = "${SystemUiModule.PACKAGE}.util.animation.TransitionLayout"
     private const val MODIFIER_SEARCH_DEPTH = 32
     private const val ART_TRANSPARENCY_RATIO = 0.4f
@@ -63,7 +64,7 @@ object MediaGlass {
             chain.proceedWithArgs { args -> applyMediaGlass(chain.executable as Method, args) }
         }
 
-        hooks += HookEnv.findClass(MEDIA_PANEL).hookAllAfter("bindPlayer") { chain, _ ->
+        hooks += HookEnv.findClass(MEDIA_PANEL, TR_BASE_MEDIA_PANEL).hookAllAfter("bindPlayer") { chain, _ ->
             val hasArt = chain.args.firstOrNull()?.field("artwork") != null
             mediaPanels.add(chain.thisObject)
             chain.thisObject.setExtra(MEDIA_ART_FIELD, hasArt)
@@ -84,6 +85,10 @@ object MediaGlass {
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
             drawLegacyMediaOverlay(view, canvas)
         }
+        HookEnv.log(
+            "MediaGlass: hooks=$hooks mediaPanel=${HookEnv.findClass(MEDIA_PANEL) != null} " +
+                "trBase=${HookEnv.findClass(TR_BASE_MEDIA_PANEL) != null} transition=${HookEnv.findClass(TRANSITION_LAYOUT) != null}"
+        )
         return hooks
     }
 
@@ -151,6 +156,8 @@ object MediaGlass {
             player.setExtra(MEDIA_STOCK_FIELD, current)
         }
         if (current !== noBackground) player.background = noBackground
+        player.backgroundTintList = null
+        player.backgroundTintMode = null
     }
 
     private fun restoreStockMediaBackground(player: View) {
