@@ -220,6 +220,7 @@
     <string name="level_active_volume_tint">Active tint</string>
     <string name="level_media_tint">Media tint</string>
     <string name="level_background_dim">Scrim tint</string>
+    <string name="level_dim">Dim</string>
     <string name="level_wallpaper_dim">Dim</string>
     <string name="level_background_blur">Background blur</string>
     <string name="level_notification_tint">Notification tint</string>

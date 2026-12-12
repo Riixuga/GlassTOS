@@ -52,6 +52,10 @@ object PrefKeys {
     const val LAUNCHER_SHADE_DIM = "launcher_shade_dim"
     const val NOTIFICATIONS = "notifications"
     const val NOTIFICATION_TINT = "notification_tint"
+    const val NOTIFICATION_DIM = "notification_dim"
+    const val TILE_DIM = "tile_dim"
+    const val VOLUME_DIM = "volume_dim"
+    const val VOLUME_PANEL_DIM = "volume_panel_dim"
     const val NOTIFICATION_FOOTER_TINT = "notification_footer_tint"
     const val HEADS_UP = "heads_up"
     const val HEADS_UP_TINT = "heads_up_tint"
@@ -181,6 +185,10 @@ object PrefKeys {
     // Off by default: the stock wallpaper is already tuned, this only darkens it.
     const val DEFAULT_WALLPAPER_DIM = 40f
     const val DEFAULT_NOTIFICATION_TINT = 55f
+    const val DEFAULT_NOTIFICATION_DIM = 12f
+    const val DEFAULT_TILE_DIM = 12f
+    const val DEFAULT_VOLUME_DIM = 12f
+    const val DEFAULT_VOLUME_PANEL_DIM = 12f
     const val DEFAULT_DOCK_TINT = 30f
     const val DEFAULT_DOCK_CORNER = 0f
     const val DEFAULT_FOLDER_TINT = 0f

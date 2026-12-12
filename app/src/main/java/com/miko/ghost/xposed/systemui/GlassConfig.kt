@@ -21,6 +21,8 @@ object GlassConfig {
         get() = masterEnabled && !powerPaused
     var tileTint = PrefKeys.DEFAULT_TILE_TINT / 100f
         private set
+    var tileDim = PrefKeys.DEFAULT_TILE_DIM / 100f
+        private set
     var activeTileTint = PrefKeys.DEFAULT_ACTIVE_TILE_TINT / 100f
         private set
     var footerTint = PrefKeys.DEFAULT_FOOTER_TINT / 100f
@@ -54,6 +56,8 @@ object GlassConfig {
     var notifications = PrefKeys.DEFAULT_MODULE
         private set
     var notificationTint = PrefKeys.DEFAULT_NOTIFICATION_TINT / 100f
+        private set
+    var notificationDim = PrefKeys.DEFAULT_NOTIFICATION_DIM / 100f
         private set
     var notificationFooterTint = PrefKeys.DEFAULT_NOTIFICATION_FOOTER_TINT / 100f
         private set
@@ -125,6 +129,8 @@ object GlassConfig {
         private set
     var volumeTint = PrefKeys.DEFAULT_VOLUME_TINT / 100f
         private set
+    var volumeDim = PrefKeys.DEFAULT_VOLUME_DIM / 100f
+        private set
     var volumeSliderTint = PrefKeys.DEFAULT_VOLUME_SLIDER_TINT / 100f
         private set
     var activeVolumeSliderTint = PrefKeys.DEFAULT_ACTIVE_VOLUME_SLIDER_TINT / 100f
@@ -183,6 +189,8 @@ object GlassConfig {
     var volumePanel = PrefKeys.DEFAULT_MODULE
         private set
     var volumePanelTint = PrefKeys.DEFAULT_VOLUME_PANEL_TINT / 100f
+        private set
+    var volumePanelDim = PrefKeys.DEFAULT_VOLUME_PANEL_DIM / 100f
         private set
     var volumePanelButtonTint = PrefKeys.DEFAULT_VOLUME_PANEL_BUTTON_TINT / 100f
         private set
@@ -372,6 +380,7 @@ object GlassConfig {
             styleOf(values[0], values[1], values[2], values[3], values[4])
         }
         tileTint = percent(PrefKeys.TILE_TINT, PrefKeys.DEFAULT_TILE_TINT)
+        tileDim = percent(PrefKeys.TILE_DIM, PrefKeys.DEFAULT_TILE_DIM)
         activeTileTint = percent(PrefKeys.ACTIVE_TILE_TINT, PrefKeys.DEFAULT_ACTIVE_TILE_TINT)
         footerTint = percent(PrefKeys.FOOTER_TINT, PrefKeys.DEFAULT_FOOTER_TINT)
         activeFooterTint = percent(PrefKeys.ACTIVE_FOOTER_TINT, PrefKeys.DEFAULT_ACTIVE_FOOTER_TINT)
@@ -389,6 +398,7 @@ object GlassConfig {
         shadeBackground = ModulePrefs.boolean(PrefKeys.SHADE_BACKGROUND, PrefKeys.DEFAULT_MODULE)
         notifications = ModulePrefs.boolean(PrefKeys.NOTIFICATIONS, PrefKeys.DEFAULT_MODULE)
         notificationTint = percent(PrefKeys.NOTIFICATION_TINT, PrefKeys.DEFAULT_NOTIFICATION_TINT)
+        notificationDim = percent(PrefKeys.NOTIFICATION_DIM, PrefKeys.DEFAULT_NOTIFICATION_DIM)
         notificationFooterTint =
             percent(PrefKeys.NOTIFICATION_FOOTER_TINT, PrefKeys.DEFAULT_NOTIFICATION_FOOTER_TINT)
         dockTint = percent(PrefKeys.DOCK_TINT, PrefKeys.DEFAULT_DOCK_TINT)
@@ -432,6 +442,7 @@ object GlassConfig {
         bouncerAccentTint = percent(PrefKeys.BOUNCER_ACCENT_TINT, PrefKeys.DEFAULT_BOUNCER_ACCENT_TINT)
         volume = ModulePrefs.boolean(PrefKeys.VOLUME, PrefKeys.DEFAULT_MODULE)
         volumeTint = percent(PrefKeys.VOLUME_TINT, PrefKeys.DEFAULT_VOLUME_TINT)
+        volumeDim = percent(PrefKeys.VOLUME_DIM, PrefKeys.DEFAULT_VOLUME_DIM)
         volumeSliderTint = percent(PrefKeys.VOLUME_SLIDER_TINT, PrefKeys.DEFAULT_VOLUME_SLIDER_TINT)
         activeVolumeSliderTint = percent(PrefKeys.ACTIVE_VOLUME_SLIDER_TINT, PrefKeys.DEFAULT_ACTIVE_VOLUME_SLIDER_TINT)
         powerMenu = ModulePrefs.boolean(PrefKeys.POWER_MENU, PrefKeys.DEFAULT_MODULE)
@@ -466,6 +477,7 @@ object GlassConfig {
         buttonTint = percent(PrefKeys.BUTTON_TINT, PrefKeys.DEFAULT_BUTTON_TINT)
         volumePanel = ModulePrefs.boolean(PrefKeys.VOLUME_PANEL, PrefKeys.DEFAULT_MODULE)
         volumePanelTint = percent(PrefKeys.VOLUME_PANEL_TINT, PrefKeys.DEFAULT_VOLUME_PANEL_TINT)
+        volumePanelDim = percent(PrefKeys.VOLUME_PANEL_DIM, PrefKeys.DEFAULT_VOLUME_PANEL_DIM)
         volumePanelButtonTint = percent(PrefKeys.VOLUME_PANEL_BUTTON_TINT, PrefKeys.DEFAULT_VOLUME_PANEL_BUTTON_TINT)
         activeVolumePanelButtonTint = percent(PrefKeys.ACTIVE_VOLUME_PANEL_BUTTON_TINT, PrefKeys.DEFAULT_ACTIVE_VOLUME_PANEL_BUTTON_TINT)
         volumePanelSliderTint = percent(PrefKeys.VOLUME_PANEL_SLIDER_TINT, PrefKeys.DEFAULT_VOLUME_PANEL_SLIDER_TINT)
@@ -496,7 +508,7 @@ object GlassConfig {
 
         // Removed menu entries: keep their effects disabled.
         // QS tiles and the volume slider are still wired through TranssionGlassOverlay, so honor their toggles.
-        footer = false
+        // Footer buttons (round Wi-Fi / data and expand buttons) are handled by QsFooterGlass, so honor footer.
         brightness = false
         statusBarChips = false
         toasts = false
@@ -510,7 +522,6 @@ object GlassConfig {
         powerMenu = false
         transitions = false
         backGesture = false
-        buttons = false
         switches = false
         sliders = false
         settingsCards = false
