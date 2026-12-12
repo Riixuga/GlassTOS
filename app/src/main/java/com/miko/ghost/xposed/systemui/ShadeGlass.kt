@@ -14,6 +14,7 @@ import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.hookAll
+import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.hookMatching
 import com.miko.ghost.xposed.hook.proceedWithArgs
 import java.lang.ref.WeakReference
