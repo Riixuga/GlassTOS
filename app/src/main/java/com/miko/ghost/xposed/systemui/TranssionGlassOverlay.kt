@@ -18,6 +18,7 @@ import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
+import com.miko.ghost.xposed.hook.intercept
 import com.miko.ghost.xposed.hook.setField
 import io.github.libxposed.api.XposedInterface.Chain
 
