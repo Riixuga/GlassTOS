@@ -379,6 +379,8 @@
     <string name="level_launcher_suggestions_tint">Suggestions tint</string>
     <string name="level_launcher_app_library_tint">App Library tint</string>
     <string name="level_launcher_shade_dim">Dim behind the shade</string>
+    <string name="level_quick_tiles_dim">Quick tiles dim</string>
+    <string name="level_launcher_dim">Launcher dim</string>
 
     <string name="group_dynamic_island">Dynamic Island</string>
     <string name="mod_dynamic_island">Dynamic Island</string>

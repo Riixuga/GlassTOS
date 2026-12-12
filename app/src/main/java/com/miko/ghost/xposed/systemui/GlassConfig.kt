@@ -91,6 +91,10 @@ object GlassConfig {
         private set
     var launcherShadeDim = PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM / 100f
         private set
+    var quickTilesDim = PrefKeys.DEFAULT_QUICK_TILES_DIM / 100f
+        private set
+    var launcherDim = PrefKeys.DEFAULT_LAUNCHER_DIM / 100f
+        private set
     var headsUp = PrefKeys.DEFAULT_MODULE
         private set
     var headsUpTint = PrefKeys.DEFAULT_HEADS_UP_TINT / 100f
@@ -411,6 +415,8 @@ object GlassConfig {
         launcherSuggestions = ModulePrefs.boolean(PrefKeys.LAUNCHER_SUGGESTIONS, PrefKeys.DEFAULT_MODULE)
         launcherAppLibrary = ModulePrefs.boolean(PrefKeys.LAUNCHER_APP_LIBRARY, PrefKeys.DEFAULT_MODULE)
         launcherShadeDim = percent(PrefKeys.LAUNCHER_SHADE_DIM, PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM)
+        quickTilesDim = percent(PrefKeys.QUICK_TILES_DIM, PrefKeys.DEFAULT_QUICK_TILES_DIM)
+        launcherDim = percent(PrefKeys.LAUNCHER_DIM, PrefKeys.DEFAULT_LAUNCHER_DIM)
         headsUp = ModulePrefs.boolean(PrefKeys.HEADS_UP, PrefKeys.DEFAULT_MODULE)
         headsUpTint = percent(PrefKeys.HEADS_UP_TINT, PrefKeys.DEFAULT_HEADS_UP_TINT)
         lockscreenNotifications =

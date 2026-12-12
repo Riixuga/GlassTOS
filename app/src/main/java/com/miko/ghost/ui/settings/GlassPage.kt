@@ -21,7 +21,7 @@ enum class GlassPage(
     val position: List<GlassLevel> = emptyList()
 ) {
 
-    STYLE(R.string.page_style, R.string.page_style_title, R.string.page_style_summary, null, null, true, emptyList()),
+    STYLE(R.string.page_style, R.string.page_style_title, R.string.page_style_summary, null, null, true, listOf(GlassLevel.QUICK_TILES_DIM, GlassLevel.LAUNCHER_DIM)),
     PERFORMANCE(R.string.page_performance, R.string.page_performance, R.string.page_performance_summary, null, null, false, emptyList()),
     BACKGROUND(
         R.string.mod_background,

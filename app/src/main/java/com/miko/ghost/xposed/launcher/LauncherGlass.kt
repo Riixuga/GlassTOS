@@ -524,7 +524,7 @@ object LauncherGlass {
             val view = chain.thisObject as? View
             val canvas = chain.args.firstOrNull() as? Canvas
             if (view != null && canvas != null && GlassConfig.enabled) {
-                Guard.run(TAG_SHADE, Unit) { drawShadeDim(view, canvas) }
+                Guard.run(TAG_SHADE, Unit) { drawShadeDim(view, canvas); drawLauncherDim(view, canvas) }
             }
             result
         }
@@ -537,6 +537,15 @@ object LauncherGlass {
         val progress = shadeProgress(view)
         if (progress <= 0f) return
         val alpha = (progress * strength * OPAQUE).roundToInt().coerceIn(0, OPAQUE)
+        if (alpha <= 0) return
+        shadePaint.color = Color.argb(alpha, 0, 0, 0)
+        canvas.drawRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), shadePaint)
+    }
+
+    private fun drawLauncherDim(view: View, canvas: Canvas) {
+        val strength = GlassConfig.launcherDim
+        if (strength <= 0f || view.width <= 0 || view.height <= 0) return
+        val alpha = (strength * OPAQUE).roundToInt().coerceIn(0, OPAQUE)
         if (alpha <= 0) return
         shadePaint.color = Color.argb(alpha, 0, 0, 0)
         canvas.drawRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), shadePaint)

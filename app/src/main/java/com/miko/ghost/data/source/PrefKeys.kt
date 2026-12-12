@@ -50,6 +50,8 @@ object PrefKeys {
     const val LAUNCHER_APP_LIBRARY = "launcher_app_library"
     const val LAUNCHER_APP_LIBRARY_TINT = "launcher_app_library_tint"
     const val LAUNCHER_SHADE_DIM = "launcher_shade_dim"
+    const val QUICK_TILES_DIM = "quick_tiles_dim"
+    const val LAUNCHER_DIM = "launcher_dim"
     const val NOTIFICATIONS = "notifications"
     const val NOTIFICATION_TINT = "notification_tint"
     const val NOTIFICATION_FOOTER_TINT = "notification_footer_tint"
@@ -201,6 +203,8 @@ object PrefKeys {
     const val DEFAULT_LAUNCHER_APP_LIBRARY_TINT = 30f
     // Off by default: the launcher already draws its own scrim under the shade, this only makes it darker.
     const val DEFAULT_LAUNCHER_SHADE_DIM = 0f
+    const val DEFAULT_QUICK_TILES_DIM = 20f
+    const val DEFAULT_LAUNCHER_DIM = 0f
     const val DEFAULT_NOTIFICATION_FOOTER_TINT = 30f
     const val DEFAULT_HEADS_UP_TINT = 55f
     const val DEFAULT_LOCKSCREEN_NOTIFICATION_TINT = 55f
