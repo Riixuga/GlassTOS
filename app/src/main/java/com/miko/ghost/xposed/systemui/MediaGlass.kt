@@ -108,7 +108,11 @@ object MediaGlass {
                     try {
                         f.isAccessible = true
                         val value = f.get(view)
-                        if (value != null) {
+                        val isBoolean = f.type == Boolean::class.javaPrimitiveType || f.type == Boolean::class.java
+                        if (isBoolean) {
+                            saved.add(f.name to value)
+                            f.set(view, false)
+                        } else if (value != null) {
                             saved.add(f.name to value)
                             f.set(view, null)
                         }
@@ -118,7 +122,17 @@ object MediaGlass {
             }
             cls = cls.superclass
         }
-        if (saved.isEmpty()) return
+        // The media container paints its stock liquid glass on a child background view (AnchorBackgroundView).
+        // Hide it too, otherwise its tint still covers our glass.
+        val backgroundView = try {
+            view.call("getBackgroundView") as? View
+        } catch (_: Throwable) {
+            null
+        }
+        if (backgroundView != null && backgroundView !== view) {
+            hideStockMediaGlass(backgroundView)
+        }
+        if (saved.isEmpty() && (backgroundView == null || backgroundView.extra(MEDIA_STOCK_GLASS_FIELD) == null)) return
         view.setExtra(MEDIA_STOCK_GLASS_FIELD, saved)
         mediaGlassViews.add(view)
         HookEnv.log(

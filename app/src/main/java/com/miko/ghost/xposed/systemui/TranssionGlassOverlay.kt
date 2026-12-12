@@ -39,6 +39,7 @@ object TranssionGlassOverlay {
     private const val PLUGIN_QS_ITEM_VIEW = "com.transsion.systemui.qs.tileimpl.PluginQsItemView"
     private const val TR_EXTENSION_VOLUME_VIEW = "com.android.systemui.volume.TrExtensionVolumeView"
     private const val TR_VOLUME_FRAME_LAYOUT_VIEW = "com.android.systemui.volume.TrVolumeFrameLayoutView"
+    private const val ANCHOR_BACKGROUND_VIEW = "com.transsion.systemui.common.animator.AnchorBackgroundView"
 
     private const val STATE_ACTIVE = 2
     private const val MIN_SIZE = 8f
@@ -122,6 +123,11 @@ object TranssionGlassOverlay {
         // Plugin tiles (joy connect, Hr & Sp02 and other IoT/custom tiles) paint their LiquidGlassShadow directly.
         // Mark the frame as a tile so the shadow hook below draws the glass over it.
         hooks += HookEnv.findClass(PLUGIN_QS_ITEM_VIEW).hookAll("onDraw") { chain ->
+            around(inTile, chain.thisObject as? View) { chain.proceed() }
+        }
+        // Expanded resident dialogs (wifi, bluetooth, mobile data, media output) paint their liquid glass on an
+        // AnchorBackgroundView. Mark it as a tile so the shadow hook below draws the glass over it.
+        hooks += HookEnv.findClass(ANCHOR_BACKGROUND_VIEW).hookAll("onDraw") { chain ->
             around(inTile, chain.thisObject as? View) { chain.proceed() }
         }
         // Brightness tile slider uses its own seek bar with a LiquidGlassShadow.
@@ -215,6 +221,7 @@ object TranssionGlassOverlay {
                 "seekbar=${seekbarClass != null} qcToggle=${qcToggleClass != null} " +
                 "pluginItem=${pluginItemBgClass != null} extVolume=${extVolumeClass != null} " +
                 "volumeFrame=${volumeFrameClass != null} media=${mediaClass != null} itemBg=${itemBgClass != null} " +
+                "anchorBg=${HookEnv.findClass(ANCHOR_BACKGROUND_VIEW) != null} " +
                 "tilesActive=${GlassConfig.tilesActive} volumeActive=${GlassConfig.volumeActive} mediaActive=${GlassConfig.mediaActive}"
         )
         return hooks
@@ -268,7 +275,8 @@ object TranssionGlassOverlay {
         return lower.contains("tile") || lower.contains("qs") || lower.contains("qc") ||
             lower.contains("volume") || lower.contains("media") || lower.contains("seek") ||
             lower.contains("control") || lower.contains("detail") || lower.contains("card") ||
-            lower.contains("item") || lower.contains("panel")
+            lower.contains("item") || lower.contains("panel") || lower.contains("anchor") ||
+            lower.contains("background")
     }
 
     private fun inferKey(caller: String): String? {
