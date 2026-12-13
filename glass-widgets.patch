@@ -1,0 +1,434 @@
+diff --git a/app/src/main/java/com/miko/ghost/data/mapper/GlassPrefMapper.kt b/app/src/main/java/com/miko/ghost/data/mapper/GlassPrefMapper.kt
+index e2391ed..062c929 100644
+--- a/app/src/main/java/com/miko/ghost/data/mapper/GlassPrefMapper.kt
++++ b/app/src/main/java/com/miko/ghost/data/mapper/GlassPrefMapper.kt
+@@ -91,6 +91,7 @@ object GlassPrefMapper {
+         GlassLevel.LOCKSCREEN_PILL_TINT -> PrefKeys.LOCKSCREEN_PILL_TINT
+         GlassLevel.LOCKSCREEN_SHORTCUT_TINT -> PrefKeys.LOCKSCREEN_SHORTCUT_TINT
+         GlassLevel.LOCKSCREEN_CLOCK_TINT -> PrefKeys.LOCKSCREEN_CLOCK_TINT
++        GlassLevel.LOCKSCREEN_CLOCK_SATURATION -> PrefKeys.LOCKSCREEN_CLOCK_SATURATION
+         GlassLevel.FINGERPRINT_TINT -> PrefKeys.FINGERPRINT_TINT
+         GlassLevel.BOUNCER_TINT -> PrefKeys.BOUNCER_TINT
+         GlassLevel.BOUNCER_ACCENT_TINT -> PrefKeys.BOUNCER_ACCENT_TINT
+@@ -159,6 +160,7 @@ object GlassPrefMapper {
+         GlassLevel.LOCKSCREEN_PILL_TINT -> PrefKeys.DEFAULT_LOCKSCREEN_PILL_TINT
+         GlassLevel.LOCKSCREEN_SHORTCUT_TINT -> PrefKeys.DEFAULT_LOCKSCREEN_SHORTCUT_TINT
+         GlassLevel.LOCKSCREEN_CLOCK_TINT -> PrefKeys.DEFAULT_LOCKSCREEN_CLOCK_TINT
++        GlassLevel.LOCKSCREEN_CLOCK_SATURATION -> PrefKeys.DEFAULT_LOCKSCREEN_CLOCK_SATURATION
+         GlassLevel.FINGERPRINT_TINT -> PrefKeys.DEFAULT_FINGERPRINT_TINT
+         GlassLevel.BOUNCER_TINT -> PrefKeys.DEFAULT_BOUNCER_TINT
+         GlassLevel.BOUNCER_ACCENT_TINT -> PrefKeys.DEFAULT_BOUNCER_ACCENT_TINT
+diff --git a/app/src/main/java/com/miko/ghost/data/source/PrefKeys.kt b/app/src/main/java/com/miko/ghost/data/source/PrefKeys.kt
+index fe018b1..32a060e 100644
+--- a/app/src/main/java/com/miko/ghost/data/source/PrefKeys.kt
++++ b/app/src/main/java/com/miko/ghost/data/source/PrefKeys.kt
+@@ -65,6 +65,7 @@ object PrefKeys {
+     const val LOCKSCREEN_SHORTCUT_TINT = "lockscreen_shortcut_tint"
+     const val LOCKSCREEN_CLOCK = "lockscreen_clock"
+     const val LOCKSCREEN_CLOCK_TINT = "lockscreen_clock_tint"
++    const val LOCKSCREEN_CLOCK_SATURATION = "lockscreen_clock_saturation"
+     const val FINGERPRINT = "fingerprint"
+     const val FINGERPRINT_TINT = "fingerprint_tint"
+     const val BOUNCER = "bouncer"
+@@ -212,6 +213,7 @@ object PrefKeys {
+     const val DEFAULT_LOCKSCREEN = true
+     const val DEFAULT_LOCKSCREEN_SHORTCUT_TINT = 30f
+     const val DEFAULT_LOCKSCREEN_CLOCK_TINT = 60f
++    const val DEFAULT_LOCKSCREEN_CLOCK_SATURATION = 100f
+     const val DEFAULT_FINGERPRINT_TINT = 30f
+     const val DEFAULT_BOUNCER_TINT = 30f
+     const val DEFAULT_BOUNCER_ACCENT_TINT = 50f
+diff --git a/app/src/main/java/com/miko/ghost/domain/model/GlassLevel.kt b/app/src/main/java/com/miko/ghost/domain/model/GlassLevel.kt
+index 86adb88..ab0d2bc 100644
+--- a/app/src/main/java/com/miko/ghost/domain/model/GlassLevel.kt
++++ b/app/src/main/java/com/miko/ghost/domain/model/GlassLevel.kt
+@@ -29,6 +29,8 @@ enum class GlassLevel(val min: Float = 0f, val max: Float = 100f, val unit: Leve
+     LOCKSCREEN_PILL_TINT,
+     LOCKSCREEN_SHORTCUT_TINT,
+     LOCKSCREEN_CLOCK_TINT,
++    /** Colour strength of what shows through the clock glyphs. 100 leaves the wallpaper colours as they are. */
++    LOCKSCREEN_CLOCK_SATURATION(max = 300f),
+     FINGERPRINT_TINT,
+     BOUNCER_TINT,
+     BOUNCER_ACCENT_TINT,
+diff --git a/app/src/main/java/com/miko/ghost/ui/settings/ClockPreview.kt b/app/src/main/java/com/miko/ghost/ui/settings/ClockPreview.kt
+index da01e56..f5f0759 100644
+--- a/app/src/main/java/com/miko/ghost/ui/settings/ClockPreview.kt
++++ b/app/src/main/java/com/miko/ghost/ui/settings/ClockPreview.kt
+@@ -58,6 +58,7 @@ internal fun ClockPreview(
+     reflection: Float,
+     rim: Float,
+     tint: Float,
++    saturation: Float,
+     modifier: Modifier = Modifier
+ ) {
+     val density = LocalDensity.current
+@@ -115,7 +116,8 @@ internal fun ClockPreview(
+                                 refraction,
+                                 reflection,
+                                 rim,
+-                                tint
++                                tint,
++                                saturation
+                             ).asComposeRenderEffect()
+                         }
+                     }
+diff --git a/app/src/main/java/com/miko/ghost/ui/settings/GlassPage.kt b/app/src/main/java/com/miko/ghost/ui/settings/GlassPage.kt
+index f7fff85..2d4c70d 100644
+--- a/app/src/main/java/com/miko/ghost/ui/settings/GlassPage.kt
++++ b/app/src/main/java/com/miko/ghost/ui/settings/GlassPage.kt
+@@ -129,7 +129,7 @@ enum class GlassPage(
+         GlassToggle.LOCKSCREEN_CLOCK,
+         GlassSurface.LOCKSCREEN_CLOCK,
+         true,
+-        listOf(GlassLevel.LOCKSCREEN_CLOCK_TINT),
++        listOf(GlassLevel.LOCKSCREEN_CLOCK_TINT, GlassLevel.LOCKSCREEN_CLOCK_SATURATION),
+         listOf(StyleParam.BLUR_RADIUS, StyleParam.REFRACTION, StyleParam.REFLECTION, StyleParam.RIM)
+     ),
+     FINGERPRINT(
+diff --git a/app/src/main/java/com/miko/ghost/ui/settings/GlassPageScreen.kt b/app/src/main/java/com/miko/ghost/ui/settings/GlassPageScreen.kt
+index 4ab9238..1d25db9 100644
+--- a/app/src/main/java/com/miko/ghost/ui/settings/GlassPageScreen.kt
++++ b/app/src/main/java/com/miko/ghost/ui/settings/GlassPageScreen.kt
+@@ -84,6 +84,7 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
+                     reflection = styleValue(StyleParam.REFLECTION) / PERCENT,
+                     rim = styleValue(StyleParam.RIM) / PERCENT,
+                     tint = levelValue(GlassLevel.LOCKSCREEN_CLOCK_TINT) / PERCENT,
++                    saturation = levelValue(GlassLevel.LOCKSCREEN_CLOCK_SATURATION) / PERCENT,
+                     modifier = dimmed
+                 )
+             }
+diff --git a/app/src/main/java/com/miko/ghost/ui/settings/LevelLabels.kt b/app/src/main/java/com/miko/ghost/ui/settings/LevelLabels.kt
+index 014eed6..d0391b4 100644
+--- a/app/src/main/java/com/miko/ghost/ui/settings/LevelLabels.kt
++++ b/app/src/main/java/com/miko/ghost/ui/settings/LevelLabels.kt
+@@ -35,6 +35,7 @@ internal fun levelLabel(level: GlassLevel): Int = when (level) {
+     GlassLevel.LOCKSCREEN_PILL_TINT -> R.string.level_lockscreen_pill_tint
+     GlassLevel.LOCKSCREEN_SHORTCUT_TINT -> R.string.level_shortcut_tint
+     GlassLevel.LOCKSCREEN_CLOCK_TINT -> R.string.level_lockscreen_clock_tint
++    GlassLevel.LOCKSCREEN_CLOCK_SATURATION -> R.string.level_lockscreen_clock_saturation
+     GlassLevel.FINGERPRINT_TINT -> R.string.level_fingerprint_tint
+     GlassLevel.BOUNCER_TINT -> R.string.level_bouncer_tint
+     GlassLevel.BOUNCER_ACCENT_TINT -> R.string.level_keyboard_accent_tint
+diff --git a/app/src/main/java/com/miko/ghost/xposed/glass/ClockGlassShader.kt b/app/src/main/java/com/miko/ghost/xposed/glass/ClockGlassShader.kt
+index 6e164f2..78f2d4f 100644
+--- a/app/src/main/java/com/miko/ghost/xposed/glass/ClockGlassShader.kt
++++ b/app/src/main/java/com/miko/ghost/xposed/glass/ClockGlassShader.kt
+@@ -26,7 +26,8 @@ internal object ClockGlassShader {
+         refraction: Float,
+         reflection: Float,
+         rim: Float,
+-        tint: Float
++        tint: Float,
++        saturation: Float
+     ): RenderEffect {
+         shader.setInputShader(WALLPAPER, wallpaper)
+         shader.setInputShader(MASK, mask.shader)
+@@ -39,6 +40,7 @@ internal object ClockGlassShader {
+         shader.setFloatUniform("reflection", reflection)
+         shader.setFloatUniform("rim", rim)
+         shader.setFloatUniform("tint", tint)
++        shader.setFloatUniform("saturation", saturation)
+         return RenderEffect.createRuntimeShaderEffect(shader, CLOCK)
+     }
+ 
+@@ -55,6 +57,7 @@ internal object ClockGlassShader {
+         uniform float reflection;
+         uniform float rim;
+         uniform float tint;
++        uniform float saturation;
+ 
+         float maskDistance(float2 coord) {
+             float m = mask.eval((coord - maskOrigin) * maskScale).a;
+@@ -102,6 +105,11 @@ internal object ClockGlassShader {
+                 color.b = wallpaper.eval(position + offset * (1.0 - dispersion)).b;
+             }
+ 
++            // Saturation of the backdrop seen through the glyph (1 = unchanged). Applied before the tint and the
++            // highlights, so the rim stays white.
++            half luma = dot(color, half3(0.2126, 0.7152, 0.0722));
++            color = clamp(mix(half3(luma), color, half(saturation)), 0.0, 1.0);
++
+             half3 glyphColor = mix(half3(1.0), glyph.rgb / max(glyph.a, half(0.001)), half(step(0.05, float(glyph.a))));
+             color = mix(color, glyphColor, half(tint));
+ 
+diff --git a/app/src/main/java/com/miko/ghost/xposed/launcher/LauncherGlass.kt b/app/src/main/java/com/miko/ghost/xposed/launcher/LauncherGlass.kt
+index 332b36f..fd30fd1 100644
+--- a/app/src/main/java/com/miko/ghost/xposed/launcher/LauncherGlass.kt
++++ b/app/src/main/java/com/miko/ghost/xposed/launcher/LauncherGlass.kt
+@@ -30,13 +30,12 @@ import kotlin.math.roundToInt
+ // Hooks that swap the launcher's own dock pill and folder tiles for the glass shapes in LauncherShapes.
+ //
+ // Dock (com.android.launcher3.TrHotseat and helpers)
+-//   1. TrHotseatBackgroundHelper.drawRoundRect  records the pill geometry, draws the body (when there is no
++//   1. TrHotseatBackgroundHelper.drawRoundRect  records the pill radius, draws the body (when there is no
+ //      overlay) and skips the stock fillPaint + borderPaint.
+ //   2. SmoothRoundWidgetLayout.draw              the pill the phone really shows (mHotseatBgOverlay): body drawn
+ //      from the overlay's own canvas, stock blur switched off, stock draw skipped. Hotseat children only.
+ //   3. TrHotseat.onDraw (after)                  fallback body for builds with neither overlay nor helper.
+-//   4. TrHotseat.dispatchDraw (after)            edge pass over the icons, from the recorded geometry.
+-//   5. blur guard                                XOS switches its union blur (a stock capsule) back on whenever the
++//   4. blur guard                                XOS switches its union blur (a stock capsule) back on whenever the
+ //                                                launcher settles on the home page, so the switch-off is repeated
+ //                                                while the dock draws and the enable calls are vetoed for dock views.
+ //
+@@ -65,7 +64,6 @@ object LauncherGlass {
+     // Outer guards of the body passes. The inner drawView guards use the tags in DockGlassShape / FolderGlassShape.
+     // When an outer guard trips, the stock drawing is handed back instead of leaving the dock or tile empty.
+     private const val TAG_DOCK_BODY = "LauncherGlass.dock.body"
+-    private const val TAG_DOCK_EDGE = "LauncherGlass.dock.edge"
+     private const val TAG_FOLDER_BODY = "LauncherGlass.folder.body"
+     private const val TAG_FOLDER_EDGE = "LauncherGlass.folder.edge"
+     private const val TAG_HOTSEAT = "LauncherGlass.hotseat"
+@@ -86,7 +84,7 @@ object LauncherGlass {
+     // Union render effect proxies: true = owned by a dock view. Shared with hook threads, so guarded.
+     private val dockProxies = WeakHashMap<Any, Boolean>()
+ 
+-    fun install(): Int = installDockHelper() + installDockOverlay() + installHotseatBody() + installHotseatEdge() +
++    fun install(): Int = installDockHelper() + installDockOverlay() + installHotseatBody() +
+         installFolderBackground() + installUnionOff() + installFolderEdge() + installFolderPanel() +
+         installShadeDim() + installBlurGuard() + installOverlayInit()
+ 
+@@ -134,8 +132,8 @@ object LauncherGlass {
+         val stockRadius = (helper.call("getThirdRadius") as? Number)?.toFloat()
+         val radius = DockGlassShape.radius(hotseat, rect, stockRadius)
+         if (DockGlassShape.hasOverlay(hotseat)) {
+-            // The overlay draws the body; the helper only supplies geometry for the edge pass.
+-            DockGlassShape.record(hotseat, rect.left, rect.top, rect.right, rect.bottom, radius)
++            // The overlay draws the body; the helper only supplies the radius.
++            DockGlassShape.record(hotseat, radius)
+             disableStockBlur(hotseat)
+         } else {
+             val drawn = Guard.run(TAG_DOCK_BODY, false) {
+@@ -182,7 +180,6 @@ object LauncherGlass {
+         }
+         disableStockBlur(view)
+         disableStockBlur(hotseat)
+-        Guard.run(TAG_DOCK_EDGE, Unit) { DockGlassShape.edgeOnOverlay(view, hotseat, canvas, stockRadius) }
+         note("dock: glass drawn on the hotseat overlay")
+         // The stock draw is the blur + liquid effect + mDefaultBgColor fill, nothing else.
+         return if (LauncherShapes.stock) chain.proceed() else null
+@@ -199,17 +196,6 @@ object LauncherGlass {
+             result
+         }
+ 
+-    private fun installHotseatEdge(): Int =
+-        hook(HookEnv.findClass(HOTSEAT)?.declaredIn("dispatchDraw", 1)) { chain ->
+-            val result = chain.proceed()
+-            val view = chain.thisObject as? View
+-            val canvas = chain.args.firstOrNull() as? Canvas
+-            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
+-                DockGlassShape.edge(view, canvas)
+-            }
+-            result
+-        }
+-
+     // ----- folder tile --------------------------------------------------------------------------------------
+ 
+     // Both classes are hooked when both declare the method: TrFolderIcon overrides it, so hooking only the base
+diff --git a/app/src/main/java/com/miko/ghost/xposed/launcher/LauncherShapes.kt b/app/src/main/java/com/miko/ghost/xposed/launcher/LauncherShapes.kt
+index 1b5b628..12007be 100644
+--- a/app/src/main/java/com/miko/ghost/xposed/launcher/LauncherShapes.kt
++++ b/app/src/main/java/com/miko/ghost/xposed/launcher/LauncherShapes.kt
+@@ -42,9 +42,11 @@ import kotlin.math.roundToInt
+ 
+ // Replacement shapes for the launcher dock pill and the home-screen folder tiles.
+ //
+-// A shape is two passes that share one geometry:
++// Both shapes share the body pass:
+ //   body : the liquid glass (ComposeLiquidGlass.drawView) clipped to the shape. While no live backdrop frame
+ //          exists it falls back to a dark translucent body so the shape is never invisible.
++// The dock stops there, like the launcher icons: rim, reflection and shadow all come from the glass shader.
++// Folder tiles add a second pass:
+ //   edge : GlassSheet, drawn over the icons (dispatchDraw): soft shadow, bevel, specular sheen and a glint
+ //          on the side the light comes from.
+ // The hooks in LauncherGlass decide where each pass runs and skip the stock drawing.
+@@ -176,7 +178,6 @@ internal class ShapeState {
+ internal object DockGlassShape {
+ 
+     const val TAG = "LauncherShapes.dock"
+-    private const val TAG_EDGE = "LauncherShapes.dock.edge"
+ 
+     private val states = WeakHashMap<View, ShapeState>()
+     private val local = RectF()
+@@ -197,23 +198,6 @@ internal object DockGlassShape {
+ 
+     fun hasOverlay(hotseat: View): Boolean = hotseat.field("mHotseatBgOverlay") != null
+ 
+-    // Position of the overlay in the hotseat's own coordinates (overlay.left / overlay.top, summed through any
+-    // wrapper between them).
+-    fun offsetIn(hotseat: View, view: View, out: FloatArray) {
+-        var x = 0f
+-        var y = 0f
+-        var current: View = view
+-        var depth = 0
+-        while (current !== hotseat && depth < 5) {
+-            x += current.left
+-            y += current.top
+-            current = current.parent as? View ?: break
+-            depth++
+-        }
+-        out[0] = x
+-        out[1] = y
+-    }
+-
+     fun radius(view: View, rect: RectF, stockRadius: Float?): Float {
+         val half = min(rect.width(), rect.height()) * 0.5f
+         val squareness = LauncherShapes.dockCornerPercent
+@@ -227,13 +211,9 @@ internal object DockGlassShape {
+         return value.coerceIn(0f, half)
+     }
+ 
+-    // DOCK_GEOMETRY: the pill as the launcher draws it, in hotseat coordinates. Written by whichever body hook
+-    // runs and read by the edge pass.
+-    fun record(hotseat: View, left: Float, top: Float, right: Float, bottom: Float, radius: Float) {
+-        val state = state(hotseat)
+-        state.rect.set(left, top, right, bottom)
+-        state.radius = radius
+-        state.valid = !state.rect.isEmpty
++    // Corner radius of the pill as last drawn, so the at-rest fallback keeps the same shape.
++    fun record(hotseat: View, radius: Float) {
++        state(hotseat).radius = radius
+     }
+ 
+     // `view` is whatever owns the canvas (the hotseat, or the overlay), `rect` is in that canvas' coordinates.
+@@ -244,33 +224,15 @@ internal object DockGlassShape {
+     }
+ 
+     fun bodyOnOverlay(overlay: View, hotseat: View, canvas: Canvas, stockRadius: Float?) {
+-        val width = overlay.width.toFloat()
+-        val height = overlay.height.toFloat()
+-        local.set(0f, 0f, width, height)
++        local.set(0f, 0f, overlay.width.toFloat(), overlay.height.toFloat())
+         val radius = radius(overlay, local, stockRadius)
+-        val at = FloatArray(2)
+-        offsetIn(hotseat, overlay, at)
+-        record(hotseat, at[0], at[1], at[0] + width, at[1] + height, radius)
++        record(hotseat, radius)
+         body(overlay, hotseat, canvas, local, radius)
+     }
+ 
+-    fun edgeOnOverlay(overlay: View, hotseat: View, canvas: Canvas, stockRadius: Float?) {
+-        val width = overlay.width.toFloat()
+-        val height = overlay.height.toFloat()
+-        if (width < 8f || height < 8f) return
+-        local.set(0f, 0f, width, height)
+-        val radius = radius(overlay, local, stockRadius)
+-        val surface = GlassConfig.surface(LauncherShapes.DOCK_SURFACE)
+-        val st = state(hotseat)
+-        st.edgeFrame = hotseat.drawingTime
+-        Guard.run(TAG_EDGE, Unit) {
+-            st.sheet.drawEdge(overlay, canvas, local, radius, null, surface.style)
+-        }
+-    }
+-
+     fun bodyOnHelper(hotseat: View, canvas: Canvas, rect: RectF, stockRadius: Float?) {
+         val radius = radius(hotseat, rect, stockRadius)
+-        record(hotseat, rect.left, rect.top, rect.right, rect.bottom, radius)
++        record(hotseat, radius)
+         body(hotseat, hotseat, canvas, rect, radius)
+     }
+ 
+@@ -321,16 +283,6 @@ internal object DockGlassShape {
+         // The stock (round) blur on the hotseat would otherwise stay visible behind / over the glass at rest.
+         if (drew) LauncherGlass.disableStockBlur(hotseat)
+     }
+-
+-    fun edge(hotseat: View, canvas: Canvas) {
+-        val state = states[hotseat]?.takeIf { it.valid } ?: return
+-        if (state.edgeFrame == hotseat.drawingTime) return
+-        state.edgeFrame = hotseat.drawingTime
+-        val surface = GlassConfig.surface(LauncherShapes.DOCK_SURFACE)
+-        Guard.run(TAG_EDGE, Unit) {
+-            state.sheet.drawEdge(hotseat, canvas, state.rect, state.radius, null, surface.style)
+-        }
+-    }
+ }
+ 
+ // ---------------------------------------------------------------------------------------------------------
+diff --git a/app/src/main/java/com/miko/ghost/xposed/systemui/ClockGlassSettings.kt b/app/src/main/java/com/miko/ghost/xposed/systemui/ClockGlassSettings.kt
+index 16e2294..a020bf3 100644
+--- a/app/src/main/java/com/miko/ghost/xposed/systemui/ClockGlassSettings.kt
++++ b/app/src/main/java/com/miko/ghost/xposed/systemui/ClockGlassSettings.kt
+@@ -5,5 +5,6 @@ internal data class ClockGlassSettings(
+     val tint: Float,
+     val refraction: Float,
+     val reflection: Float,
+-    val rim: Float
++    val rim: Float,
++    val saturation: Float
+ )
+diff --git a/app/src/main/java/com/miko/ghost/xposed/systemui/GlassConfig.kt b/app/src/main/java/com/miko/ghost/xposed/systemui/GlassConfig.kt
+index 9385a7f..5ebdbc6 100644
+--- a/app/src/main/java/com/miko/ghost/xposed/systemui/GlassConfig.kt
++++ b/app/src/main/java/com/miko/ghost/xposed/systemui/GlassConfig.kt
+@@ -115,6 +115,8 @@ object GlassConfig {
+         private set
+     var lockscreenClockTint = PrefKeys.DEFAULT_LOCKSCREEN_CLOCK_TINT / 100f
+         private set
++    var lockscreenClockSaturation = PrefKeys.DEFAULT_LOCKSCREEN_CLOCK_SATURATION / 100f
++        private set
+     var bouncer = PrefKeys.DEFAULT_LOCKSCREEN
+         private set
+     var bouncerTint = PrefKeys.DEFAULT_BOUNCER_TINT / 100f
+@@ -450,6 +452,8 @@ object GlassConfig {
+         lockscreenClock = ModulePrefs.boolean(PrefKeys.LOCKSCREEN_CLOCK, PrefKeys.DEFAULT_LOCKSCREEN)
+         lockscreenClockTint =
+             percent(PrefKeys.LOCKSCREEN_CLOCK_TINT, PrefKeys.DEFAULT_LOCKSCREEN_CLOCK_TINT)
++        lockscreenClockSaturation =
++            percent(PrefKeys.LOCKSCREEN_CLOCK_SATURATION, PrefKeys.DEFAULT_LOCKSCREEN_CLOCK_SATURATION)
+         bouncer = ModulePrefs.boolean(PrefKeys.BOUNCER, PrefKeys.DEFAULT_LOCKSCREEN)
+         bouncerTint = percent(PrefKeys.BOUNCER_TINT, PrefKeys.DEFAULT_BOUNCER_TINT)
+         fingerprint = ModulePrefs.boolean(PrefKeys.FINGERPRINT, PrefKeys.DEFAULT_LOCKSCREEN)
+diff --git a/app/src/main/java/com/miko/ghost/xposed/systemui/LockscreenClockGlass.kt b/app/src/main/java/com/miko/ghost/xposed/systemui/LockscreenClockGlass.kt
+index 4eb363e..c7b6677 100644
+--- a/app/src/main/java/com/miko/ghost/xposed/systemui/LockscreenClockGlass.kt
++++ b/app/src/main/java/com/miko/ghost/xposed/systemui/LockscreenClockGlass.kt
+@@ -341,7 +341,7 @@ object LockscreenClockGlass {
+         face.failures = 0
+         val shader = face.shader ?: RuntimeShader(ClockGlassShader.SOURCE)
+         view.setRenderEffect(
+-            ClockGlassShader.effect(shader, backdrop, mask, short, density, current.refraction, current.reflection, current.rim, current.tint)
++            ClockGlassShader.effect(shader, backdrop, mask, short, density, current.refraction, current.reflection, current.rim, current.tint, current.saturation)
+         )
+         if (!loggedApplied) {
+             loggedApplied = true
+@@ -437,7 +437,8 @@ object LockscreenClockGlass {
+             tint = GlassConfig.lockscreenClockTint,
+             refraction = surface.style.refraction,
+             reflection = surface.style.reflection,
+-            rim = surface.style.rim
++            rim = surface.style.rim,
++            saturation = GlassConfig.lockscreenClockSaturation
+         )
+     }
+ }
+diff --git a/app/src/main/java/com/miko/ghost/xposed/systemui/NotificationGlass.kt b/app/src/main/java/com/miko/ghost/xposed/systemui/NotificationGlass.kt
+index 4bdca31..745f438 100644
+--- a/app/src/main/java/com/miko/ghost/xposed/systemui/NotificationGlass.kt
++++ b/app/src/main/java/com/miko/ghost/xposed/systemui/NotificationGlass.kt
+@@ -210,7 +210,12 @@ object NotificationGlass {
+         }
+         val surface = GlassConfig.surface(surfaceKey)
+         val actualWidth = (view.field("mActualWidth") as? Int)?.takeIf { it >= 0 }?.coerceAtMost(view.width) ?: view.width
++        // XOS flags every group summary as "no background" (adjustShowNoBackground sets mShowNoBackground to
++        // mIsSummaryWithChildren), collapsed ones included. A summary showing its public layout (lockscreen with
++        // content hidden, "App: New notification") has no child cards standing in for it, and XOS keeps its
++        // background visible, so it is a normal card that needs the glass.
+         val expandedGroup = row?.call("isSummaryWithChildren") == true &&
++                row.field("mShowingPublic") != true &&
+                 (row.field("mShowNoBackground") as? Boolean ?: (row.call("isGroupExpanded") == true))
+         val stockHidden = drawableAlpha == 0 || actualWidth == 0
+         val enabled = (if (pinned) GlassConfig.headsUpActive else GlassConfig.notificationsActive) &&
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index db120c0..cc1c061 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -142,6 +142,7 @@
+     <string name="mod_lockscreen_clock_summary">Glass lockscreen clock</string>
+     <string name="page_lockscreen_clock_title">Lockscreen clock</string>
+     <string name="level_lockscreen_clock_tint">Clock tint</string>
++    <string name="level_lockscreen_clock_saturation">Clock saturation</string>
+     <string name="mod_fingerprint">Fingerprint</string>
+     <string name="mod_fingerprint_summary">Glass behind the fingerprint icon</string>
+     <string name="page_fingerprint_title">Fingerprint icon</string>
