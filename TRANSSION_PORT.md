@@ -409,3 +409,33 @@ drawing: `PreviewBackground.delegateDrawing` calls `CellLayout.addDelegatedCellD
 
 Push to GitHub and run the "Build APK" workflow (JDK 21, AGP 9.5, compileSdk 37). Add the `KEYSTORE`,
 `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` secrets to keep a stable signing key.
+
+## Dim sliders, dialog dim and stale shade background
+
+Two sliders on the **Glass style** page only (section "Dim"): **Quick tiles dim** (default 20) and **Launcher dim** (default 0).
+
+- Quick tiles dim is a black layer under the tint, carried by `LiquidGlassStyle.dim` and mixed into the shader tint
+  in `LiquidGlassShader.update`. `GlassConfig.reload` sets it on the surface styles of `QUICK_TILES_DIM_SURFACES`
+  (tiles, footer, brightness, media, notifications, heads-up, lockscreen notifications, volume, volume panel,
+  dialogs), so every call site that already passes `surface.style` gets it. The old per-site darkening is gone:
+  `TranssionGlassOverlay.tintFor` no longer scales the tile colour, and `NotificationGlass` no longer adds the fixed
+  24-alpha black wash or the RGB darkening (`darkenNotificationTint`), so nothing stacks with the new dim.
+- Launcher dim: `LauncherGlass` draws the launcher root through a layer and lays black over it with `SRC_ATOP`, so
+  icons, folders, dock and widgets darken but the wallpaper does not (the old full-screen black rect dimmed the
+  wallpaper too). The Launcher page keeps its separate "shade dim".
+- Dialog dim bug: XOS `AnchorDialog.setContentView` sets the window `dimAmount` itself, which darkened the shade glass
+  behind a quick tiles dialog. `DialogGlass` now clears `FLAG_DIM_BEHIND` / `dimAmount` in `onStart` (before the window
+  is added) while dialog glass is on.
+- Stale shade background: read from TranSystemUI, `StaticBlurController.setPanelBlurBackground` ->
+  `TranBlurControllerImpl.blur(view, useCache, group, keyguard, callback)` reuses `cacheBitmap` (the screenshot of the
+  last open) and swaps in the new blurred screenshot when the coroutine finishes. `ShadeBackdrop` drops that cache and
+  forces `useCache` off when the panel blur view is closed or transparent (not for the lockscreen wallpaper blur),
+  draws nothing in `PanelBlurView.draw` until `StaticBlurHelper.enableBlur / enableTranssionBlur / disableBlur` hands
+  over the new picture (900 ms safety timeout), and resets the glass backdrop frames.
+  `ComposeLiquidGlass` now also rejects frames captured before the reset (`minFrameAt`), because a capture already
+  in flight used to bring the old frame back, and skips a reset while a dim window holds frames.
+  The earlier reset hooks (`expandNotificationsPanel`, `setVisibility` on the shade window) target names that are not
+  in this ROM, so they never fired; they stay as extra triggers. New triggers: the XOS panel blur request and the shade
+  window blur going from 0 to above 0. Log (filter `ShadeBackdrop`): `panel blur reset on open, cached screenshot dropped`.
+- Not compiled or run on a device. If the panel background stays blank after opening, raise nothing: the 900 ms timer
+  puts it back; if the old picture still shows, check that `ShadeBackdrop` reports hooks > 0 in the hook report.

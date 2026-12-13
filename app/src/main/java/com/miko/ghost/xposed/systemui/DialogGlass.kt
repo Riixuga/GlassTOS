@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
@@ -40,6 +41,7 @@ object DialogGlass {
             if (dialog.javaClass.name.startsWith(POWER_MENU_PACKAGE) || VolumePanelGlass.owns(dialog)) return@hookAllAfter
             val root = dialog.window?.decorView ?: return@hookAllAfter
             Guard.run("DialogGlass.start", Unit) {
+                stripWindowDim(dialog)
                 watch(root)
                 wrapTree(root, root)
             }
@@ -50,6 +52,19 @@ object DialogGlass {
             Guard.run("DialogGlass.slider", Unit) { applySlider(view, state) }
         }
         return hooks
+    }
+
+    // A dialog window darkens everything behind it by itself (the XOS quick tiles dialogs set their own dimAmount in
+    // setContentView). Behind a quick tiles dialog that is the shade with its glass, so the glass background went
+    // dark from nowhere. Dialog dimming belongs to the Quick tiles dim slider, which is already part of the dialog
+    // glass, so the window dim is removed before the window is added (Dialog.show runs onStart first).
+    private fun stripWindowDim(dialog: Dialog) {
+        if (!GlassConfig.dialogsActive) return
+        val window = dialog.window ?: return
+        val params = window.attributes
+        if (params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND == 0 && params.dimAmount <= 0f) return
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setDimAmount(0f)
     }
 
     private fun applySlider(view: View, state: DialogSliderState) {

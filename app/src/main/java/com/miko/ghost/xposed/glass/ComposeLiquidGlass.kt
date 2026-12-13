@@ -726,6 +726,7 @@ object ComposeLiquidGlass : BackdropClient {
     }
 
     override fun onBackdrop(frame: BackdropFrame) {
+        if (frame.capturedAt < minFrameAt) return
         this.frame = frame
         val root = (frame.token as? WeakReference<*>)?.get() as? View
         val previous = topRoot?.get()
@@ -895,13 +896,23 @@ object ComposeLiquidGlass : BackdropClient {
     @Volatile
     private var lastBackdropReset = 0L
 
+    // Frames captured before this moment belong to what was on screen before the last reset (the app that was open
+    // before the shade). A capture that was already in flight when the reset ran still delivers one of them a few
+    // frames later, and it used to be accepted again, which brought the old picture straight back.
+    @Volatile
+    private var minFrameAt = 0L
+
     // Drops the cached backdrop frames so a stale picture (e.g. the app that was on screen before the shade opened)
     // is not reused. The capture loop is woken up and asked to take a fresh frame right away. Debounced so a burst of
     // open events (several controllers firing at once) does not reset the backdrop several times in one gesture.
     fun resetBackdrop() {
         val now = SystemClock.uptimeMillis()
         if (now - lastBackdropReset < 500L) return
+        // A window with its own dim (dialog) is holding the other roots' frames so the dim is not captured into the
+        // glass; a reset in the middle of that would throw the held frames away.
+        if (holders.isNotEmpty()) return
         lastBackdropReset = now
+        minFrameAt = now
         frame = null
         frames.clear()
         previousFrames.clear()
@@ -972,8 +983,10 @@ object ComposeLiquidGlass : BackdropClient {
     // window over while the lockscreen is shown, which the log showed as `drawView returned false` and the stock dark
     // glass coming back. The last accepted frame is used instead of failing the draw.
     private fun frameFor(surface: GlassSurface): BackdropFrame? {
-        val root = surface.root?.get() ?: return frame
-        return frames[root] ?: frame
+        val root = surface.root?.get()
+        val candidate = (if (root != null) frames[root] else null) ?: frame
+        // Never a frame from before the last reset (see minFrameAt).
+        return candidate?.takeIf { it.capturedAt >= minFrameAt }
     }
 
     private fun isLive(surface: GlassSurface, now: Long): Boolean =

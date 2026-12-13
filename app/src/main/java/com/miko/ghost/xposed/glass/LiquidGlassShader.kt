@@ -262,12 +262,31 @@ object LiquidGlassShader {
         shader.setFloatUniform("saturation", SATURATION)
         shader.setFloatUniform("glow", GLOW_MAX_PX * resolution)
         shader.setFloatUniform("join", 0f)
+        val dimmed = withDim(tint, style.dim)
         shader.setFloatUniform(
             "dim",
-            Color.red(tint) / 255f,
-            Color.green(tint) / 255f,
-            Color.blue(tint) / 255f,
-            Color.alpha(tint) / 255f
+            Color.red(dimmed) / 255f,
+            Color.green(dimmed) / 255f,
+            Color.blue(dimmed) / 255f,
+            Color.alpha(dimmed) / 255f
+        )
+    }
+
+    // The tint laid over a black layer of alpha [dim] (source-over). The shader mixes one colour into the backdrop,
+    // and mix(mix(c, black, d), tint, a) is the same as mixing the combined colour computed here, so the dim stays
+    // independent of the tint colour and never stacks into the tint alpha twice.
+    private fun withDim(tint: Int, dim: Float): Int {
+        if (dim <= 0f) return tint
+        val black = dim.coerceAtMost(1f)
+        val top = Color.alpha(tint) / 255f
+        val alpha = top + black * (1f - top)
+        if (alpha <= 0f) return tint
+        fun channel(value: Int): Int = ((value * top) / alpha).toInt().coerceIn(0, 255)
+        return Color.argb(
+            (alpha * 255f).toInt().coerceIn(0, 255),
+            channel(Color.red(tint)),
+            channel(Color.green(tint)),
+            channel(Color.blue(tint))
         )
     }
 

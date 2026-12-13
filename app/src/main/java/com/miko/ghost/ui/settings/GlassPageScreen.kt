@@ -181,7 +181,7 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
             }
         }
         if (page.levels.isNotEmpty()) {
-            val levelsTitle = if (page == GlassPage.WALLPAPER_DIM) R.string.section_dim else R.string.section_tint
+            val levelsTitle = if (page == GlassPage.WALLPAPER_DIM || page == GlassPage.STYLE) R.string.section_dim else R.string.section_tint
             item(key = "tint_label") { SectionLabel(stringResource(levelsTitle), Modifier.animateItem(), R.drawable.ic_section_tint) }
             item(key = "tints") {
                 GlassContainer(CardShape, dimmed.animateItem(), enabled = active) {

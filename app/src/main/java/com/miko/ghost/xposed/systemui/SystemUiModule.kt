@@ -22,6 +22,7 @@ object SystemUiModule {
         "DozeTracker" to DozeTracker::install,
         "WallpaperDim" to WallpaperDim::install,
         "ShadeGlass" to ShadeGlass::install,
+        "ShadeBackdrop" to ShadeBackdrop::install,
         "XosShadeTweaks" to XosShadeTweaks::install,
         "QsTileGlass" to QsTileGlass::install,
         "TranssionGlassOverlay" to TranssionGlassOverlay::install,

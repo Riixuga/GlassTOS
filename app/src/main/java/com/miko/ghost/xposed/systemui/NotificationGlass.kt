@@ -277,18 +277,18 @@ object NotificationGlass {
                 // The tint belongs inside the glass shader: painting it as an opaque path on top washed the
                 // blur out completely on light notification surfaces, which is what made those rows look flat.
                 // It carries the row colour where there is one. Rows without a colour layer (system
-                // notifications such as the flashlight or the recorder, stacked and expanded rows) only get a very
-                // light wash: the old black tint level read as a thick dark card.
-                // Only a row that carries its own colour layer gets that colour. On XOS rows without one
-                // (flashlight/recorder, system notifications) mNormalColor is a grey fill, which read as a thick tint.
+                // notifications such as the flashlight or the recorder, stacked and expanded rows) get no tint at all:
+                // on XOS their mNormalColor is a grey fill, which read as a thick dark card.
                 val layerColor = colorLayer?.color?.defaultColor
                 val tintColor = if (layerColor != null && layerColor != Color.TRANSPARENT) {
                     rowTint(view) ?: layerColor
                 } else {
                     null
                 }
+                // No extra dim of its own here: the fixed black wash and the RGB darkening this card used to add are
+                // gone, the Quick tiles dim (a black layer in the shader, via the surface style) is the only one.
                 val tint = if (tintColor == null) {
-                    Color.argb(NOTIFICATION_DIM_ALPHA, 0, 0, 0)
+                    Color.TRANSPARENT
                 } else {
                     withOpacity(tintColor, tintLevel * drawableAlpha / 255f * blackTintFactor(tintColor))
                 }
@@ -301,7 +301,7 @@ object NotificationGlass {
                     bottom.toFloat(),
                     radii,
                     surface.blurRadiusPx,
-                    darkenNotificationTint(tint),
+                    tint,
                     surface.style,
                     openSmallEdges = true
                 )
@@ -516,24 +516,6 @@ object NotificationGlass {
             )
         }
     }
-
-    // Darkens the notification glass a little, so white text on a light card stays readable. The colour keeps its own
-    // alpha and only its RGB is scaled. Without a row colour, a black tint at NOTIFICATION_DIM_ALPHA is used.
-    private fun darkenNotificationTint(tint: Int?): Int {
-        val dim = GlassConfig.quickTilesDim
-        if (tint == null || Color.alpha(tint) == 0) return Color.argb((dim * 255).roundToInt().coerceIn(0, 255).coerceAtLeast(NOTIFICATION_DIM_ALPHA), 0, 0, 0)
-        val keep = 1f - dim.coerceIn(0f, 1f)
-        return Color.argb(
-            Color.alpha(tint),
-            (Color.red(tint) * keep).toInt(),
-            (Color.green(tint) * keep).toInt(),
-            (Color.blue(tint) * keep).toInt()
-        )
-    }
-
-    // Tuning: higher NOTIFICATION_DIM_STRENGTH (0..1) and NOTIFICATION_DIM_ALPHA (0..255) make the cards darker.
-    private const val NOTIFICATION_DIM_ALPHA = 24
-    private const val NOTIFICATION_DIM_STRENGTH = 0.12f
 
     // XOS draws the group container and the "Silent" section with classes the AOSP names do not cover. The class
     // names are logged once per view class here, so the next hook can be pointed at the real views instead of guessing.

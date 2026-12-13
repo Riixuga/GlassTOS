@@ -358,6 +358,21 @@ object GlassConfig {
 
     fun surface(key: String): SurfaceStyle = surfaces[key] ?: global
 
+    // Quick settings (tiles, footer, brightness, media), dialogs, the volume dialog and its panel, notifications,
+    // heads-up and lockscreen notifications. Launcher surfaces are dimmed as a whole by the launcher hook instead.
+    private val QUICK_TILES_DIM_SURFACES = setOf(
+        PrefKeys.TILES,
+        PrefKeys.FOOTER,
+        PrefKeys.BRIGHTNESS,
+        PrefKeys.MEDIA,
+        PrefKeys.NOTIFICATIONS,
+        PrefKeys.HEADS_UP,
+        PrefKeys.LOCKSCREEN_NOTIFICATIONS,
+        PrefKeys.VOLUME,
+        PrefKeys.VOLUME_PANEL,
+        PrefKeys.DIALOGS
+    )
+
     fun reload() {
         masterEnabled = ModulePrefs.boolean(PrefKeys.ENABLED, PrefKeys.DEFAULT_ENABLED)
         val blurDp = ModulePrefs.float(PrefKeys.BLUR_RADIUS, PrefKeys.DEFAULT_BLUR_RADIUS)
@@ -371,9 +386,14 @@ object GlassConfig {
         // per surface on their own pages.
         val base = listOf(blurDp, refraction, reflection, rim, shadow)
         // Main glass style controls every surface, including launcher surfaces.
+        // The Quick tiles dim is a black layer under the tint of every surface in QUICK_TILES_DIM_SURFACES. It rides on
+        // the surface style, so each of those surfaces gets it without its own tint code touching it.
+        val quickDim = percent(PrefKeys.QUICK_TILES_DIM, PrefKeys.DEFAULT_QUICK_TILES_DIM).coerceIn(0f, 1f)
+        quickTilesDim = quickDim
         surfaces = PrefKeys.STYLE_SURFACES.associateWith { surface ->
             val values = base.mapIndexed { index, value -> override(surface, PrefKeys.STYLE_PARAMS[index], value) }
-            styleOf(values[0], values[1], values[2], values[3], values[4])
+            val style = styleOf(values[0], values[1], values[2], values[3], values[4])
+            if (surface in QUICK_TILES_DIM_SURFACES) style.copy(style = style.style.copy(dim = quickDim)) else style
         }
         tileTint = percent(PrefKeys.TILE_TINT, PrefKeys.DEFAULT_TILE_TINT)
         activeTileTint = percent(PrefKeys.ACTIVE_TILE_TINT, PrefKeys.DEFAULT_ACTIVE_TILE_TINT)
@@ -415,7 +435,6 @@ object GlassConfig {
         launcherSuggestions = ModulePrefs.boolean(PrefKeys.LAUNCHER_SUGGESTIONS, PrefKeys.DEFAULT_MODULE)
         launcherAppLibrary = ModulePrefs.boolean(PrefKeys.LAUNCHER_APP_LIBRARY, PrefKeys.DEFAULT_MODULE)
         launcherShadeDim = percent(PrefKeys.LAUNCHER_SHADE_DIM, PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM)
-        quickTilesDim = percent(PrefKeys.QUICK_TILES_DIM, PrefKeys.DEFAULT_QUICK_TILES_DIM)
         launcherDim = percent(PrefKeys.LAUNCHER_DIM, PrefKeys.DEFAULT_LAUNCHER_DIM)
         headsUp = ModulePrefs.boolean(PrefKeys.HEADS_UP, PrefKeys.DEFAULT_MODULE)
         headsUpTint = percent(PrefKeys.HEADS_UP_TINT, PrefKeys.DEFAULT_HEADS_UP_TINT)

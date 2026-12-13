@@ -411,20 +411,15 @@ object TranssionGlassOverlay {
                 if (state == STATE_ACTIVE) GlassConfig.activeTileTint else GlassConfig.tileTint
             }
         }
-        val dim = GlassConfig.quickTilesDim
+        // The Quick tiles dim is not mixed in here: it is a black layer under the tint, added once by the shader
+        // through the surface style, so it cannot stack with this tint.
         val accent = view?.context?.theme?.let { theme ->
             val value = android.util.TypedValue()
             if (theme.resolveAttribute(android.R.attr.colorAccent, value, true)) value.data else 0
         } ?: 0
         val baseColor = if (accent != 0) accent else Color.WHITE
         val alpha = (fraction * 255f).toInt().coerceIn(0, 255)
-        val keep = 1f - dim.coerceIn(0f, 1f)
-        return Color.argb(
-            alpha,
-            (Color.red(baseColor) * keep).toInt().coerceIn(0, 255),
-            (Color.green(baseColor) * keep).toInt().coerceIn(0, 255),
-            (Color.blue(baseColor) * keep).toInt().coerceIn(0, 255)
-        )
+        return Color.argb(alpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
     }
 
     private fun drawShadow(shadow: Any?, canvas: Canvas, key: String) {
@@ -485,6 +480,12 @@ object TranssionGlassOverlay {
             canvas.clipPath(path)
 
             body(canvas, style, width, height)
+            if (style.dim > 0f) {
+                paint.shader = null
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb((style.dim * 255f).toInt().coerceIn(0, 255), 0, 0, 0)
+                canvas.drawRect(0f, 0f, width, height, paint)
+            }
             reflection(canvas, style, width, height)
             refraction(canvas, style, width, height, r, density)
             rim(canvas, style, width, height, r, density)

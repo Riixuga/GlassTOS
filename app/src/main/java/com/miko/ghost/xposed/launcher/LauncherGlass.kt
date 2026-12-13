@@ -1,5 +1,6 @@
 package com.miko.ghost.xposed.launcher
 
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -514,18 +515,39 @@ object LauncherGlass {
 
     // ----- notification shade dim --------------------------------------------------------------------------
 
-    // The launcher draws its own scrim under the notification shade, but it is a colour wash over the
-    // workspace; a plain black layer on top of the launcher content dims everything, including white icons and
-    // text, so the home screen stays readable behind the shade. The lockscreen is a SystemUI window stream, so
-    // this never reaches it.
+    // Two dims are drawn from the launcher root's dispatchDraw.
+    //  - Launcher dim (Glass style page): always on while above 0, darkens only what the launcher paints.
+    //  - Shade dim (Launcher page): the launcher draws its own scrim under the notification shade, but it is a colour
+    //    wash over the workspace; a plain black layer on top of the launcher content dims everything, including white
+    //    icons and text, so the home screen stays readable behind the shade. The lockscreen is a SystemUI window
+    //    stream, so this never reaches it.
     private fun installShadeDim(): Int =
         hook(HookEnv.findClass(ROOT_VIEW)?.declaredIn("dispatchDraw", 1)) { chain ->
-            val result = chain.proceed()
             val view = chain.thisObject as? View
             val canvas = chain.args.firstOrNull() as? Canvas
-            if (view != null && canvas != null && GlassConfig.enabled) {
-                Guard.run(TAG_SHADE, Unit) { drawShadeDim(view, canvas); drawLauncherDim(view, canvas) }
+            if (view == null || canvas == null || !GlassConfig.enabled) return@hook chain.proceed()
+
+            // Launcher dim: everything the launcher draws (icons, folders, dock, widgets, search, all of it) goes
+            // through one layer, and a black layer is laid over it with SRC_ATOP, which only touches pixels the
+            // launcher actually painted. The wallpaper behind the launcher window is not part of it and keeps its
+            // brightness (it has its own Wallpaper dim page). A plain black rect over the whole root, as before, dimmed
+            // the wallpaper too.
+            val dim = GlassConfig.launcherDim
+            var layer = -1
+            if (dim > 0f && view.width > 0 && view.height > 0) {
+                layer = Guard.run(TAG_SHADE, -1) {
+                    canvas.saveLayer(0f, 0f, view.width.toFloat(), view.height.toFloat(), null)
+                }
             }
+            val result = try {
+                chain.proceed()
+            } finally {
+                if (layer >= 0) {
+                    Guard.run(TAG_SHADE, Unit) { drawLauncherDim(view, canvas, dim) }
+                    canvas.restoreToCount(layer)
+                }
+            }
+            Guard.run(TAG_SHADE, Unit) { drawShadeDim(view, canvas) }
             result
         }
 
@@ -542,13 +564,13 @@ object LauncherGlass {
         canvas.drawRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), shadePaint)
     }
 
-    private fun drawLauncherDim(view: View, canvas: Canvas) {
-        val strength = GlassConfig.launcherDim
-        if (strength <= 0f || view.width <= 0 || view.height <= 0) return
+    private val launcherDimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { blendMode = BlendMode.SRC_ATOP }
+
+    private fun drawLauncherDim(view: View, canvas: Canvas, strength: Float) {
         val alpha = (strength * OPAQUE).roundToInt().coerceIn(0, OPAQUE)
         if (alpha <= 0) return
-        shadePaint.color = Color.argb(alpha, 0, 0, 0)
-        canvas.drawRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), shadePaint)
+        launcherDimPaint.color = Color.argb(alpha, 0, 0, 0)
+        canvas.drawRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), launcherDimPaint)
     }
 
     // Progress of the launcher's own shade scrim (0 closed .. 1 open). Read from the scrim paint when it is

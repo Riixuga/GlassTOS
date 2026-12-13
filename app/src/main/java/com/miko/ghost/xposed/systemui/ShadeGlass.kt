@@ -8,7 +8,6 @@ import androidx.core.graphics.ColorUtils
 import com.miko.ghost.domain.model.BatterySaverBackground
 import com.miko.ghost.xposed.compose.ComposeToolkit
 import com.miko.ghost.xposed.glass.BackdropZoom
-import com.miko.ghost.xposed.glass.ComposeLiquidGlass
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.call
@@ -146,22 +145,18 @@ object ShadeGlass {
                 val title = (args[0].field("mWindowAttributes") as? WindowManager.LayoutParams)?.title?.toString()
                 if (title != SHADE_WINDOW_TITLE) return@proceedWithArgs
                 Guard.run("ShadeGlass.zoom", Unit) { trackZoom(args[0], args.getOrNull(2) as? Float) }
-                if (!dimActive) return@proceedWithArgs
                 val radius = args[1] as? Int ?: return@proceedWithArgs
+                ShadeBackdrop.onShadeBlurRadius(radius)
+                if (!dimActive) return@proceedWithArgs
                 if (radius <= 0) return@proceedWithArgs
                 args[1] = (radius * GlassConfig.backgroundBlur).roundToInt()
             }
         }
 
         // Reset the cached glass backdrop whenever the shade is opened, so it does not keep the app that was on
-        // screen before. The shade window and the status bar controllers are tried in turn; missing classes are
-        // skipped, so the hook degrades gracefully on builds where a name differs.
-        val resetOnOpen: (Any?) -> Unit = { _ ->
-            if (!shadeOpen) {
-                shadeOpen = true
-                mainHandler.post { Guard.run("ShadeGlass.resetBackdrop", Unit) { ComposeLiquidGlass.resetBackdrop() } }
-            }
-        }
+        // screen before. The main triggers are ShadeBackdrop (XOS panel blur request) and the shade window blur going
+        // from 0 to something (applyBlur above). The shade window and the status bar controllers are tried here as
+        // well; missing classes are skipped, so the hook degrades gracefully on builds where a name differs.
         listOf(
             SHADE_WINDOW_VIEW,
             "${SystemUiModule.PACKAGE}.statusbar.phone.StatusBar",
@@ -172,9 +167,7 @@ object ShadeGlass {
             listOf("expandNotificationsPanel", "expandSettingsPanel", "expandQs", "postExpandNotificationPanel", "openQs", "showQs").forEach { methodName ->
                 try {
                     if (cls.declaredMethods.any { it.name == methodName }) {
-                        hooks += cls.hookAllAfter(methodName) { _, _ ->
-                            mainHandler.post { Guard.run("ShadeGlass.resetBackdrop", Unit) { ComposeLiquidGlass.resetBackdrop() } }
-                        }
+                        hooks += cls.hookAllAfter(methodName) { _, _ -> ShadeBackdrop.onShadeOpened() }
                     }
                 } catch (_: Throwable) {
                 }
@@ -185,7 +178,7 @@ object ShadeGlass {
                     val visible = chain.args.firstOrNull() as? Int
                     if (visible == View.VISIBLE && !shadeOpen) {
                         shadeOpen = true
-                        mainHandler.post { Guard.run("ShadeGlass.resetBackdrop", Unit) { ComposeLiquidGlass.resetBackdrop() } }
+                        ShadeBackdrop.onShadeOpened()
                     } else if (visible != null && visible != View.VISIBLE) {
                         shadeOpen = false
                     }
@@ -198,7 +191,7 @@ object ShadeGlass {
                     val visible = chain.args.firstOrNull() as? Int
                     if (visible == View.VISIBLE && !shadeOpen) {
                         shadeOpen = true
-                        mainHandler.post { Guard.run("ShadeGlass.resetBackdrop", Unit) { ComposeLiquidGlass.resetBackdrop() } }
+                        ShadeBackdrop.onShadeOpened()
                     } else if (visible != null && visible != View.VISIBLE) {
                         shadeOpen = false
                     }
