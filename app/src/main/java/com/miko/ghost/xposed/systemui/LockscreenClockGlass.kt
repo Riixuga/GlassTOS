@@ -341,7 +341,7 @@ object LockscreenClockGlass {
         face.failures = 0
         val shader = face.shader ?: RuntimeShader(ClockGlassShader.SOURCE)
         view.setRenderEffect(
-            ClockGlassShader.effect(shader, backdrop, mask, short, density, current.refraction, current.reflection, current.rim, current.tint)
+            ClockGlassShader.effect(shader, backdrop, mask, short, density, current.refraction, current.reflection, current.rim, current.tint, current.saturation)
         )
         if (!loggedApplied) {
             loggedApplied = true
@@ -437,7 +437,8 @@ object LockscreenClockGlass {
             tint = GlassConfig.lockscreenClockTint,
             refraction = surface.style.refraction,
             reflection = surface.style.reflection,
-            rim = surface.style.rim
+            rim = surface.style.rim,
+            saturation = GlassConfig.lockscreenClockSaturation
         )
     }
 }

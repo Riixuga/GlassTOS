@@ -58,6 +58,7 @@ internal fun ClockPreview(
     reflection: Float,
     rim: Float,
     tint: Float,
+    saturation: Float,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -115,7 +116,8 @@ internal fun ClockPreview(
                                 refraction,
                                 reflection,
                                 rim,
-                                tint
+                                tint,
+                                saturation
                             ).asComposeRenderEffect()
                         }
                     }

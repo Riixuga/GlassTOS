@@ -129,7 +129,7 @@ enum class GlassPage(
         GlassToggle.LOCKSCREEN_CLOCK,
         GlassSurface.LOCKSCREEN_CLOCK,
         true,
-        listOf(GlassLevel.LOCKSCREEN_CLOCK_TINT),
+        listOf(GlassLevel.LOCKSCREEN_CLOCK_TINT, GlassLevel.LOCKSCREEN_CLOCK_SATURATION),
         listOf(StyleParam.BLUR_RADIUS, StyleParam.REFRACTION, StyleParam.REFLECTION, StyleParam.RIM)
     ),
     FINGERPRINT(

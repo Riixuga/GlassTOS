@@ -210,7 +210,12 @@ object NotificationGlass {
         }
         val surface = GlassConfig.surface(surfaceKey)
         val actualWidth = (view.field("mActualWidth") as? Int)?.takeIf { it >= 0 }?.coerceAtMost(view.width) ?: view.width
+        // XOS flags every group summary as "no background" (adjustShowNoBackground sets mShowNoBackground to
+        // mIsSummaryWithChildren), collapsed ones included. A summary showing its public layout (lockscreen with
+        // content hidden, "App: New notification") has no child cards standing in for it, and XOS keeps its
+        // background visible, so it is a normal card that needs the glass.
         val expandedGroup = row?.call("isSummaryWithChildren") == true &&
+                row.field("mShowingPublic") != true &&
                 (row.field("mShowNoBackground") as? Boolean ?: (row.call("isGroupExpanded") == true))
         val stockHidden = drawableAlpha == 0 || actualWidth == 0
         val enabled = (if (pinned) GlassConfig.headsUpActive else GlassConfig.notificationsActive) &&

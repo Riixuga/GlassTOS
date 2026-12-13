@@ -115,6 +115,8 @@ object GlassConfig {
         private set
     var lockscreenClockTint = PrefKeys.DEFAULT_LOCKSCREEN_CLOCK_TINT / 100f
         private set
+    var lockscreenClockSaturation = PrefKeys.DEFAULT_LOCKSCREEN_CLOCK_SATURATION / 100f
+        private set
     var bouncer = PrefKeys.DEFAULT_LOCKSCREEN
         private set
     var bouncerTint = PrefKeys.DEFAULT_BOUNCER_TINT / 100f
@@ -450,6 +452,8 @@ object GlassConfig {
         lockscreenClock = ModulePrefs.boolean(PrefKeys.LOCKSCREEN_CLOCK, PrefKeys.DEFAULT_LOCKSCREEN)
         lockscreenClockTint =
             percent(PrefKeys.LOCKSCREEN_CLOCK_TINT, PrefKeys.DEFAULT_LOCKSCREEN_CLOCK_TINT)
+        lockscreenClockSaturation =
+            percent(PrefKeys.LOCKSCREEN_CLOCK_SATURATION, PrefKeys.DEFAULT_LOCKSCREEN_CLOCK_SATURATION)
         bouncer = ModulePrefs.boolean(PrefKeys.BOUNCER, PrefKeys.DEFAULT_LOCKSCREEN)
         bouncerTint = percent(PrefKeys.BOUNCER_TINT, PrefKeys.DEFAULT_BOUNCER_TINT)
         fingerprint = ModulePrefs.boolean(PrefKeys.FINGERPRINT, PrefKeys.DEFAULT_LOCKSCREEN)

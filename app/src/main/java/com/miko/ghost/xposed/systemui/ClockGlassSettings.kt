@@ -5,5 +5,6 @@ internal data class ClockGlassSettings(
     val tint: Float,
     val refraction: Float,
     val reflection: Float,
-    val rim: Float
+    val rim: Float,
+    val saturation: Float
 )

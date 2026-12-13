@@ -84,6 +84,7 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
                     reflection = styleValue(StyleParam.REFLECTION) / PERCENT,
                     rim = styleValue(StyleParam.RIM) / PERCENT,
                     tint = levelValue(GlassLevel.LOCKSCREEN_CLOCK_TINT) / PERCENT,
+                    saturation = levelValue(GlassLevel.LOCKSCREEN_CLOCK_SATURATION) / PERCENT,
                     modifier = dimmed
                 )
             }

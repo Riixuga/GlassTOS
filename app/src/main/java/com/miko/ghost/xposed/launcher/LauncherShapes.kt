@@ -42,9 +42,11 @@ import kotlin.math.roundToInt
 
 // Replacement shapes for the launcher dock pill and the home-screen folder tiles.
 //
-// A shape is two passes that share one geometry:
+// Both shapes share the body pass:
 //   body : the liquid glass (ComposeLiquidGlass.drawView) clipped to the shape. While no live backdrop frame
 //          exists it falls back to a dark translucent body so the shape is never invisible.
+// The dock stops there, like the launcher icons: rim, reflection and shadow all come from the glass shader.
+// Folder tiles add a second pass:
 //   edge : GlassSheet, drawn over the icons (dispatchDraw): soft shadow, bevel, specular sheen and a glint
 //          on the side the light comes from.
 // The hooks in LauncherGlass decide where each pass runs and skip the stock drawing.
@@ -176,7 +178,6 @@ internal class ShapeState {
 internal object DockGlassShape {
 
     const val TAG = "LauncherShapes.dock"
-    private const val TAG_EDGE = "LauncherShapes.dock.edge"
 
     private val states = WeakHashMap<View, ShapeState>()
     private val local = RectF()
@@ -197,23 +198,6 @@ internal object DockGlassShape {
 
     fun hasOverlay(hotseat: View): Boolean = hotseat.field("mHotseatBgOverlay") != null
 
-    // Position of the overlay in the hotseat's own coordinates (overlay.left / overlay.top, summed through any
-    // wrapper between them).
-    fun offsetIn(hotseat: View, view: View, out: FloatArray) {
-        var x = 0f
-        var y = 0f
-        var current: View = view
-        var depth = 0
-        while (current !== hotseat && depth < 5) {
-            x += current.left
-            y += current.top
-            current = current.parent as? View ?: break
-            depth++
-        }
-        out[0] = x
-        out[1] = y
-    }
-
     fun radius(view: View, rect: RectF, stockRadius: Float?): Float {
         val half = min(rect.width(), rect.height()) * 0.5f
         val squareness = LauncherShapes.dockCornerPercent
@@ -227,13 +211,9 @@ internal object DockGlassShape {
         return value.coerceIn(0f, half)
     }
 
-    // DOCK_GEOMETRY: the pill as the launcher draws it, in hotseat coordinates. Written by whichever body hook
-    // runs and read by the edge pass.
-    fun record(hotseat: View, left: Float, top: Float, right: Float, bottom: Float, radius: Float) {
-        val state = state(hotseat)
-        state.rect.set(left, top, right, bottom)
-        state.radius = radius
-        state.valid = !state.rect.isEmpty
+    // Corner radius of the pill as last drawn, so the at-rest fallback keeps the same shape.
+    fun record(hotseat: View, radius: Float) {
+        state(hotseat).radius = radius
     }
 
     // `view` is whatever owns the canvas (the hotseat, or the overlay), `rect` is in that canvas' coordinates.
@@ -244,33 +224,15 @@ internal object DockGlassShape {
     }
 
     fun bodyOnOverlay(overlay: View, hotseat: View, canvas: Canvas, stockRadius: Float?) {
-        val width = overlay.width.toFloat()
-        val height = overlay.height.toFloat()
-        local.set(0f, 0f, width, height)
+        local.set(0f, 0f, overlay.width.toFloat(), overlay.height.toFloat())
         val radius = radius(overlay, local, stockRadius)
-        val at = FloatArray(2)
-        offsetIn(hotseat, overlay, at)
-        record(hotseat, at[0], at[1], at[0] + width, at[1] + height, radius)
+        record(hotseat, radius)
         body(overlay, hotseat, canvas, local, radius)
-    }
-
-    fun edgeOnOverlay(overlay: View, hotseat: View, canvas: Canvas, stockRadius: Float?) {
-        val width = overlay.width.toFloat()
-        val height = overlay.height.toFloat()
-        if (width < 8f || height < 8f) return
-        local.set(0f, 0f, width, height)
-        val radius = radius(overlay, local, stockRadius)
-        val surface = GlassConfig.surface(LauncherShapes.DOCK_SURFACE)
-        val st = state(hotseat)
-        st.edgeFrame = hotseat.drawingTime
-        Guard.run(TAG_EDGE, Unit) {
-            st.sheet.drawEdge(overlay, canvas, local, radius, null, surface.style)
-        }
     }
 
     fun bodyOnHelper(hotseat: View, canvas: Canvas, rect: RectF, stockRadius: Float?) {
         val radius = radius(hotseat, rect, stockRadius)
-        record(hotseat, rect.left, rect.top, rect.right, rect.bottom, radius)
+        record(hotseat, radius)
         body(hotseat, hotseat, canvas, rect, radius)
     }
 
@@ -320,16 +282,6 @@ internal object DockGlassShape {
         }
         // The stock (round) blur on the hotseat would otherwise stay visible behind / over the glass at rest.
         if (drew) LauncherGlass.disableStockBlur(hotseat)
-    }
-
-    fun edge(hotseat: View, canvas: Canvas) {
-        val state = states[hotseat]?.takeIf { it.valid } ?: return
-        if (state.edgeFrame == hotseat.drawingTime) return
-        state.edgeFrame = hotseat.drawingTime
-        val surface = GlassConfig.surface(LauncherShapes.DOCK_SURFACE)
-        Guard.run(TAG_EDGE, Unit) {
-            state.sheet.drawEdge(hotseat, canvas, state.rect, state.radius, null, surface.style)
-        }
     }
 }
 

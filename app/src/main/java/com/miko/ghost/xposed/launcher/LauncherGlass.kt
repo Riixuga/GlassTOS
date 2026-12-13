@@ -30,13 +30,12 @@ import kotlin.math.roundToInt
 // Hooks that swap the launcher's own dock pill and folder tiles for the glass shapes in LauncherShapes.
 //
 // Dock (com.android.launcher3.TrHotseat and helpers)
-//   1. TrHotseatBackgroundHelper.drawRoundRect  records the pill geometry, draws the body (when there is no
+//   1. TrHotseatBackgroundHelper.drawRoundRect  records the pill radius, draws the body (when there is no
 //      overlay) and skips the stock fillPaint + borderPaint.
 //   2. SmoothRoundWidgetLayout.draw              the pill the phone really shows (mHotseatBgOverlay): body drawn
 //      from the overlay's own canvas, stock blur switched off, stock draw skipped. Hotseat children only.
 //   3. TrHotseat.onDraw (after)                  fallback body for builds with neither overlay nor helper.
-//   4. TrHotseat.dispatchDraw (after)            edge pass over the icons, from the recorded geometry.
-//   5. blur guard                                XOS switches its union blur (a stock capsule) back on whenever the
+//   4. blur guard                                XOS switches its union blur (a stock capsule) back on whenever the
 //                                                launcher settles on the home page, so the switch-off is repeated
 //                                                while the dock draws and the enable calls are vetoed for dock views.
 //
@@ -65,7 +64,6 @@ object LauncherGlass {
     // Outer guards of the body passes. The inner drawView guards use the tags in DockGlassShape / FolderGlassShape.
     // When an outer guard trips, the stock drawing is handed back instead of leaving the dock or tile empty.
     private const val TAG_DOCK_BODY = "LauncherGlass.dock.body"
-    private const val TAG_DOCK_EDGE = "LauncherGlass.dock.edge"
     private const val TAG_FOLDER_BODY = "LauncherGlass.folder.body"
     private const val TAG_FOLDER_EDGE = "LauncherGlass.folder.edge"
     private const val TAG_HOTSEAT = "LauncherGlass.hotseat"
@@ -86,7 +84,7 @@ object LauncherGlass {
     // Union render effect proxies: true = owned by a dock view. Shared with hook threads, so guarded.
     private val dockProxies = WeakHashMap<Any, Boolean>()
 
-    fun install(): Int = installDockHelper() + installDockOverlay() + installHotseatBody() + installHotseatEdge() +
+    fun install(): Int = installDockHelper() + installDockOverlay() + installHotseatBody() +
         installFolderBackground() + installUnionOff() + installFolderEdge() + installFolderPanel() +
         installShadeDim() + installBlurGuard() + installOverlayInit()
 
@@ -134,8 +132,8 @@ object LauncherGlass {
         val stockRadius = (helper.call("getThirdRadius") as? Number)?.toFloat()
         val radius = DockGlassShape.radius(hotseat, rect, stockRadius)
         if (DockGlassShape.hasOverlay(hotseat)) {
-            // The overlay draws the body; the helper only supplies geometry for the edge pass.
-            DockGlassShape.record(hotseat, rect.left, rect.top, rect.right, rect.bottom, radius)
+            // The overlay draws the body; the helper only supplies the radius.
+            DockGlassShape.record(hotseat, radius)
             disableStockBlur(hotseat)
         } else {
             val drawn = Guard.run(TAG_DOCK_BODY, false) {
@@ -182,7 +180,6 @@ object LauncherGlass {
         }
         disableStockBlur(view)
         disableStockBlur(hotseat)
-        Guard.run(TAG_DOCK_EDGE, Unit) { DockGlassShape.edgeOnOverlay(view, hotseat, canvas, stockRadius) }
         note("dock: glass drawn on the hotseat overlay")
         // The stock draw is the blur + liquid effect + mDefaultBgColor fill, nothing else.
         return if (LauncherShapes.stock) chain.proceed() else null
@@ -195,17 +192,6 @@ object LauncherGlass {
             val canvas = chain.args.firstOrNull() as? Canvas
             if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
                 Guard.run(TAG_HOTSEAT, Unit) { DockGlassShape.fallbackBody(view, canvas) }
-            }
-            result
-        }
-
-    private fun installHotseatEdge(): Int =
-        hook(HookEnv.findClass(HOTSEAT)?.declaredIn("dispatchDraw", 1)) { chain ->
-            val result = chain.proceed()
-            val view = chain.thisObject as? View
-            val canvas = chain.args.firstOrNull() as? Canvas
-            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherDock && view.javaClass.name.contains("Hotseat")) {
-                DockGlassShape.edge(view, canvas)
             }
             result
         }

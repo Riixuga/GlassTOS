@@ -26,7 +26,8 @@ internal object ClockGlassShader {
         refraction: Float,
         reflection: Float,
         rim: Float,
-        tint: Float
+        tint: Float,
+        saturation: Float
     ): RenderEffect {
         shader.setInputShader(WALLPAPER, wallpaper)
         shader.setInputShader(MASK, mask.shader)
@@ -39,6 +40,7 @@ internal object ClockGlassShader {
         shader.setFloatUniform("reflection", reflection)
         shader.setFloatUniform("rim", rim)
         shader.setFloatUniform("tint", tint)
+        shader.setFloatUniform("saturation", saturation)
         return RenderEffect.createRuntimeShaderEffect(shader, CLOCK)
     }
 
@@ -55,6 +57,7 @@ internal object ClockGlassShader {
         uniform float reflection;
         uniform float rim;
         uniform float tint;
+        uniform float saturation;
 
         float maskDistance(float2 coord) {
             float m = mask.eval((coord - maskOrigin) * maskScale).a;
@@ -101,6 +104,11 @@ internal object ClockGlassShader {
                 color.g = wallpaper.eval(position + offset).g;
                 color.b = wallpaper.eval(position + offset * (1.0 - dispersion)).b;
             }
+
+            // Saturation of the backdrop seen through the glyph (1 = unchanged). Applied before the tint and the
+            // highlights, so the rim stays white.
+            half luma = dot(color, half3(0.2126, 0.7152, 0.0722));
+            color = clamp(mix(half3(luma), color, half(saturation)), 0.0, 1.0);
 
             half3 glyphColor = mix(half3(1.0), glyph.rgb / max(glyph.a, half(0.001)), half(step(0.05, float(glyph.a))));
             color = mix(color, glyphColor, half(tint));

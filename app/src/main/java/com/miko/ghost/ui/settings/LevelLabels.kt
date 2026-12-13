@@ -35,6 +35,7 @@ internal fun levelLabel(level: GlassLevel): Int = when (level) {
     GlassLevel.LOCKSCREEN_PILL_TINT -> R.string.level_lockscreen_pill_tint
     GlassLevel.LOCKSCREEN_SHORTCUT_TINT -> R.string.level_shortcut_tint
     GlassLevel.LOCKSCREEN_CLOCK_TINT -> R.string.level_lockscreen_clock_tint
+    GlassLevel.LOCKSCREEN_CLOCK_SATURATION -> R.string.level_lockscreen_clock_saturation
     GlassLevel.FINGERPRINT_TINT -> R.string.level_fingerprint_tint
     GlassLevel.BOUNCER_TINT -> R.string.level_bouncer_tint
     GlassLevel.BOUNCER_ACCENT_TINT -> R.string.level_keyboard_accent_tint

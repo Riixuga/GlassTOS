@@ -29,6 +29,8 @@ enum class GlassLevel(val min: Float = 0f, val max: Float = 100f, val unit: Leve
     LOCKSCREEN_PILL_TINT,
     LOCKSCREEN_SHORTCUT_TINT,
     LOCKSCREEN_CLOCK_TINT,
+    /** Colour strength of what shows through the clock glyphs. 100 leaves the wallpaper colours as they are. */
+    LOCKSCREEN_CLOCK_SATURATION(max = 300f),
     FINGERPRINT_TINT,
     BOUNCER_TINT,
     BOUNCER_ACCENT_TINT,
