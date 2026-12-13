@@ -51,6 +51,7 @@ object ButtonGlass {
     private const val BORDER_INDEX = 3
     private const val OPAQUE_PARENT = 230
     private const val MAX_RETRIES = 3
+    private const val NOTIFICATION_SEARCH_DEPTH = 12
     private const val OPAQUE = 255
     private const val PRESS_GROW_DP = 2f
     private const val MAX_KNOWN = 128
@@ -268,7 +269,44 @@ object ButtonGlass {
             parent = parent.parent
         }
         if (view is CompoundButton || !checked.add(view)) return
+        if (inNotification(view)) {
+            trackFooterButton(view)
+            return
+        }
         trackView(view)
+    }
+
+    // Reply / Mark as read / the expand button of a notification are glass buttons of the Footer buttons page, not of
+    // the Buttons page: same surface style and tint as the quick settings footer buttons.
+    private fun inNotification(view: View): Boolean {
+        var parent: Any? = view.parent
+        var depth = 0
+        while (parent is View && depth < NOTIFICATION_SEARCH_DEPTH) {
+            val name = parent.javaClass.name
+            if (name.contains("NotificationActionListLayout") || name.endsWith("ExpandableNotificationRow") ||
+                name.contains("NotificationContentView")
+            ) {
+                return true
+            }
+            parent = parent.parent
+            depth++
+        }
+        return false
+    }
+
+    private fun trackFooterButton(view: View) {
+        if (ViewGlassUnderlay.isAttached(view)) return
+        if (view.background == null) return
+        owned.add(view)
+        ViewGlassUnderlay.attach(
+            view,
+            PrefKeys.FOOTER,
+            { GlassConfig.footerActive },
+            { GlassConfig.footerTint },
+            rimOnTop = true,
+            behind = { NotificationGlass.colorBehind(it) }
+        )
+        ViewGlassUnderlay.attachPress(view) { GlassConfig.footerActive }
     }
 
     private fun trackView(view: View) {

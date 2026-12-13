@@ -15,6 +15,7 @@ import com.miko.ghost.xposed.glass.ComposeLiquidGlass
 import com.miko.ghost.xposed.glass.LiquidGlassStyle
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
+import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
@@ -45,6 +46,13 @@ object TranssionGlassOverlay {
     private const val MIN_SIZE = 8f
     private const val MEDIA_HANDLED_MS = 120L
 
+    // Resolved in install(); used to tell the two wide tiles (Wi-Fi, mobile data) from the round ones.
+    @Volatile
+    private var tileViewType: Class<*>? = null
+
+    @Volatile
+    private var iconFrameType: Class<*>? = null
+
     private val inTile = ThreadLocal<Boolean>()
     private val inVolume = ThreadLocal<Boolean>()
     private val inMedia = ThreadLocal<Boolean>()
@@ -72,6 +80,8 @@ object TranssionGlassOverlay {
         val shadowClass = HookEnv.findClass(SHADOW)
         val iconFrameClass = HookEnv.findClass(TR_ICON_FRAME)
         val tileViewClass = HookEnv.findClass(TR_TILE_VIEW)
+        iconFrameType = iconFrameClass
+        tileViewType = tileViewClass
         val seekbarClass = HookEnv.findClass(TR_SEEKBAR)
         val mediaClass = HookEnv.findClass(MEDIA_VIEW)
         val itemBgClass = HookEnv.findClass(QS_ITEM_BG)
@@ -79,10 +89,20 @@ object TranssionGlassOverlay {
             around(inTile, chain.thisObject as? View) { chain.proceed() }
         }
         hooks += HookEnv.findClass(TR_ICON_FRAME).hookAllAfter("onDraw") { chain, _ ->
-            if (!GlassConfig.tilesActive) return@hookAllAfter
             val view = chain.thisObject as? View ?: return@hookAllAfter
-            if ((view.field("mState") as? Int) != STATE_ACTIVE) return@hookAllAfter
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
+            if (bigTile(view)) {
+                // The round button inside the wide Wi-Fi / mobile data tiles is a glass button of the Footer buttons
+                // page, in both states; the tint of the active one comes from there too.
+                if (!GlassConfig.footerActive) return@hookAllAfter
+                Guard.run("TranssionGlassOverlay.icon_button", Unit) {
+                    iconRect(view, scratch)
+                    withView(view) { drawSurface(canvas, scratch, minOf(scratch.width(), scratch.height()) / 2f, PrefKeys.FOOTER) }
+                }
+                return@hookAllAfter
+            }
+            if (!GlassConfig.tilesActive) return@hookAllAfter
+            if ((view.field("mState") as? Int) != STATE_ACTIVE) return@hookAllAfter
             Guard.run("TranssionGlassOverlay.active_tile", Unit) {
                 if (!loggedActiveTile) {
                     loggedActiveTile = true
@@ -205,6 +225,7 @@ object TranssionGlassOverlay {
                 return@hookAllAfter
             }
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
+            if (bigTileIconFrame(liveView.get() ?: foundView)) return@hookAllAfter
             if (!hadLive && foundView != null) liveView.set(foundView)
             foundView?.let { ComposeLiquidGlass.keepAlive(it, true) }
             liveView.get()?.let { ComposeLiquidGlass.keepAlive(it, true) }
@@ -391,35 +412,72 @@ object TranssionGlassOverlay {
                 // Only the real backdrop glass is drawn here. The flat fallback (body/rim) read as the thick fake
                 // rim on the media card, so it is skipped; the card stays plain until the first capture frame.
                 drawLive(canvas, scratch, radius, PrefKeys.TILES)
+                drawMediaCastButton(canvas, view)
             }
         }
         return result
     }
 
+    // The output switcher button in the corner of the media card (mPhoneIcon) is a glass button of the Footer
+    // buttons page. It is drawn on the card, under the child that carries the icon.
+    private fun drawMediaCastButton(canvas: Canvas, card: View) {
+        if (!GlassConfig.footerActive || card !is android.view.ViewGroup) return
+        val icon = card.call("getPhoneIcon") as? View ?: return
+        if (icon.visibility != View.VISIBLE || icon.width < MIN_SIZE || icon.height < MIN_SIZE) return
+        val bounds = android.graphics.Rect(0, 0, icon.width, icon.height)
+        card.offsetDescendantRectToMyCoords(icon, bounds)
+        scratch.set(bounds)
+        drawSurface(canvas, scratch, minOf(scratch.width(), scratch.height()) / 2f, PrefKeys.FOOTER)
+    }
+
+    private fun bigTile(view: View?): Boolean {
+        var current: View? = view
+        var depth = 0
+        while (current != null && depth < 4) {
+            if (tileViewType?.isInstance(current) == true) return current.call("isBigTile") == true
+            current = current.parent as? View
+            depth++
+        }
+        return false
+    }
+
+    private fun bigTileIconFrame(view: View?): Boolean =
+        view != null && iconFrameType?.isInstance(view) == true && bigTile(view)
+
+    private fun iconRect(frame: View, out: RectF) {
+        val rect = frame.field("mRectF") as? RectF
+        if (rect != null && rect.width() >= MIN_SIZE && rect.height() >= MIN_SIZE) {
+            out.set(rect)
+        } else {
+            out.set(0f, 0f, frame.width.toFloat(), frame.height.toFloat())
+        }
+    }
+
     private fun active(key: String): Boolean = when (key) {
         PrefKeys.VOLUME -> GlassConfig.volumeActive
         PrefKeys.MEDIA -> GlassConfig.mediaActive
+        PrefKeys.FOOTER -> GlassConfig.footerActive
         else -> GlassConfig.tilesActive
     }
 
     private fun tintFor(key: String, view: View?): Int {
+        val active = (view?.field("mState") as? Int) == STATE_ACTIVE
         val fraction = when (key) {
             PrefKeys.VOLUME -> GlassConfig.volumeTint
             PrefKeys.MEDIA -> GlassConfig.mediaTint
-            else -> {
-                val state = view?.field("mState") as? Int
-                if (state == STATE_ACTIVE) GlassConfig.activeTileTint else GlassConfig.tileTint
+            PrefKeys.FOOTER -> if (active) GlassConfig.activeFooterTint else GlassConfig.footerTint
+            else -> when {
+                // The wide Wi-Fi / mobile data tiles carry no tint at all; only the round button inside them does
+                // (Footer buttons page).
+                bigTile(view) -> 0f
+                active -> GlassConfig.activeTileTint
+                else -> GlassConfig.tileTint
             }
         }
-        // The Quick tiles dim is not mixed in here: it is a black layer under the tint, added once by the shader
-        // through the surface style, so it cannot stack with this tint.
-        val accent = view?.context?.theme?.let { theme ->
-            val value = android.util.TypedValue()
-            if (theme.resolveAttribute(android.R.attr.colorAccent, value, true)) value.data else 0
-        } ?: 0
-        val baseColor = if (accent != 0) accent else Color.WHITE
+        // White, active or not. The Quick tiles dim is not mixed in here: it is a black layer under the tint, added
+        // once by the shader through the surface style, so it cannot stack with this tint.
         val alpha = (fraction * 255f).toInt().coerceIn(0, 255)
-        return Color.argb(alpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+        return Color.argb(alpha, 255, 255, 255)
     }
 
     private fun drawShadow(shadow: Any?, canvas: Canvas, key: String) {

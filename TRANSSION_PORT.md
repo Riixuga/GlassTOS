@@ -439,3 +439,17 @@ Two sliders on the **Glass style** page only (section "Dim"): **Quick tiles dim*
   window blur going from 0 to above 0. Log (filter `ShadeBackdrop`): `panel blur reset on open, cached screenshot dropped`.
 - Not compiled or run on a device. If the panel background stays blank after opening, raise nothing: the 900 ms timer
   puts it back; if the old picture still shows, check that `ShadeBackdrop` reports hooks > 0 in the hook report.
+
+## Round buttons, tile tint, stale glass after the shade / a tile dialog
+
+- Lag and dark glass: `ComposeLiquidGlass.isLauncherRoot` only checked that a kept-alive view lived in the root, and the
+  XOS tiles / media card / volume slider call `keepAlive` in SystemUI, so the shade window was treated as a launcher
+  root. The launcher gate then rejected its frames while the window had no focus (all the time the shade is opening and
+  while a tile dialog is up), `launcherCovered` dropped the capture to 1 fps and the backdrop was a frozen frame from
+  before the cover (the previous app, or the dimmed dialog). The gate now only runs where `excludeOwnWindows` is set,
+  which is the launcher process.
+- Tile tint is white (no theme accent). The wide tiles (`TrQSTileView.isBigTile()`, Wi-Fi and mobile data) get no tint.
+- The round button inside a wide tile (`TrIconFrame`) and the output switcher of the media card (`getPhoneIcon()`) are
+  glass buttons of the Footer buttons page (surface FOOTER, footer tint, active footer tint, `footer` toggle).
+- Notification buttons (Reply, Mark as read, the expand button; buttons under `NotificationActionListLayout` /
+  `ExpandableNotificationRow` / `NotificationContentView`) are attached to the FOOTER surface in `ButtonGlass`.

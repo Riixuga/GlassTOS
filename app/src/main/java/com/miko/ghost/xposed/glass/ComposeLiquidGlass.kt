@@ -926,7 +926,13 @@ object ComposeLiquidGlass : BackdropClient {
         BackdropCapture.captureNow()
     }
 
-    private fun isLauncherRoot(root: View): Boolean = keepAliveViews.keys.any { it.rootView === root }
+    // The launcher process only. SystemUI keeps views alive too (the XOS quick tiles, media card and volume slider
+    // call keepAlive), and treating the notification shade as a launcher root put its frames behind the launcher gate:
+    // the gate rejects frames while the window has no focus (which is the whole time the shade is opening, and again
+    // while a tile dialog is up), drops the capture to 1 fps and keeps a frozen frame from before the cover. That was
+    // the glass staying on the previous app for seconds and the tiles going dark after a dialog.
+    private fun isLauncherRoot(root: View): Boolean =
+        excludeOwnWindows && keepAliveViews.keys.any { it.rootView === root }
 
     // Launcher glass only accepts frames that hold the wallpaper. While the notification shade / quick settings or
     // another app is up, the screen holds their content, so those frames are skipped and a frozen frame from before
