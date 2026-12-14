@@ -453,3 +453,33 @@ Two sliders on the **Glass style** page only (section "Dim"): **Quick tiles dim*
   glass buttons of the Footer buttons page (surface FOOTER, footer tint, active footer tint, `footer` toggle).
 - Notification buttons (Reply, Mark as read, the expand button; buttons under `NotificationActionListLayout` /
   `ExpandableNotificationRow` / `NotificationContentView`) are attached to the FOOTER surface in `ButtonGlass`.
+
+## Lockscreen flashlight / camera shortcuts
+
+On XOS these are `com.transsion.keyguard.quickaffordance.TrLaunchableImageView`. The view has no background drawable: it
+paints a flat circle with `mCirclePaint` (colour `mCircleColor`, radius `mCircleRadius` around `mCenterX` / `mCenterY`)
+in `onDraw`, so the view underlay on the AOSP binder never had anything to replace. `LockscreenShortcutGlass` now hooks
+that `onDraw`: glass circle first (surface LOCKSCREEN_SHORTCUTS), then the stock circle with its colour alpha scaled by the
+shortcut tint, then the icon. While there is no backdrop frame yet the stock colour is left as it is.
+
+## Shade reset vs dialogs, own dims, Widget page, opened folder
+
+- `ShadeBackdrop` no longer treats a tile dialog as the shade being opened. XOS re-requests the panel blur and the
+  shade window blur goes down and up again while a quick tiles dialog is shown and when it closes. Dropping the cached
+  screenshot then made XOS take a new one with the shade and its scrim on screen (much darker background after the
+  dialog opened) and hiding the blur view showed the wallpaper for a moment after it closed. `SystemUIDialog.onStart` /
+  `onStop` are tracked, and none of the open handling runs while a dialog is up or within 1.5 s after one.
+- Own dim sliders (default 20): Lockscreen notifications dim (Lockscreen notifications page), Heads-up dim
+  (Heads-up page), Lockscreen media dim (Media page). `GlassConfig` takes HEADS_UP and LOCKSCREEN_NOTIFICATIONS out of
+  the Quick tiles dim group and adds the surface key LOCKSCREEN_MEDIA (the media style with its own dim). The same
+  media player views live in the quick settings and on the lockscreen, so `ViewGlassUnderlay` got `surfaceKeyOf`:
+  `MediaGlass.mediaSurfaceKey` picks LOCKSCREEN_MEDIA when the player sits under a NotificationStackScrollLayout /
+  Keyguard container.
+- Widget page (Launcher tab, `launcher_widgets`, tint `launcher_widgets_tint`) replaces the Clock widget and AI
+  Suggestions pages (their enum entries and prefs stay, unused). On: every widget background is glass (clock, calendar,
+  Spotify and the other Suggestions cards, any widget host); the stock fill (solid ColorDrawable / GradientDrawable over
+  the card) is taken off, wash is black in dark mode and white in light mode. Off: only the backmost panel of the
+  Suggestions widget is glass, as before. `LauncherWidgets` owns the layouts: inside a Suggestions host the host's own
+  `getSmoothRoundWidgetLayout()` is the backmost panel and every other SmoothRoundWidgetLayout is a card.
+- Opened folder: `installFolderPanel` compared the class name with `Folder`, but XOS opens `TrFolder` (subclass of Folder
+  through `TrFolderStub`), so it never matched. It now checks `isInstance(Folder)`.

@@ -472,14 +472,27 @@ object LauncherGlass {
         } ?: return 0
         return hook(attached) { chain ->
             val view = chain.thisObject as? View
-            if (view != null && view.javaClass.name == FOLDER) attachFolderPanel(view)
+            // XOS opens its folders in com.transsion.xlauncher.folder.TrFolder (a subclass of Folder through
+            // TrFolderStub), so the class name alone never matched and the opened folder stayed stock.
+            if (view != null && folderType()?.isInstance(view) == true) attachFolderPanel(view)
             chain.proceed()
         }
+    }
+
+    private var folderClass: Class<*>? = null
+
+    private fun folderType(): Class<*>? {
+        folderClass?.let { return it }
+        return HookEnv.findClass(FOLDER)?.also { folderClass = it }
     }
 
     private fun attachFolderPanel(view: View) {
         if (!GlassConfig.launcherFolder) return
         Guard.run(TAG_PANEL, Unit) {
+            // The glass is laid under the view's background drawable (that is also where its corner shape comes from).
+            if (view.background == null) {
+                (view.field("mBackground") as? android.graphics.drawable.Drawable)?.let { view.background = it }
+            }
             val panel = view.field("mBackground") as? View
             // The opened folder must blur the wallpaper only. XOS's union blur blurs whatever is behind the
             // panel (the home screen icons), so it is switched off here too and the glass underlay replaces it.

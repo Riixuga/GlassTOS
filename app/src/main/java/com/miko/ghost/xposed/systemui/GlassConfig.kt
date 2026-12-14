@@ -69,6 +69,8 @@ object GlassConfig {
         private set
     var launcherSuggestionsTint = PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_TINT / 100f
         private set
+    var launcherWidgetsTint = PrefKeys.DEFAULT_LAUNCHER_WIDGETS_TINT / 100f
+        private set
     var launcherSuggestionsContentBlur = PrefKeys.DEFAULT_LAUNCHER_SUGGESTIONS_CONTENT_BLUR
         private set
     var launcherAppLibraryTint = PrefKeys.DEFAULT_LAUNCHER_APP_LIBRARY_TINT / 100f
@@ -86,6 +88,8 @@ object GlassConfig {
     var launcherClock = PrefKeys.DEFAULT_MODULE
         private set
     var launcherSuggestions = PrefKeys.DEFAULT_MODULE
+        private set
+    var launcherWidgets = PrefKeys.DEFAULT_MODULE
         private set
     var launcherAppLibrary = PrefKeys.DEFAULT_MODULE
         private set
@@ -368,8 +372,6 @@ object GlassConfig {
         PrefKeys.BRIGHTNESS,
         PrefKeys.MEDIA,
         PrefKeys.NOTIFICATIONS,
-        PrefKeys.HEADS_UP,
-        PrefKeys.LOCKSCREEN_NOTIFICATIONS,
         PrefKeys.VOLUME,
         PrefKeys.VOLUME_PANEL,
         PrefKeys.DIALOGS
@@ -392,10 +394,28 @@ object GlassConfig {
         // the surface style, so each of those surfaces gets it without its own tint code touching it.
         val quickDim = percent(PrefKeys.QUICK_TILES_DIM, PrefKeys.DEFAULT_QUICK_TILES_DIM).coerceIn(0f, 1f)
         quickTilesDim = quickDim
+        // Heads-up and lockscreen notifications and the lockscreen media player have a dim slider of their own, on
+        // their own page, instead of following the Quick tiles dim.
+        val ownDim = mapOf(
+            PrefKeys.HEADS_UP to percent(PrefKeys.HEADS_UP_DIM, PrefKeys.DEFAULT_HEADS_UP_DIM).coerceIn(0f, 1f),
+            PrefKeys.LOCKSCREEN_NOTIFICATIONS to
+                percent(PrefKeys.LOCKSCREEN_NOTIFICATIONS_DIM, PrefKeys.DEFAULT_LOCKSCREEN_NOTIFICATIONS_DIM)
+                    .coerceIn(0f, 1f)
+        )
+        val lockscreenMediaDim =
+            percent(PrefKeys.LOCKSCREEN_MEDIA_DIM, PrefKeys.DEFAULT_LOCKSCREEN_MEDIA_DIM).coerceIn(0f, 1f)
         surfaces = PrefKeys.STYLE_SURFACES.associateWith { surface ->
             val values = base.mapIndexed { index, value -> override(surface, PrefKeys.STYLE_PARAMS[index], value) }
             val style = styleOf(values[0], values[1], values[2], values[3], values[4])
-            if (surface in QUICK_TILES_DIM_SURFACES) style.copy(style = style.style.copy(dim = quickDim)) else style
+            val dim = when {
+                surface in QUICK_TILES_DIM_SURFACES -> quickDim
+                else -> ownDim[surface]
+            }
+            if (dim != null) style.copy(style = style.style.copy(dim = dim)) else style
+        }.let { all ->
+            // The lockscreen media player is the media surface with its own dim.
+            val media = all[PrefKeys.MEDIA]
+            if (media == null) all else all + (PrefKeys.LOCKSCREEN_MEDIA to media.copy(style = media.style.copy(dim = lockscreenMediaDim)))
         }
         tileTint = percent(PrefKeys.TILE_TINT, PrefKeys.DEFAULT_TILE_TINT)
         activeTileTint = percent(PrefKeys.ACTIVE_TILE_TINT, PrefKeys.DEFAULT_ACTIVE_TILE_TINT)
@@ -434,6 +454,8 @@ object GlassConfig {
         launcherIconsTint = percent(PrefKeys.ICONS_TINT, PrefKeys.DEFAULT_ICONS_TINT)
         launcherSearch = ModulePrefs.boolean(PrefKeys.LAUNCHER_SEARCH, PrefKeys.DEFAULT_MODULE)
         launcherClock = ModulePrefs.boolean(PrefKeys.LAUNCHER_CLOCK, PrefKeys.DEFAULT_MODULE)
+        launcherWidgets = ModulePrefs.boolean(PrefKeys.LAUNCHER_WIDGETS, PrefKeys.DEFAULT_MODULE)
+        launcherWidgetsTint = percent(PrefKeys.LAUNCHER_WIDGETS_TINT, PrefKeys.DEFAULT_LAUNCHER_WIDGETS_TINT)
         launcherSuggestions = ModulePrefs.boolean(PrefKeys.LAUNCHER_SUGGESTIONS, PrefKeys.DEFAULT_MODULE)
         launcherAppLibrary = ModulePrefs.boolean(PrefKeys.LAUNCHER_APP_LIBRARY, PrefKeys.DEFAULT_MODULE)
         launcherShadeDim = percent(PrefKeys.LAUNCHER_SHADE_DIM, PrefKeys.DEFAULT_LAUNCHER_SHADE_DIM)

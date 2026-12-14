@@ -378,6 +378,13 @@
     <string name="level_launcher_search_tint">Search tint</string>
     <string name="level_launcher_clock_tint">Clock tint</string>
     <string name="level_launcher_suggestions_tint">Suggestions tint</string>
+    <string name="mod_launcher_widgets">Widget</string>
+    <string name="mod_launcher_widgets_summary">Glass behind the clock, calendar and the other home screen widgets</string>
+    <string name="page_launcher_widgets_title">Widget</string>
+    <string name="level_launcher_widgets_tint">Widget tint</string>
+    <string name="level_lockscreen_notifications_dim">Lockscreen notifications dim</string>
+    <string name="level_heads_up_dim">Heads-up dim</string>
+    <string name="level_lockscreen_media_dim">Lockscreen media dim</string>
     <string name="level_launcher_app_library_tint">App Library tint</string>
     <string name="level_launcher_shade_dim">Dim behind the shade</string>
     <string name="level_quick_tiles_dim">Quick tiles dim</string>

@@ -49,6 +49,7 @@ object MediaGlass {
     private const val MEDIA_STOCK_FIELD = "glassLayerMediaStockBackground"
     private const val MEDIA_STOCK_GLASS_FIELD = "glassLayerMediaStockGlass"
     private const val SEEK_BAR_DEPTH = 6
+    private const val MEDIA_SEARCH_DEPTH = 16
 
     private val noBackground = ColorDrawable(Color.TRANSPARENT)
 
@@ -185,12 +186,28 @@ object MediaGlass {
         attachSeekBarDrag(player)
         keepStockMediaBackground(player)
         ViewGlassUnderlay.attach(player, PrefKeys.MEDIA, { GlassConfig.mediaActive }, { FULL_ALPHA })
+        ViewGlassUnderlay.setSurfaceKeyOf(player) { mediaSurfaceKey(it) }
         album?.alpha = mediaContentAlpha(hasArt)
         player.setExtra(
             MEDIA_OVERLAY_FIELD,
             if (hasArt) mediaCornerRadius(album?.background, player.extra(MEDIA_STOCK_FIELD) as? Drawable) else null
         )
         player.invalidate()
+    }
+
+    // The same player views sit in the quick settings and on the lockscreen, and the lockscreen one has its own dim.
+    // The lockscreen player is the one under the notification stack / keyguard containers; everything else is the
+    // quick settings player.
+    internal fun mediaSurfaceKey(view: View): String {
+        var parent: Any? = view.parent
+        var depth = 0
+        while (parent is View && depth < MEDIA_SEARCH_DEPTH) {
+            val name = parent.javaClass.name
+            if (name.contains("NotificationStackScrollLayout") || name.contains("Keyguard")) return PrefKeys.LOCKSCREEN_MEDIA
+            parent = parent.parent
+            depth++
+        }
+        return PrefKeys.MEDIA
     }
 
     private fun keepStockMediaBackground(player: View) {
@@ -298,9 +315,9 @@ object MediaGlass {
                 view.width.toFloat(),
                 view.height.toFloat(),
                 FloatArray(8) { radius },
-                GlassConfig.surface(PrefKeys.MEDIA).blurRadiusPx,
+                GlassConfig.surface(mediaSurfaceKey(view)).blurRadiusPx,
                 Color.argb((GlassConfig.mediaTint * 255f).toInt().coerceIn(0, 255), 0, 0, 0),
-                GlassConfig.surface(PrefKeys.MEDIA).style.copy(overlay = true),
+                GlassConfig.surface(mediaSurfaceKey(view)).style.copy(overlay = true),
                 key = 1
             )
         }

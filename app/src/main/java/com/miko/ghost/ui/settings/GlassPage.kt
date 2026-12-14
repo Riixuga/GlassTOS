@@ -75,7 +75,7 @@ enum class GlassPage(
         GlassToggle.MEDIA,
         GlassSurface.MEDIA,
         true,
-        listOf(GlassLevel.MEDIA_TINT)
+        listOf(GlassLevel.MEDIA_TINT, GlassLevel.LOCKSCREEN_MEDIA_DIM)
     ),
     NOTIFICATIONS(
         R.string.mod_notifications,
@@ -93,7 +93,7 @@ enum class GlassPage(
         GlassToggle.HEADS_UP,
         GlassSurface.HEADS_UP,
         true,
-        listOf(GlassLevel.HEADS_UP_TINT)
+        listOf(GlassLevel.HEADS_UP_TINT, GlassLevel.HEADS_UP_DIM)
     ),
     LOCKSCREEN_NOTIFICATIONS(
         R.string.mod_lockscreen_notifications,
@@ -102,7 +102,7 @@ enum class GlassPage(
         GlassToggle.LOCKSCREEN_NOTIFICATIONS,
         GlassSurface.LOCKSCREEN_NOTIFICATIONS,
         true,
-        listOf(GlassLevel.LOCKSCREEN_NOTIFICATION_TINT)
+        listOf(GlassLevel.LOCKSCREEN_NOTIFICATION_TINT, GlassLevel.LOCKSCREEN_NOTIFICATIONS_DIM)
     ),
     LOCKSCREEN_PILL(
         R.string.mod_lockscreen_pill,
@@ -343,24 +343,14 @@ enum class GlassPage(
         true,
         listOf(GlassLevel.LAUNCHER_SEARCH_TINT)
     ),
-    LAUNCHER_CLOCK(
-        R.string.mod_launcher_clock,
-        R.string.page_launcher_clock_title,
-        R.string.mod_launcher_clock_summary,
-        GlassToggle.LAUNCHER_CLOCK,
-        GlassSurface.LAUNCHER_CLOCK,
+    LAUNCHER_WIDGETS(
+        R.string.mod_launcher_widgets,
+        R.string.page_launcher_widgets_title,
+        R.string.mod_launcher_widgets_summary,
+        GlassToggle.LAUNCHER_WIDGETS,
+        GlassSurface.LAUNCHER_WIDGETS,
         true,
-        listOf(GlassLevel.LAUNCHER_CLOCK_TINT)
-    ),
-    LAUNCHER_SUGGESTIONS(
-        R.string.mod_launcher_suggestions,
-        R.string.page_launcher_suggestions_title,
-        R.string.mod_launcher_suggestions_summary,
-        GlassToggle.LAUNCHER_SUGGESTIONS,
-        GlassSurface.LAUNCHER_SUGGESTIONS,
-        true,
-        listOf(GlassLevel.LAUNCHER_SUGGESTIONS_TINT),
-        options = listOf(GlassToggle.LAUNCHER_SUGGESTIONS_CONTENT_BLUR)
+        listOf(GlassLevel.LAUNCHER_WIDGETS_TINT)
     ),
     LAUNCHER_APP_LIBRARY(
         R.string.mod_launcher_app_library,

@@ -52,6 +52,14 @@ object PrefKeys {
     const val LAUNCHER_SHADE_DIM = "launcher_shade_dim"
     const val QUICK_TILES_DIM = "quick_tiles_dim"
     const val LAUNCHER_DIM = "launcher_dim"
+    const val LOCKSCREEN_NOTIFICATIONS_DIM = "lockscreen_notifications_dim"
+    const val HEADS_UP_DIM = "heads_up_dim"
+    const val LOCKSCREEN_MEDIA_DIM = "lockscreen_media_dim"
+
+    // Surface key of the media player on the lockscreen: it uses the media glass style with its own dim.
+    const val LOCKSCREEN_MEDIA = "lockscreen_media"
+    const val LAUNCHER_WIDGETS = "launcher_widgets"
+    const val LAUNCHER_WIDGETS_TINT = "launcher_widgets_tint"
     const val NOTIFICATIONS = "notifications"
     const val NOTIFICATION_TINT = "notification_tint"
     const val NOTIFICATION_FOOTER_TINT = "notification_footer_tint"
@@ -161,6 +169,7 @@ object PrefKeys {
         LAUNCHER_SEARCH,
         LAUNCHER_CLOCK,
         LAUNCHER_SUGGESTIONS,
+        LAUNCHER_WIDGETS,
         LAUNCHER_APP_LIBRARY
     )
     val STYLE_PARAMS = listOf(BLUR_RADIUS, REFRACTION, REFLECTION, RIM, SHADOW)
@@ -206,6 +215,10 @@ object PrefKeys {
     const val DEFAULT_LAUNCHER_SHADE_DIM = 0f
     const val DEFAULT_QUICK_TILES_DIM = 20f
     const val DEFAULT_LAUNCHER_DIM = 0f
+    const val DEFAULT_LOCKSCREEN_NOTIFICATIONS_DIM = 20f
+    const val DEFAULT_HEADS_UP_DIM = 20f
+    const val DEFAULT_LOCKSCREEN_MEDIA_DIM = 20f
+    const val DEFAULT_LAUNCHER_WIDGETS_TINT = 30f
     const val DEFAULT_NOTIFICATION_FOOTER_TINT = 30f
     const val DEFAULT_HEADS_UP_TINT = 55f
     const val DEFAULT_LOCKSCREEN_NOTIFICATION_TINT = 55f

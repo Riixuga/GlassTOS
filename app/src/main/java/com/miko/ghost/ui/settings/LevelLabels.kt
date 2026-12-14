@@ -29,6 +29,10 @@ internal fun levelLabel(level: GlassLevel): Int = when (level) {
     GlassLevel.LAUNCHER_SHADE_DIM -> R.string.level_launcher_shade_dim
     GlassLevel.QUICK_TILES_DIM -> R.string.level_quick_tiles_dim
     GlassLevel.LAUNCHER_DIM -> R.string.level_launcher_dim
+    GlassLevel.LOCKSCREEN_NOTIFICATIONS_DIM -> R.string.level_lockscreen_notifications_dim
+    GlassLevel.HEADS_UP_DIM -> R.string.level_heads_up_dim
+    GlassLevel.LOCKSCREEN_MEDIA_DIM -> R.string.level_lockscreen_media_dim
+    GlassLevel.LAUNCHER_WIDGETS_TINT -> R.string.level_launcher_widgets_tint
     GlassLevel.NOTIFICATION_FOOTER_TINT -> R.string.level_notification_footer_tint
     GlassLevel.HEADS_UP_TINT -> R.string.level_heads_up_tint
     GlassLevel.LOCKSCREEN_NOTIFICATION_TINT -> R.string.level_notification_tint

@@ -195,6 +195,10 @@ object ViewGlassUnderlay {
         view.invalidate()
     }
 
+    fun setSurfaceKeyOf(view: View, resolver: (View) -> String) {
+        targets[view]?.surfaceKeyOf = resolver
+    }
+
     fun attach(
         view: View,
         surfaceKey: String,
@@ -301,7 +305,7 @@ object ViewGlassUnderlay {
         target.glassDim = ColorBlend.over(target.dim, baseDim(view, target))
 
         val glass = target.glass?.takeIf { target.glassSource === background } ?: ViewGlassDrawable(view, background) {
-            val surface = GlassConfig.surface(target.surfaceKey)
+            val surface = GlassConfig.surface(target.surfaceKeyOf?.invoke(view) ?: target.surfaceKey)
             ViewGlassParams(
                 surface.blurRadiusPx,
                 surface.style,

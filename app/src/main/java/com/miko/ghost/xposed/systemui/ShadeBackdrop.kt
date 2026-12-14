@@ -2,6 +2,7 @@ package com.miko.ghost.xposed.systemui
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import com.miko.ghost.xposed.glass.ComposeLiquidGlass
 import com.miko.ghost.xposed.hook.Guard
@@ -39,6 +40,7 @@ object ShadeBackdrop {
     private const val BLUR_CONTROLLER = "com.transsion.systemui.blur.TranBlurControllerImpl"
     private const val BLUR_HELPER = "com.transsion.systemui.blur.StaticBlurHelper"
     private const val PANEL_BLUR_VIEW = "com.transsion.systemui.widget.PanelBlurView"
+    private const val SYSTEM_UI_DIALOG = "${SystemUiModule.PACKAGE}.statusbar.phone.SystemUIDialog"
     private const val CACHE_FIELD = "cacheBitmap"
 
     // The panel blur view is transparent while the panel is closed and ramps up as it opens. A request that arrives
@@ -46,9 +48,23 @@ object ShadeBackdrop {
     private const val OPENING_ALPHA = 0.35f
     private const val STALE_TIMEOUT_MS = 900L
 
+    // XOS re-requests the panel blur and the shade window blur goes down and up again while a quick tiles dialog is
+    // shown and when it closes. That is not the shade being opened: dropping the cached screenshot then made XOS take
+    // a new one with the shade and its scrim on screen (a much darker background after the dialog opened), and hiding
+    // the blur view until it arrived showed the wallpaper for a moment after the dialog closed. While a dialog is up,
+    // and shortly after it is gone, none of the open handling below runs.
+    private const val DIALOG_COOLDOWN_MS = 1500L
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stale = Collections.synchronizedMap(WeakHashMap<View, Long>())
     private val logged = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private val dialogs = Collections.newSetFromMap(Collections.synchronizedMap(WeakHashMap<Any, Boolean>()))
+
+    @Volatile
+    private var lastDialogEvent = 0L
+
+    private fun dialogActive(): Boolean =
+        dialogs.isNotEmpty() || SystemClock.uptimeMillis() - lastDialogEvent < DIALOG_COOLDOWN_MS
 
     @Volatile
     private var lastShadeRadius = 0
@@ -67,7 +83,7 @@ object ShadeBackdrop {
 
         hooks += HookEnv.findClass(BLUR_CONTROLLER).hookAll("blur") { chain ->
             val view = chain.args.firstOrNull() as? View
-            if (!active || view == null || panel?.isInstance(view) != true) return@hookAll chain.proceed()
+            if (!active || view == null || panel?.isInstance(view) != true || dialogActive()) return@hookAll chain.proceed()
             // Closed panel: invisible or still (almost) transparent. An open one is just being refreshed.
             if (view.visibility == View.VISIBLE && view.alpha >= OPENING_ALPHA) return@hookAll chain.proceed()
             onShadeOpened()
@@ -78,6 +94,16 @@ object ShadeBackdrop {
             chain.thisObject.setField(CACHE_FIELD, null)
             note("panel blur reset on open, cached screenshot dropped")
             chain.proceedWithArgs { args -> args[1] = false }
+        }
+
+        hooks += HookEnv.findClass(SYSTEM_UI_DIALOG).hookAllAfter("onStart") { chain, _ ->
+            chain.thisObject?.let { dialogs.add(it) }
+            lastDialogEvent = SystemClock.uptimeMillis()
+            clearAllStale()
+        }
+        hooks += HookEnv.findClass(SYSTEM_UI_DIALOG).hookAllAfter("onStop") { chain, _ ->
+            chain.thisObject?.let { dialogs.remove(it) }
+            lastDialogEvent = SystemClock.uptimeMillis()
         }
 
         // The panel blur view draws nothing while it still holds the previous picture.
@@ -97,12 +123,12 @@ object ShadeBackdrop {
     fun onShadeBlurRadius(radius: Int) {
         val opening = lastShadeRadius <= 0 && radius > 0
         lastShadeRadius = radius
-        if (opening) onShadeOpened()
+        if (opening && !dialogActive()) onShadeOpened()
     }
 
     /** Called for every way the shade can be seen opening. The reset itself is debounced. */
     fun onShadeOpened() {
-        if (!active) return
+        if (!active || dialogActive()) return
         mainHandler.post { Guard.run("ShadeBackdrop.reset", Unit) { ComposeLiquidGlass.resetBackdrop() } }
     }
 
@@ -120,6 +146,11 @@ object ShadeBackdrop {
     }
 
     private fun isStale(view: View): Boolean = stale.containsKey(view)
+
+    private fun clearAllStale() {
+        val views = synchronized(stale) { stale.keys.toList().also { stale.clear() } }
+        views.forEach { it.postInvalidate() }
+    }
 
     private fun clearStale(view: View?) {
         view ?: return

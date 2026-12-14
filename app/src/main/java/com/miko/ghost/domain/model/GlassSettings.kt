@@ -41,6 +41,7 @@ data class GlassSettings(
             surface == GlassSurface.LAUNCHER_SEARCH ||
             surface == GlassSurface.LAUNCHER_CLOCK ||
             surface == GlassSurface.LAUNCHER_SUGGESTIONS ||
+            surface == GlassSurface.LAUNCHER_WIDGETS ||
             surface == GlassSurface.LAUNCHER_APP_LIBRARY -> launcherDefault(GlassSurface.LAUNCHER, param)
 
         else -> null

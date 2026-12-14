@@ -2,10 +2,12 @@ package com.miko.ghost.xposed.launcher
 
 import android.appwidget.AppWidgetHostView
 import android.graphics.Canvas
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -29,21 +31,21 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// Glass for two home-screen widgets that the launcher draws itself:
+// Glass for the home-screen widgets that the launcher draws itself. Settings: the Widget page (Launcher tab).
 //
-//   1. the analog clock widget   (provider ...clockweather.provider.AnalogClockWeatherWidgetProvider,
-//                                 AnalogClockWeatherWidget2Provider, DigitalAnalogClockWeatherWidgetProvider)
-//   2. the AI Suggestions widget (SuggestionLauncherAppWidgetHostView / SuggestionWidgetHostViewV2)
+//   - the backmost panel of the AI Suggestions widget (SuggestionLauncherAppWidgetHostView / SuggestionWidgetHostViewV2),
+//     the one that stays visible while the cards slide: always module glass while the launcher glass is on;
+//   - every widget background, when the Widget page is on: the clock, the calendar, the Spotify card and the other
+//     cards inside the Suggestions widget, and any other widget host on the home screen.
 //
-// Both widgets sit inside one com.transsion.launcher3.widgets.view.SmoothRoundWidgetLayout (the host's
-// getSmoothRoundWidgetLayout()), which is where XOS paints the card:
+// All of them sit inside a com.transsion.launcher3.widgets.view.SmoothRoundWidgetLayout, which is where XOS paints the
+// card:
 //
 //   - AI Suggestions: getContentView() builds the layout with setGaussianEnable(true) + setLiquidEffectEnable(true),
 //     i.e. XOS's own union blur, its dynamic blend colour (widget_suggestion_bg_color) and its liquid rim
-//     (SmoothRoundLiquidDrawable, drawn in onDrawForeground). That is the stock "glass" the widget has today.
-//   - Clock: the layout is the same, but the rendered view (AnalogClockWeatherRender / AnalogClock2WeatherRender, root
-//     `clRoot`) paints an opaque cream ColorDrawable (color_analog_xos_clock_bg) over the whole card, so the
-//     layout's own effects are never seen and there is no glass at all.
+//     (SmoothRoundLiquidDrawable, drawn in onDrawForeground).
+//   - Widgets whose rendered view paints a solid fill over the whole card (the clock's cream/black ColorDrawable, the
+//     calendar's black/white rounded fill) never show the layout's own effects, so there is no glass at all.
 //
 // SmoothRoundWidgetLayout.dispatchDraw calls setBackgroundColor(mDefaultBgColor) on every frame while the gaussian
 // feature is off, so a background drawable on the layout would be replaced right away. The glass is therefore drawn
@@ -55,15 +57,18 @@ import kotlin.math.roundToInt
 // and the stock look is switched off on the layout once: setDefaultBgColor(0), setGaussianEnable(false) (which also
 // clears the union render effect), refreshLiquidEffect(false) and the TrUnionGaussianBlurHelper disable calls. The
 // hooks below the draw hook keep XOS from switching those back on while the glass owns the layout. Switching the page
-// off hands everything back (default fill colour, gaussian flag, liquid rim, the cream clock fill).
+// off hands everything back (default fill colour, gaussian flag, liquid rim, the stock fill).
 //
-// Which layouts are "owned" is decided once per layout, from its ancestors: the nearest widget host must be a
-// Suggestion host or a System host with one of the clock providers, and the layout must be that host's own
-// getSmoothRoundWidgetLayout(). The per-card layouts inside the Suggestions RecyclerView and the dock overlay are
-// SmoothRoundWidgetLayouts too and are never touched.
+// The stock fill is the widget's own background: black in dark mode, white in light mode. It is taken off the
+// rendered view (solid ColorDrawable / solid GradientDrawable that covers the card) and the glass takes the same job
+// with a black wash in dark mode and a white one in light mode.
+//
+// Which layouts are "owned" is decided once per layout, from its ancestors: inside a Suggestions host the host's own
+// getSmoothRoundWidgetLayout() is the backmost panel and every other SmoothRoundWidgetLayout is a card; inside any other
+// widget host it is the host's own layout. The dock overlay and everything else outside a widget host is never touched.
 //
 // Log lines (filter "LauncherWidgets"): which layout was taken, what was switched off, and the view tree of the first
-// rendered clock, so a leftover opaque layer can be located.
+// rendered widget, so a leftover opaque layer can be located.
 object LauncherWidgets {
 
     private const val TAG = "LauncherWidgets"
@@ -73,21 +78,16 @@ object LauncherWidgets {
     private const val TAG_RESTORE = "LauncherWidgets.restore"
 
     private const val SMOOTH_ROUND = "com.transsion.launcher3.widgets.view.SmoothRoundWidgetLayout"
-    private const val SYSTEM_HOST = "com.transsion.launcher3.widgets.systemwidget.SystemLauncherAppWidgetHostView"
     private const val SUGGESTION_HOST =
         "com.transsion.launcher3.widgets.suggestion.SuggestionLauncherAppWidgetHostView"
+    private const val SUGGESTION_HOST_V2 = "com.transsion.launcher3.widgets.suggestion.SuggestionWidgetHostViewV2"
     private const val BLUR_HELPER = "com.transsion.launcher3.gaussian.TrUnionGaussianBlurHelper"
     private const val STOCK_FILL_COLOR = "widget_suggestion_bg_color"
+    private const val HOST_SEARCH_DEPTH = 10
 
-    private val CLOCK_PROVIDERS = setOf(
-        "com.transsion.launcher3.systemwidget.clockweather.provider.AnalogClockWeatherWidgetProvider",
-        "com.transsion.launcher3.systemwidget.clockweather.provider.AnalogClockWeatherWidget2Provider",
-        "com.transsion.launcher3.systemwidget.clockweather.provider.DigitalAnalogClockWeatherWidgetProvider"
-    )
-
-    // The clock face is dark (black hands and numerals), so its wash is white and a bit stronger than the black
-    // wash of the other launcher surfaces. The slider is still 0..100.
-    private const val CLOCK_TINT_SCALE = 0.6f
+    // The stock fill is dark in dark mode (black wash) and light in light mode (white wash). The white wash is a bit
+    // stronger than the black wash of the other launcher surfaces. The slider is still 0..100.
+    private const val LIGHT_TINT_SCALE = 0.6f
 
     // A rendered view (or a child of it) counts as "the cream fill" when it is a ColorDrawable and covers at least this
     // share of the widget.
@@ -96,10 +96,15 @@ object LauncherWidgets {
     private const val FALLBACK_RADIUS_DP = 24f
     private const val TREE_DEPTH = 4
 
-    private enum class Kind(val surfaceKey: String) {
-        CLOCK(PrefKeys.LAUNCHER_CLOCK),
-        SUGGESTIONS(PrefKeys.LAUNCHER_SUGGESTIONS)
+    private enum class Kind {
+        // The panel behind the cards of the AI Suggestions widget (visible while sliding to the next widget).
+        BACKMOST,
+
+        // The background of one widget.
+        WIDGET
     }
+
+    private const val SURFACE_KEY = PrefKeys.LAUNCHER_WIDGETS
 
     private class Owner(val kind: Kind) {
         val sheet = GlassSheet()
@@ -112,7 +117,7 @@ object LauncherWidgets {
         var wasGaussian: Boolean? = null
         var hadLiquid = false
 
-        // Clock only: the rendered children that were already looked at, and the fills taken off them.
+        // The rendered children that were already looked at, and the fills taken off them.
         val stripped: MutableSet<View> = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
         val stockFills = WeakHashMap<View, Drawable>()
     }
@@ -192,7 +197,7 @@ object LauncherWidgets {
         if (view.width < 8 || view.height < 8) return chain.proceed()
 
         prepare(view, owner)
-        if (owner.kind == Kind.CLOCK) stripClockFill(view, owner)
+        if (owner.kind == Kind.WIDGET) stripWidgetFills(view, owner)
 
         val rect = owner.rect
         rect.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
@@ -221,12 +226,8 @@ object LauncherWidgets {
         radius: Float,
         style: LiquidGlassStyle
     ) {
-        val surface = GlassConfig.surface(owner.kind.surfaceKey)
-        val tint = when (owner.kind) {
-            Kind.CLOCK -> Color.argb(alphaOf(GlassConfig.launcherClockTint * CLOCK_TINT_SCALE), 255, 255, 255)
-            Kind.SUGGESTIONS ->
-                Color.argb(alphaOf(GlassConfig.launcherSuggestionsTint * LauncherShapes.TINT_SCALE), 0, 0, 0)
-        }
+        val surface = GlassConfig.surface(SURFACE_KEY)
+        val tint = washOf(view)
         // The launcher is drawn straight over the wallpaper, so the backdrop has to keep refreshing while it is idle.
         ComposeLiquidGlass.keepAlive(view, true)
         val live = ComposeLiquidGlass.drawView(
@@ -249,8 +250,19 @@ object LauncherWidgets {
 
     private fun alphaOf(fraction: Float): Int = (fraction * 255f).roundToInt().coerceIn(0, 255)
 
+    // Black wash in dark mode, white wash in light mode: the colour of the stock widget background it replaces.
+    private fun washOf(view: View): Int {
+        val night = (view.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        return if (night) {
+            Color.argb(alphaOf(GlassConfig.launcherWidgetsTint * LauncherShapes.TINT_SCALE), 0, 0, 0)
+        } else {
+            Color.argb(alphaOf(GlassConfig.launcherWidgetsTint * LIGHT_TINT_SCALE), 255, 255, 255)
+        }
+    }
+
     private fun styleOf(view: View, owner: Owner, rect: RectF): LiquidGlassStyle {
-        val surface = GlassConfig.surface(owner.kind.surfaceKey)
+        val surface = GlassConfig.surface(SURFACE_KEY)
         val minSide = min(rect.width(), rect.height())
         return surface.style.copy(rimWidth = LauncherShapes.rimScale(minSide, view.resources.displayMetrics.density))
     }
@@ -263,12 +275,11 @@ object LauncherWidgets {
         return value.coerceIn(0f, half)
     }
 
-    // AI Suggestions: the on/off meaning is inverted on purpose. The stock widget already has its own glass
-    // (gaussian blur + liquid rim), so "on" keeps that original content glass, while "off" swaps in the
-    // module's background glass (the look that used to be "on").
+    // The backmost Suggestions panel is always glass while the launcher glass is on (it is what the user sees while
+    // sliding between widgets, with the Widget page off as well). The widget backgrounds follow the Widget page.
     private fun enabled(kind: Kind): Boolean = LauncherShapes.active && when (kind) {
-        Kind.CLOCK -> GlassConfig.launcherClock
-        Kind.SUGGESTIONS -> !GlassConfig.launcherSuggestions
+        Kind.BACKMOST -> true
+        Kind.WIDGET -> GlassConfig.launcherWidgets
     }
 
     // ----- ownership --------------------------------------------------------------------------------------------
@@ -287,23 +298,25 @@ object LauncherWidgets {
     }
 
     private fun classify(view: View): Owner? {
+        var suggestion: View? = null
+        var host: View? = null
         var parent = view.parent
         var depth = 0
-        while (parent is View && depth < 8) {
-            val host: View = parent
-            val type = host.javaClass
-            if (type.isOrExtends(SUGGESTION_HOST)) {
-                return if (host.call("getSmoothRoundWidgetLayout") === view) Owner(Kind.SUGGESTIONS) else null
+        while (parent is View && depth < HOST_SEARCH_DEPTH) {
+            val ancestor: View = parent
+            val type = ancestor.javaClass
+            if (suggestion == null && (type.isOrExtends(SUGGESTION_HOST) || type.isOrExtends(SUGGESTION_HOST_V2))) {
+                suggestion = ancestor
             }
-            if (type.isOrExtends(SYSTEM_HOST)) {
-                if (host.call("getSmoothRoundWidgetLayout") !== view) return null
-                val provider = (host as? AppWidgetHostView)?.appWidgetInfo?.provider?.className
-                return if (provider != null && provider in CLOCK_PROVIDERS) Owner(Kind.CLOCK) else null
-            }
-            parent = host.parent
+            if (host == null && ancestor is AppWidgetHostView) host = ancestor
+            parent = ancestor.parent
             depth++
         }
-        return null
+        if (suggestion != null) {
+            return if (suggestion.call("getSmoothRoundWidgetLayout") === view) Owner(Kind.BACKMOST) else Owner(Kind.WIDGET)
+        }
+        val own = host ?: return null
+        return if (own.call("getSmoothRoundWidgetLayout") === view || view.parent === own) Owner(Kind.WIDGET) else null
     }
 
     private fun Class<*>.isOrExtends(name: String): Boolean {
@@ -370,33 +383,43 @@ object LauncherWidgets {
         }
     }
 
-    // ----- clock fill -------------------------------------------------------------------------------------------
+    // ----- widget fill ------------------------------------------------------------------------------------------
 
-    // The rendered clock (a new view on every refresh: date, weather, theme) is added to the layout after the layout
-    // was drawn for the first time, so it is checked on every draw of the layout. A child that was already looked at
-    // costs one set lookup. Only solid ColorDrawable fills are removed; a dial drawn as a drawable resource (the themed
-    // clocks) is artwork and stays.
-    private fun stripClockFill(layout: View, owner: Owner) {
-        val group = layout as? ViewGroup ?: return
+    // The rendered widget (a new view on every refresh: date, weather, theme) is added after the layout was drawn for
+    // the first time, so it is checked on every draw of the layout. A child that was already looked at costs one set
+    // lookup. Only solid fills are removed (ColorDrawable, solid GradientDrawable); a dial or an image drawn as a
+    // drawable resource is artwork and stays. The rendered view is a child of the layout, or a sibling of it inside the
+    // widget host.
+    private fun stripWidgetFills(layout: View, owner: Owner) {
         val area = layout.width.toFloat() * layout.height.toFloat()
+        stripChildren(layout as? ViewGroup, layout, area, owner)
+        val host = layout.parent as? AppWidgetHostView
+        if (host != null) stripChildren(host, layout, area, owner)
+    }
+
+    private fun stripChildren(group: ViewGroup?, layout: View, area: Float, owner: Owner) {
+        group ?: return
         for (index in 0 until group.childCount) {
             val child = group.getChildAt(index) ?: continue
-            if (child.width <= 0 || child.height <= 0) continue
+            if (child === layout || child.width <= 0 || child.height <= 0) continue
             if (!owner.stripped.add(child)) continue
             logTreeOnce(child)
             stripFill(child, 0, area, owner)
         }
     }
 
+    private fun isSolidFill(fill: Drawable?): Boolean = when (fill) {
+        is ColorDrawable -> Color.alpha(fill.color) > 0
+        is GradientDrawable -> fill.color?.let { Color.alpha(it.defaultColor) > 0 } == true
+        else -> false
+    }
+
     private fun stripFill(view: View, depth: Int, area: Float, owner: Owner) {
         val fill = view.background
-        if (fill is ColorDrawable &&
-            Color.alpha(fill.color) > 0 &&
-            view.width.toFloat() * view.height.toFloat() >= area * FILL_COVERAGE
-        ) {
-            owner.stockFills[view] = fill
+        if (isSolidFill(fill) && view.width.toFloat() * view.height.toFloat() >= area * FILL_COVERAGE) {
+            owner.stockFills[view] = fill!!
             view.background = null
-            note("clock: stock fill #${Integer.toHexString(fill.color)} removed from ${view.javaClass.name}")
+            note("widget: stock fill ${fill.javaClass.simpleName} removed from ${view.javaClass.name}")
         }
         if (depth >= FILL_DEPTH || view !is ViewGroup) return
         for (index in 0 until view.childCount) {
@@ -406,7 +429,7 @@ object LauncherWidgets {
 
     private fun logTreeOnce(root: View) {
         if (!treeLogged.compareAndSet(false, true)) return
-        val out = StringBuilder("$TAG: clock view tree of ${root.javaClass.name} ${root.width}x${root.height}")
+        val out = StringBuilder("$TAG: widget view tree of ${root.javaClass.name} ${root.width}x${root.height}")
         fun walk(view: View, depth: Int) {
             if (depth > TREE_DEPTH) return
             out.append('\n').append("  ".repeat(depth + 1))

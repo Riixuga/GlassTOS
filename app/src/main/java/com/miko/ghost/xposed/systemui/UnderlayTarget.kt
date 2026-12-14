@@ -18,6 +18,9 @@ internal class UnderlayTarget(
     var source: ((View) -> Drawable?)?,
     var behind: ((View) -> Int)?
 ) {
+    // Picks the surface per draw when the same view can sit in more than one place (the media player in the quick
+    // settings and on the lockscreen). Null keeps surfaceKey.
+    var surfaceKeyOf: ((View) -> String)? = null
     var glass: ViewGlassDrawable? = null
     var glassSource: Drawable? = null
     var tinted: Drawable? = null
