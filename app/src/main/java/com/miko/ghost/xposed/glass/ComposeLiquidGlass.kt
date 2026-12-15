@@ -26,6 +26,7 @@ import com.miko.ghost.xposed.hook.callStatic
 import com.miko.ghost.xposed.hook.field
 import java.lang.reflect.Method
 import java.lang.ref.WeakReference
+import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -48,6 +49,7 @@ object ComposeLiquidGlass : BackdropClient {
     private const val INT_STATE_CLASS = "androidx.compose.runtime.ParcelableSnapshotMutableIntState"
     private const val AMBIENT_REFRESH_RATE = 30f
     private const val FREEZE_INTERVAL_MS = 350L
+    private const val PREWARM_MS = 450L
 
     private val surfaces = WeakHashMap<Any, GlassSurface>()
     private val views = WeakHashMap<View, Long>()
@@ -76,6 +78,17 @@ object ComposeLiquidGlass : BackdropClient {
     private val holders = WeakHashMap<View, Boolean>()
     private val heldRoots = WeakHashMap<View, Boolean>()
     private val releasedRoots = WeakHashMap<View, Long>()
+
+    // Dialog windows that were opened on top of the dimmed shade. The shade window carries the scrim (and the stock
+    // blur), so a capture that keeps it in (glass-bearing windows below the top glass root are kept, see
+    // excludeLayers) hands the dialog glass a picture that is already as dark as the shade background. For these
+    // roots the shade window is left out of the capture, so the dialog glass sees what is behind the shade, the
+    // same picture the shade glass itself was drawn from. Touched from the capture thread too.
+    private val overShadeRoots: MutableMap<View, Boolean> = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+
+    // While this is in the future the capture is allowed to run with no glass surface drawn yet (see prewarm).
+    @Volatile
+    private var prewarmUntil = 0L
 
     @Volatile
     private var ambientCapture = false
@@ -700,6 +713,11 @@ object ComposeLiquidGlass : BackdropClient {
                 if (out.isEmpty) out.set(surface.rect) else out.union(surface.rect)
             }
         }
+        if (out.isEmpty && now < prewarmUntil) {
+            // The shade is opening and none of its glass has drawn yet, so there is no rect to ask for. The capture is
+            // a full display one anyway; any non-empty rect lets it run (see BackdropCapture.captureFor).
+            ScreenCaptureBridge.displayBounds(display)?.let { out.set(it) }
+        }
         if (out.isEmpty) mainHandler.post { Guard.run("ComposeLiquidGlass.idle", Unit) { stopIfIdle() } }
         return !out.isEmpty
     }
@@ -708,11 +726,14 @@ object ComposeLiquidGlass : BackdropClient {
         val chosen = pendingRoot?.get()
         inFlightRoot = pendingRoot
         val roots = synchronized(surfaces) { glassRoots.toList() }
+        val overShade = chosen != null && overShadeRoots.containsKey(chosen)
         synchronized(excluded) {
             val chosenIndex = excluded.indexOfFirst { it.root.get() === chosen }
             excluded.forEachIndexed { index, window ->
                 val root = window.root.get()
-                val glassBelow = !window.own && chosenIndex >= 0 && index < chosenIndex && root != null && roots.any { it === root }
+                val leftOut = overShade && window.layer == WindowLayers.NOTIFICATION_SHADE_LAYER
+                val glassBelow = !window.own && !leftOut && chosenIndex >= 0 && index < chosenIndex && root != null &&
+                    roots.any { it === root }
                 if (!window.surface.isValid) excludedAt = 0L
                 if (!glassBelow && window.surface.isValid) out.add(window.surface)
             }
@@ -733,6 +754,7 @@ object ComposeLiquidGlass : BackdropClient {
         if (previous != null && root != null && previous !== root && !heldRoots.containsKey(previous) &&
             windowIndex(root) > windowIndex(previous)
         ) {
+            HookEnv.log("ComposeLiquidGlass: backdrop root moved up, frame of the window below frozen")
             (previousFrames[previous] ?: frames[previous])?.let { frames[previous] = frozen(it) }
         }
         topRoot = root?.let { WeakReference(it) }
@@ -922,8 +944,34 @@ object ComposeLiquidGlass : BackdropClient {
         lastFrameAt = 0L
         frameInterval = 0L
         releaseBackdrops()
+        prewarm()
         BackdropCapture.wake()
         BackdropCapture.captureNow()
+    }
+
+    // The glass of the shade only starts to draw once the shade is on screen, and only a drawn glass surface gives the
+    // capture a rect to work with, so the first picture used to be requested after the shade was already open and the
+    // tiles sat without their background for a few frames. The picture behind the shade does not depend on the shade
+    // (its own window is never part of its capture), so it is requested as soon as the shade starts to open instead.
+    // The result becomes the shared `frame`, which every glass surface falls back to until its own root has one.
+    private fun prewarm() {
+        if (!isAvailable) return
+        prewarmUntil = SystemClock.uptimeMillis() + PREWARM_MS
+        HookEnv.log("ComposeLiquidGlass: backdrop prewarm requested")
+        refreshExcludedLayers()
+        if (!registered) {
+            registered = true
+            BackdropCapture.register(this)
+        }
+    }
+
+    /**
+     * Marks (or unmarks) a window as opened over the dimmed shade, so its backdrop is taken without the shade window.
+     * Called when the dialog starts, which is also when the same dialog instance can be reused somewhere else.
+     */
+    fun setOverShade(root: View, over: Boolean) {
+        val changed = if (over) overShadeRoots.put(root, true) == null else overShadeRoots.remove(root) != null
+        if (changed) HookEnv.log("ComposeLiquidGlass: dialog backdrop without the shade window = $over")
     }
 
     // The launcher process only. SystemUI keeps views alive too (the XOS quick tiles, media card and volume slider

@@ -38,6 +38,7 @@ object ShadeGlass {
     private const val SEMI_TRANSPARENT_ALPHA = 0.85f
     private const val SEMI_TRANSPARENT_PANEL_ALPHA = 0.92f
     private const val SPLIT_SHADE_CONFIG = "config_use_split_notification_shade"
+    private const val DIMMING_ALPHA = 0.05f
     private val GLASS_SCRIM_STATES = setOf("SHADE_LOCKED", "UNLOCKED")
 
     private val scrimAlphas = WeakHashMap<Any, Any>()
@@ -48,6 +49,8 @@ object ShadeGlass {
     private var scrimController: WeakReference<Any>? = null
     private var scrimMethod: Method? = null
     private var behindAlpha = 0f
+    @Volatile
+    private var scrimState = ""
     private var splitShadeId: Int? = null
     private var panelDepth = 0
     @Volatile
@@ -70,6 +73,7 @@ object ShadeGlass {
         hooks += HookEnv.findClass(SCRIM_CONTROLLER).hookAll("updateScrimColor") { chain ->
             chain.proceedWithArgs { args ->
                 remember(chain.thisObject, chain.executable as? Method, args)
+                scrimState = chain.thisObject.field("mState").toString()
                 if (!dimActive || usesStockScrim()) return@proceedWithArgs
                 val colorIndex = args.indexOfFirst { it is Int }
                 val alphaIndex = args.indexOfFirst { it is Float }
@@ -202,6 +206,12 @@ object ShadeGlass {
         }
         return hooks
     }
+
+    /**
+     * True while the shade (or quick settings) is open and its scrim is darkening what is behind it. A dialog that
+     * starts now sits on top of that dim, see ComposeLiquidGlass.setOverShade.
+     */
+    fun isDimmingShade(): Boolean = scrimState in GLASS_SCRIM_STATES && behindAlpha > DIMMING_ALPHA
 
     fun refresh() {
         mainHandler.post {

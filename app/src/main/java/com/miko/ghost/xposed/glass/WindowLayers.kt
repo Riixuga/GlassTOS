@@ -27,6 +27,9 @@ internal object WindowLayers {
     private const val TYPE_DRAG = 2016
     private const val APPLICATION_LAYER = 2
 
+    // Layer of TYPE_NOTIFICATION_SHADE (also the window the keyguard lives in).
+    const val NOTIFICATION_SHADE_LAYER = 17
+
     @Suppress("DEPRECATION")
     fun of(type: Int): Int = when (type) {
         WindowManager.LayoutParams.TYPE_WALLPAPER -> 1
@@ -46,7 +49,7 @@ internal object WindowLayers {
         WindowManager.LayoutParams.TYPE_INPUT_METHOD_DIALOG -> 14
         WindowManager.LayoutParams.TYPE_STATUS_BAR -> 15
         TYPE_STATUS_BAR_ADDITIONAL -> 16
-        TYPE_NOTIFICATION_SHADE -> 17
+        TYPE_NOTIFICATION_SHADE -> NOTIFICATION_SHADE_LAYER
         TYPE_STATUS_BAR_SUB_PANEL -> 18
         WindowManager.LayoutParams.TYPE_KEYGUARD_DIALOG -> 19
         TYPE_VOICE_INTERACTION_STARTING -> 20

@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import com.miko.ghost.data.source.PrefKeys
+import com.miko.ghost.xposed.glass.ComposeLiquidGlass
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.field
@@ -34,6 +35,7 @@ object DialogGlass {
     private val views = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val watchedRoots = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val sliders = WeakHashMap<View, DialogSliderState>()
+    private val loggedClasses = Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
     fun install(): Int {
         var hooks = HookEnv.findClass(SYSTEM_UI_DIALOG).hookAllAfter("onStart") { chain, _ ->
@@ -42,6 +44,11 @@ object DialogGlass {
             val root = dialog.window?.decorView ?: return@hookAllAfter
             Guard.run("DialogGlass.start", Unit) {
                 stripWindowDim(dialog)
+                // A dialog over the dimmed shade must not get the shade (and its scrim) as its glass backdrop: that made
+                // the dialog as dark as the shade background. The flag is set again on every start because the same
+                // dialog instance can later be shown over something else.
+                ComposeLiquidGlass.setOverShade(root, GlassConfig.dialogsActive && ShadeGlass.isDimmingShade())
+                logWindow(dialog)
                 watch(root)
                 wrapTree(root, root)
             }
@@ -65,6 +72,18 @@ object DialogGlass {
         if (params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND == 0 && params.dimAmount <= 0f) return
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.setDimAmount(0f)
+    }
+
+    // One line per dialog class: the window type and the dim it ended up with, to tell a dim of the dialog window itself
+    // from the shade scrim when a dialog is still darker than it should be.
+    private fun logWindow(dialog: Dialog) {
+        if (!loggedClasses.add(dialog.javaClass.name)) return
+        val params = dialog.window?.attributes ?: return
+        val dimmed = params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0
+        HookEnv.log(
+            "DialogGlass: ${dialog.javaClass.name} type=${params.type} dimBehind=$dimmed dimAmount=${params.dimAmount} " +
+                "overShade=${ShadeGlass.isDimmingShade()}"
+        )
     }
 
     private fun applySlider(view: View, state: DialogSliderState) {
