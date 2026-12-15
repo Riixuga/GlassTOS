@@ -69,6 +69,15 @@ object LauncherGlass {
     private const val TAG_HOTSEAT = "LauncherGlass.hotseat"
     private const val TAG_BLUR = "LauncherGlass.blur"
     private const val TAG_PANEL = "LauncherGlass.panel"
+
+    // The opened folder: a glass panel behind the icons, as big as the icon grid plus a margin. XOS opens its folders
+    // in com.transsion.xlauncher.folder.TrFolder (a Folder through TrFolderStub), whose dispatchDraw calls
+    // Folder.dispatchDraw, so one hook on Folder.dispatchDraw covers it. The panel is the transformed bounds of the
+    // grid (mContent), so it grows with the open animation (the folder view or the grid is scaled / moved from the
+    // folder icon), and it fades with it.
+    private const val FOLDER_PANEL_PAD_DP = 14f
+    private const val FOLDER_PANEL_RADIUS_DP = 32f
+    private const val FOLDER_PANEL_KEY = 0x464f4c44
     private const val TAG_SHADE = "LauncherGlass.shade"
 
     private const val OPAQUE = 255
@@ -85,7 +94,7 @@ object LauncherGlass {
     private val dockProxies = WeakHashMap<Any, Boolean>()
 
     fun install(): Int = installDockHelper() + installDockOverlay() + installHotseatBody() +
-        installFolderBackground() + installUnionOff() + installFolderEdge() + installFolderPanel() +
+        installFolderBackground() + installUnionOff() + installFolderEdge() + installFolderPanel() + installFolderBody() +
         installShadeDim() + installBlurGuard() + installOverlayInit()
 
     // Declared on the class itself or on a non-framework superclass, so a missing override never turns into a
@@ -463,6 +472,62 @@ object LauncherGlass {
         return null
     }
 
+    private val folderPanelRect = RectF()
+    private var folderPanelLogged = false
+
+    private fun installFolderBody(): Int =
+        hook(HookEnv.findClass(FOLDER)?.declaredIn("dispatchDraw", 1)) { chain ->
+            val view = chain.thisObject as? View
+            val canvas = chain.args.firstOrNull() as? Canvas
+            if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherFolder) {
+                Guard.run(TAG_PANEL, Unit) { drawFolderPanel(view, canvas) }
+            }
+            chain.proceed()
+        }
+
+    private fun drawFolderPanel(folder: View, canvas: Canvas) {
+        val content = folder.field("mContent") as? View ?: return
+        if (content.width <= 0 || content.height <= 0 || content.visibility != View.VISIBLE) return
+        val alpha = (content.alpha * folder.alpha).coerceIn(0f, 1f)
+        if (alpha <= 0.01f) return
+        val density = folder.resources.displayMetrics.density
+        val pad = FOLDER_PANEL_PAD_DP * density
+        val rect = folderPanelRect
+        rect.set(0f, 0f, content.width.toFloat(), content.height.toFloat())
+        // The grid's own transform (scale / translation of the open animation), then its place in the folder.
+        content.matrix.mapRect(rect)
+        rect.offset(content.left.toFloat(), content.top.toFloat())
+        rect.inset(-pad, -pad)
+        if (rect.width() < 8f || rect.height() < 8f) return
+        val radius = minOf(FOLDER_PANEL_RADIUS_DP * density, rect.width() / 2f, rect.height() / 2f)
+        val surface = GlassConfig.surface(LauncherShapes.FOLDER_SURFACE)
+        val tint = Color.argb(
+            (GlassConfig.folderTint * LauncherShapes.TINT_SCALE * OPAQUE).roundToInt().coerceIn(0, OPAQUE),
+            0,
+            0,
+            0
+        )
+        ComposeLiquidGlass.keepAlive(folder, true)
+        val drawn = ComposeLiquidGlass.drawView(
+            folder,
+            canvas,
+            rect.left,
+            rect.top,
+            rect.width(),
+            rect.height(),
+            FloatArray(8) { radius },
+            surface.blurRadiusPx,
+            tint,
+            surface.style,
+            alpha,
+            key = FOLDER_PANEL_KEY
+        )
+        if (!folderPanelLogged) {
+            folderPanelLogged = true
+            HookEnv.log("LauncherGlass: folder panel on ${folder.javaClass.name} ${rect.width().roundToInt()}x${rect.height().roundToInt()} drawn=$drawn")
+        }
+    }
+
     // The opened folder (the panel, not the home-screen tile) keeps the underlay attachment.
     private fun installFolderPanel(): Int {
         val attached = try {
@@ -472,27 +537,14 @@ object LauncherGlass {
         } ?: return 0
         return hook(attached) { chain ->
             val view = chain.thisObject as? View
-            // XOS opens its folders in com.transsion.xlauncher.folder.TrFolder (a subclass of Folder through
-            // TrFolderStub), so the class name alone never matched and the opened folder stayed stock.
-            if (view != null && folderType()?.isInstance(view) == true) attachFolderPanel(view)
+            if (view != null && view.javaClass.name == FOLDER) attachFolderPanel(view)
             chain.proceed()
         }
-    }
-
-    private var folderClass: Class<*>? = null
-
-    private fun folderType(): Class<*>? {
-        folderClass?.let { return it }
-        return HookEnv.findClass(FOLDER)?.also { folderClass = it }
     }
 
     private fun attachFolderPanel(view: View) {
         if (!GlassConfig.launcherFolder) return
         Guard.run(TAG_PANEL, Unit) {
-            // The glass is laid under the view's background drawable (that is also where its corner shape comes from).
-            if (view.background == null) {
-                (view.field("mBackground") as? android.graphics.drawable.Drawable)?.let { view.background = it }
-            }
             val panel = view.field("mBackground") as? View
             // The opened folder must blur the wallpaper only. XOS's union blur blurs whatever is behind the
             // panel (the home screen icons), so it is switched off here too and the glass underlay replaces it.

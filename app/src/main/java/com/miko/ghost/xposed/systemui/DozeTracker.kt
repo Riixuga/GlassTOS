@@ -1,12 +1,14 @@
 package com.miko.ghost.xposed.systemui
 
 import com.miko.ghost.xposed.hook.HookEnv
+import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.hookAllAfter
 import java.util.concurrent.CopyOnWriteArrayList
 
 object DozeTracker {
 
     private const val STATE_CONTROLLER = "com.android.systemui.statusbar.StatusBarStateControllerImpl"
+    private const val STATE_KEYGUARD = 1
 
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val amountListeners = CopyOnWriteArrayList<() -> Unit>()
@@ -18,6 +20,14 @@ object DozeTracker {
     @Volatile
     var isDozing = false
         private set
+
+    // StatusBarState: 0 = shade, 1 = keyguard (lockscreen), 2 = shade locked (shade pulled down on the lockscreen).
+    @Volatile
+    var statusBarState = 0
+        private set
+
+    val onLockscreen: Boolean
+        get() = statusBarState == STATE_KEYGUARD
 
     fun install(): Int {
         var hooks = 0
@@ -31,6 +41,10 @@ object DozeTracker {
             if (dozing == isDozing) return@hookAllAfter
             isDozing = dozing
             listeners.forEach { it() }
+        }
+        hooks += HookEnv.findClass(STATE_CONTROLLER).hookAllAfter("setState") { chain, _ ->
+            val state = chain.thisObject.call("getState") as? Int ?: return@hookAllAfter
+            statusBarState = state
         }
         return hooks
     }

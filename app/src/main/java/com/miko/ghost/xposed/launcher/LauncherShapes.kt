@@ -80,6 +80,11 @@ object LauncherShapes {
     internal const val RIM_REFERENCE_DP = 140f
     internal const val MIN_RIM_SCALE = 0.2f
 
+    // The glass shader draws the rim, the glare and the shade itself. The GlassSheet edge pass that used to follow it
+    // on folders, pills and widgets drew a second rim over the first one, so those surfaces looked heavier and
+    // messier than the tiles and the dock, which only have the shader. Off; the code stays for a fallback.
+    internal const val EDGE_PASS = false
+
     internal fun rimScale(minSide: Float, density: Float): Float =
         (minSide / (RIM_REFERENCE_DP * density)).coerceIn(MIN_RIM_SCALE, 1f)
 
@@ -106,12 +111,8 @@ object LauncherShapes {
         // The rim band is a fixed dp width, which reads as a thick border on a 1x1 tile and looks right on an
         // expanded folder. Folder tiles scale it with their short side instead. `rect` is already the glass box
         // that matches `shape` (see FolderGlassShape.conform), so the shader's rounded box and the clip agree.
-        val style = if (surfaceKey == FOLDER_SURFACE) {
-            val minSide = min(rect.width(), rect.height())
-            surface.style.copy(rimWidth = rimScale(minSide, view.resources.displayMetrics.density))
-        } else {
-            surface.style
-        }
+        // Same rim as the tiles and the dock: the surface style, untouched.
+        val style = surface.style
         // Launcher glass sits on the wallpaper and must keep redrawing while the screen is idle. Otherwise its
         // backdrop frame goes stale and the body falls back to the dark shape.
         ComposeLiquidGlass.keepAlive(view, true)
@@ -600,6 +601,7 @@ internal object FolderGlassShape {
     }
 
     fun edge(view: View, canvas: Canvas) {
+        if (!LauncherShapes.EDGE_PASS) return
         if (!view.javaClass.name.contains("FolderIcon")) return
         val state = states[view]?.takeIf { it.valid } ?: return
         if (state.edgeFrame == view.drawingTime) return

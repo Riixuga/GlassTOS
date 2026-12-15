@@ -95,6 +95,8 @@ object LauncherWidgets {
     private const val FILL_DEPTH = 2
     private const val FALLBACK_RADIUS_DP = 24f
     private const val TREE_DEPTH = 4
+    private const val TREE_LOG_LIMIT = 8
+    private const val MIN_FILL_ALPHA = 0.08f
 
     private enum class Kind {
         // The panel behind the cards of the AI Suggestions widget (visible while sliding to the next widget).
@@ -120,6 +122,11 @@ object LauncherWidgets {
         // The rendered children that were already looked at, and the fills taken off them.
         val stripped: MutableSet<View> = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
         val stockFills = WeakHashMap<View, Drawable>()
+
+        // Fills that stay but are made translucent (any drawable that covers the whole card: a bitmap, a vector, a
+        // layered shape): drawable -> its own alpha. The stock fill is the black / white wash.
+        val dimmed = WeakHashMap<Drawable, Int>()
+        val dimmedImages = WeakHashMap<android.widget.ImageView, Int>()
     }
 
     private val owners: MutableMap<View, Owner> = Collections.synchronizedMap(WeakHashMap<View, Owner>())
@@ -127,7 +134,7 @@ object LauncherWidgets {
         Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val blurOff: MutableSet<View> = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val logged: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
-    private val treeLogged = AtomicBoolean(false)
+    private val treeLogged = java.util.concurrent.atomic.AtomicInteger(0)
     private val main = Handler(Looper.getMainLooper())
 
     fun install(): Int = installDraw() + installGates()
@@ -207,15 +214,10 @@ object LauncherWidgets {
             drawBody(view, canvas, owner, rect, radius, style)
             true
         }
-        val result = chain.proceed()
-        if (drawn) {
-            // Thin edge like the folder tiles: no bevel ring, so a 2x2 widget does not get a heavier border than the
-            // folders next to it.
-            Guard.run(TAG_EDGE, Unit) {
-                owner.sheet.drawEdge(view, canvas, rect, radius, null, style, thin = true)
-            }
-        }
-        return result
+        // The glass shader already draws the rim, the glare and the shade. The extra GlassSheet edge pass that used to
+        // follow here drew a second rim over it, which read as a doubled, heavy border next to the tiles and the dock.
+        if (!drawn) note("widget body not drawn yet (no backdrop frame)")
+        return chain.proceed()
     }
 
     private fun drawBody(
@@ -227,7 +229,7 @@ object LauncherWidgets {
         style: LiquidGlassStyle
     ) {
         val surface = GlassConfig.surface(SURFACE_KEY)
-        val tint = washOf(view)
+        val tint = if (owner.dimmed.isEmpty()) washOf(view) else Color.TRANSPARENT
         // The launcher is drawn straight over the wallpaper, so the backdrop has to keep refreshing while it is idle.
         ComposeLiquidGlass.keepAlive(view, true)
         val live = ComposeLiquidGlass.drawView(
@@ -262,9 +264,8 @@ object LauncherWidgets {
     }
 
     private fun styleOf(view: View, owner: Owner, rect: RectF): LiquidGlassStyle {
-        val surface = GlassConfig.surface(SURFACE_KEY)
-        val minSide = min(rect.width(), rect.height())
-        return surface.style.copy(rimWidth = LauncherShapes.rimScale(minSide, view.resources.displayMetrics.density))
+        // Same rim as the tiles and the dock: the surface style, untouched.
+        return GlassConfig.surface(SURFACE_KEY).style
     }
 
     // SmoothRoundWidgetLayout.getCornerRadius() is the radius the launcher clips the card to.
@@ -351,7 +352,7 @@ object LauncherWidgets {
     }
 
     private fun restore(view: View, owner: Owner) {
-        if (!owner.prepared && owner.stockFills.isEmpty()) return
+        if (!owner.prepared && owner.stockFills.isEmpty() && owner.dimmed.isEmpty() && owner.dimmedImages.isEmpty()) return
         Guard.run(TAG_RESTORE, Unit) {
             if (owner.prepared) {
                 owner.prepared = false
@@ -366,6 +367,10 @@ object LauncherWidgets {
                 owner.stockFills[child]?.let { child.background = it }
             }
             owner.stockFills.clear()
+            for ((drawable, alpha) in owner.dimmed.entries.toList()) drawable.alpha = alpha
+            for ((image, alpha) in owner.dimmedImages.entries.toList()) image.imageAlpha = alpha
+            owner.dimmed.clear()
+            owner.dimmedImages.clear()
             owner.stripped.clear()
         }
     }
@@ -406,6 +411,7 @@ object LauncherWidgets {
             logTreeOnce(child)
             stripFill(child, 0, area, owner)
         }
+        applyFillAlpha(owner)
     }
 
     private fun isSolidFill(fill: Drawable?): Boolean = when (fill) {
@@ -414,12 +420,29 @@ object LauncherWidgets {
         else -> false
     }
 
+    private fun covers(view: View, area: Float): Boolean =
+        view.width.toFloat() * view.height.toFloat() >= area * FILL_COVERAGE
+
+    // Solid fills are taken off. The first level (the rendered widget root) is the widget background whatever it is
+    // made of (the square clock sets a drawable resource there, the others a colour), so what is left on it is kept
+    // and made translucent instead: it is the black / white the widget has in dark / light mode.
     private fun stripFill(view: View, depth: Int, area: Float, owner: Owner) {
         val fill = view.background
-        if (isSolidFill(fill) && view.width.toFloat() * view.height.toFloat() >= area * FILL_COVERAGE) {
-            owner.stockFills[view] = fill!!
-            view.background = null
-            note("widget: stock fill ${fill.javaClass.simpleName} removed from ${view.javaClass.name}")
+        if (fill != null && covers(view, area)) {
+            if (isSolidFill(fill)) {
+                owner.stockFills[view] = fill
+                view.background = null
+                note("widget: stock fill ${fill.javaClass.simpleName} removed from ${view.javaClass.name}")
+            } else if (depth == 0) {
+                val own = fill.mutate()
+                owner.dimmed[own] = own.alpha
+                view.background = own
+                note("widget: background ${own.javaClass.simpleName} of ${view.javaClass.name} made translucent")
+            }
+        }
+        if (view is android.widget.ImageView && depth <= 1 && covers(view, area) && isSolidFill(view.drawable)) {
+            owner.dimmedImages[view] = view.imageAlpha
+            note("widget: solid image fill of ${view.javaClass.name} made translucent")
         }
         if (depth >= FILL_DEPTH || view !is ViewGroup) return
         for (index in 0 until view.childCount) {
@@ -427,8 +450,16 @@ object LauncherWidgets {
         }
     }
 
+    // The slider can change while the widget is on screen, so the alpha is applied on every draw of the layout.
+    private fun applyFillAlpha(owner: Owner) {
+        if (owner.dimmed.isEmpty() && owner.dimmedImages.isEmpty()) return
+        val target = alphaOf(GlassConfig.launcherWidgetsTint.coerceIn(MIN_FILL_ALPHA, 1f))
+        for (drawable in owner.dimmed.keys.toList()) if (drawable.alpha != target) drawable.alpha = target
+        for (image in owner.dimmedImages.keys.toList()) if (image.imageAlpha != target) image.imageAlpha = target
+    }
+
     private fun logTreeOnce(root: View) {
-        if (!treeLogged.compareAndSet(false, true)) return
+        if (treeLogged.incrementAndGet() > TREE_LOG_LIMIT) return
         val out = StringBuilder("$TAG: widget view tree of ${root.javaClass.name} ${root.width}x${root.height}")
         fun walk(view: View, depth: Int) {
             if (depth > TREE_DEPTH) return

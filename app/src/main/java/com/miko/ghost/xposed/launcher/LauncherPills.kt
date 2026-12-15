@@ -112,9 +112,8 @@ internal class GlassPill(
     // Small tiles scale the rim band down (same rule as the folder tiles) so a 44dp pill does not get a border as
     // thick as a full size panel.
     fun style(view: View, rect: RectF): LiquidGlassStyle {
-        val surface = GlassConfig.surface(surfaceKey)
-        val minSide = min(rect.width(), rect.height())
-        return surface.style.copy(rimWidth = LauncherShapes.rimScale(minSide, view.resources.displayMetrics.density))
+        // Same rim as the tiles and the dock: the surface style, untouched.
+        return GlassConfig.surface(surfaceKey).style
     }
 
     fun invalidate() {
@@ -192,8 +191,12 @@ internal class PillEdge(private val pill: GlassPill) : Drawable() {
         if (rect.width() < 8f || rect.height() < 8f) return
         val radius = pill.radius(view, rect)
         val style = pill.style(view, rect)
-        Guard.run(TAG, Unit) {
-            pill.sheet.drawEdge(view, canvas, rect, radius, null, style, thin = pill.thin)
+        // The glass shader already draws the rim, the glare and the shade (like on the tiles and the dock); the extra
+        // GlassSheet edge pass over the content drew a second rim and is off.
+        if (LauncherShapes.EDGE_PASS) {
+            Guard.run(TAG, Unit) {
+                pill.sheet.drawEdge(view, canvas, rect, radius, null, style, thin = pill.thin)
+            }
         }
     }
 

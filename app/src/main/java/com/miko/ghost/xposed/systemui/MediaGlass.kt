@@ -198,8 +198,10 @@ object MediaGlass {
     // The same player views sit in the quick settings and on the lockscreen, and the lockscreen one has its own dim.
     // The lockscreen player is the one under the notification stack / keyguard containers; everything else is the
     // quick settings player.
-    internal fun mediaSurfaceKey(view: View): String {
-        var parent: Any? = view.parent
+    internal fun mediaSurfaceKey(view: View?): String {
+        // On the lockscreen (shade closed) every media player is the lockscreen player.
+        if (DozeTracker.onLockscreen) return PrefKeys.LOCKSCREEN_MEDIA
+        var parent: Any? = view?.parent
         var depth = 0
         while (parent is View && depth < MEDIA_SEARCH_DEPTH) {
             val name = parent.javaClass.name
@@ -393,9 +395,9 @@ object MediaGlass {
             ComposeLiquidGlass.draw(
                 drawScope,
                 shape,
-                GlassConfig.surface(PrefKeys.MEDIA).blurRadiusPx,
+                GlassConfig.surface(mediaSurfaceKey(null)).blurRadiusPx,
                 Color.argb((GlassConfig.mediaTint * 255f).toInt().coerceIn(0, 255), 0, 0, 0),
-                GlassConfig.surface(PrefKeys.MEDIA).style
+                GlassConfig.surface(mediaSurfaceKey(null)).style
             )
         }
 
@@ -417,9 +419,9 @@ object MediaGlass {
             ComposeLiquidGlass.draw(
                 drawScope,
                 shape,
-                GlassConfig.surface(PrefKeys.MEDIA).blurRadiusPx,
+                GlassConfig.surface(mediaSurfaceKey(null)).blurRadiusPx,
                 Color.argb((GlassConfig.mediaTint * 255f).toInt().coerceIn(0, 255), 0, 0, 0),
-                GlassConfig.surface(PrefKeys.MEDIA).style.copy(overlay = true),
+                GlassConfig.surface(mediaSurfaceKey(null)).style.copy(overlay = true),
                 key = 1
             )
         }

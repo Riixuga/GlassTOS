@@ -53,7 +53,7 @@ object ShadeBackdrop {
     // a new one with the shade and its scrim on screen (a much darker background after the dialog opened), and hiding
     // the blur view until it arrived showed the wallpaper for a moment after the dialog closed. While a dialog is up,
     // and shortly after it is gone, none of the open handling below runs.
-    private const val DIALOG_COOLDOWN_MS = 1500L
+    private const val DIALOG_COOLDOWN_MS = 800L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stale = Collections.synchronizedMap(WeakHashMap<View, Long>())
@@ -83,7 +83,14 @@ object ShadeBackdrop {
 
         hooks += HookEnv.findClass(BLUR_CONTROLLER).hookAll("blur") { chain ->
             val view = chain.args.firstOrNull() as? View
-            if (!active || view == null || panel?.isInstance(view) != true || dialogActive()) return@hookAll chain.proceed()
+            if (!active || view == null || panel?.isInstance(view) != true) return@hookAll chain.proceed()
+            // A dialog over the shade: XOS asks for the panel blur again (and, once the dialog is gone, it can pick the
+            // wallpaper blur because the foreground task looks like the launcher for a moment). Nothing about the
+            // background changed, so the request is dropped and the picture it already has stays.
+            if (dialogActive()) {
+                note("panel blur request skipped while a dialog is up")
+                return@hookAll null
+            }
             // Closed panel: invisible or still (almost) transparent. An open one is just being refreshed.
             if (view.visibility == View.VISIBLE && view.alpha >= OPENING_ALPHA) return@hookAll chain.proceed()
             onShadeOpened()

@@ -135,7 +135,7 @@ object LockscreenShortcutGlass {
         // XOS rewrites the colour on theme changes; a value we did not write is the new stock colour.
         if (!state.has || current != state.applied) state.stock = current
         state.has = true
-        if (!GlassConfig.lockscreenShortcutsActive) {
+        if (!GlassConfig.footerActive) {
             if (state.applied != state.stock) view.setField(CIRCLE_COLOR, state.stock)
             state.applied = state.stock
             return
@@ -144,7 +144,7 @@ object LockscreenShortcutGlass {
             .coerceIn(0f, view.field("mMaxCircleRadius") as? Float ?: Float.MAX_VALUE)
         val centerX = (view.field("mCenterX") as? Int)?.toFloat() ?: (view.width / 2f)
         val centerY = (view.field("mCenterY") as? Int)?.toFloat() ?: (view.height / 2f)
-        val surface = GlassConfig.surface(PrefKeys.LOCKSCREEN_SHORTCUTS)
+        val surface = GlassConfig.surface(PrefKeys.FOOTER)
         val drawn = radius >= MIN_RADIUS_PX && ComposeLiquidGlass.drawView(
             view,
             canvas,
@@ -157,7 +157,7 @@ object LockscreenShortcutGlass {
             Color.TRANSPARENT,
             surface.style
         )
-        val colour = if (drawn) scaledAlpha(state.stock, GlassConfig.lockscreenShortcutTint) else state.stock
+        val colour = if (drawn) scaledAlpha(state.stock, GlassConfig.footerTint) else state.stock
         if (colour != current) view.setField(CIRCLE_COLOR, colour)
         state.applied = colour
     }

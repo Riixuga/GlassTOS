@@ -483,3 +483,26 @@ shortcut tint, then the icon. While there is no backdrop frame yet the stock col
   `getSmoothRoundWidgetLayout()` is the backmost panel and every other SmoothRoundWidgetLayout is a card.
 - Opened folder: `installFolderPanel` compared the class name with `Folder`, but XOS opens `TrFolder` (subclass of Folder
   through `TrFolderStub`), so it never matched. It now checks `isInstance(Folder)`.
+
+## Round 4: rim, widgets, folder panel, lockscreen media, shortcuts, dialog
+
+- Rim: the glass shader draws the rim, glare and shade itself (the iOS-look tuning in LiquidGlassShader). Folders, pills
+  and widgets still ran the old GlassSheet edge pass over their content and scaled `rimWidth` with `rimScale`, so they
+  had two rims and a different width than the tiles and the dock. `LauncherShapes.EDGE_PASS = false` turns the pass off
+  (folder edge, pill edge, widget edge) and all three use the surface style untouched.
+- Widgets: the rendered root of a widget (`clRoot` of the square clock sets `setBackgroundResource(bgImageResId)`, other
+  widgets a colour) keeps its fill but is made translucent (`Drawable.alpha` = Widget tint), because that fill is the
+  stock black (dark) / white (light). Solid fills deeper in the tree are still removed. Full-cover solid ImageViews are
+  dimmed through `imageAlpha`. The glass wash is dropped while a stock fill is kept as the wash. The first 8 widget view
+  trees are logged (`LauncherWidgets: widget view tree of ...`).
+- Opened folder: `Folder.dispatchDraw` (TrFolder calls it through super) draws a glass panel behind the icon grid:
+  the transformed bounds of `mContent` + 14 dp, radius 32 dp, FOLDER surface, so it grows and fades with the open
+  animation. The old view-underlay attach stays for a plain `Folder` only.
+- Lockscreen media: `DozeTracker.statusBarState` (StatusBarStateControllerImpl.setState). `MediaGlass.mediaSurfaceKey`
+  returns LOCKSCREEN_MEDIA while the state is KEYGUARD, for the view-based and the compose media draw.
+- Lockscreen flashlight / camera (`TrLaunchableImageView`) now follow the Footer buttons page (FOOTER surface, footer
+  toggle, footer tint) instead of the lockscreen shortcuts toggle.
+- Dialog: DEFAULT_DIALOG_TINT 60 -> 30 (the dialog panel was a tint of 60 plus the 20 dim, nearly black, next to a tile
+  glass at 30, so it looked like a new dim after the open animation). `ShadeBackdrop` drops PanelBlurView.blur
+  requests while a dialog is up (and for 0.8 s after), so XOS neither takes a new, darker screenshot nor falls back to
+  the wallpaper blur when the dialog closes.
