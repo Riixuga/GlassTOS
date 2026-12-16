@@ -50,6 +50,7 @@ object ComposeLiquidGlass : BackdropClient {
     private const val AMBIENT_REFRESH_RATE = 30f
     private const val FREEZE_INTERVAL_MS = 350L
     private const val PREWARM_MS = 450L
+    private const val FRESH_FRAME_MS = 450L
 
     private val surfaces = WeakHashMap<Any, GlassSurface>()
     private val views = WeakHashMap<View, Long>()
@@ -755,7 +756,11 @@ object ComposeLiquidGlass : BackdropClient {
             windowIndex(root) > windowIndex(previous)
         ) {
             HookEnv.log("ComposeLiquidGlass: backdrop root moved up, frame of the window below frozen")
-            (previousFrames[previous] ?: frames[previous])?.let { frames[previous] = frozen(it) }
+            // The launcher gate keeps an older frame to roll back to. SystemUI has no gate, and there the older frame
+            // (up to FREEZE_INTERVAL_MS behind) brought the backdrop of the previous moment back for a few frames when
+            // a dialog appeared, so SystemUI freezes the current frame.
+            val source = if (excludeOwnWindows) previousFrames[previous] ?: frames[previous] else frames[previous]
+            source?.let { frames[previous] = frozen(it) }
         }
         topRoot = root?.let { WeakReference(it) }
         val key = root?.takeUnless { heldRoots.containsKey(it) || settling(it, frame) }
@@ -794,7 +799,7 @@ object ComposeLiquidGlass : BackdropClient {
                     // which already lags by a few frames, so anything within that window is still wallpaper.
                     val freezeNow = SystemClock.uptimeMillis()
                     val lastFreeze = previousFrameFrozenAt[key] ?: 0L
-                    if (previousFrames[key] == null || freezeNow - lastFreeze >= FREEZE_INTERVAL_MS) {
+                    if (excludeOwnWindows && (previousFrames[key] == null || freezeNow - lastFreeze >= FREEZE_INTERVAL_MS)) {
                         previousFrames[key] = (previousFrames[key] ?: frames[key])?.let { frozen(it) }
                         previousFrameFrozenAt[key] = freezeNow
                     }
@@ -934,6 +939,17 @@ object ComposeLiquidGlass : BackdropClient {
         // glass; a reset in the middle of that would throw the held frames away.
         if (holders.isNotEmpty()) return
         lastBackdropReset = now
+        // The capture loop keeps running while the quick tiles are kept alive, so the frame it has is usually the
+        // screen as it is now and the shade is only opening over it. Throwing that away left the glass without any
+        // backdrop (flat fallback) for the first second or two after the shade opened. Only a frame that is clearly
+        // old (the capture was idle or stopped) is dropped; a fresh one stays and the capture is only woken.
+        val current = frame
+        if (current != null && now - current.capturedAt <= FRESH_FRAME_MS) {
+            prewarm()
+            BackdropCapture.wake()
+            BackdropCapture.captureNow()
+            return
+        }
         minFrameAt = now
         frame = null
         frames.clear()

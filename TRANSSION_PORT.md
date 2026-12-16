@@ -506,3 +506,15 @@ shortcut tint, then the icon. While there is no backdrop frame yet the stock col
   glass at 30, so it looked like a new dim after the open animation). `ShadeBackdrop` drops PanelBlurView.blur
   requests while a dialog is up (and for 0.8 s after), so XOS neither takes a new, darker screenshot nor falls back to
   the wallpaper blur when the dialog closes.
+
+## Round 5 (on top of 8b290ad): freeze and reset in SystemUI
+
+- The root-transition freeze (`frames[previous] = frozen(previousFrames[previous] ...)`) and the `previousFrames`
+  maintenance in the Accept branch are launcher gate machinery. In SystemUI they replaced the shade's frame by one up to
+  350 ms older at the moment a dialog appeared (the old background reappearing for a few frames). They only use the older
+  frame with `excludeOwnWindows` now; SystemUI freezes the current frame.
+- `resetBackdrop` keeps a frame that is at most 450 ms old (the capture loop is running because the tiles are kept
+  alive, so it is the screen as it is) and only prewarms / wakes the capture. It used to throw it away, which left the glass
+  without a backdrop for the first second or two after the shade opened. An older frame is still dropped, then
+  `prewarm()` requests the new picture as before.
+- The dialog backdrop without the shade window is the `overShade` handling of 8b290ad; it is not duplicated here.
