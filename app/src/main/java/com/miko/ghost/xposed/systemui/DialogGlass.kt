@@ -35,6 +35,8 @@ object DialogGlass {
     private val views = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val watchedRoots = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val sliders = WeakHashMap<View, DialogSliderState>()
+    // Dialog roots opened from the shade (quick tiles dialogs). Their glass follows the Tiles page.
+    private val tileDialogs = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val loggedClasses = Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
     fun install(): Int {
@@ -47,7 +49,9 @@ object DialogGlass {
                 // A dialog over the dimmed shade must not get the shade (and its scrim) as its glass backdrop: that made
                 // the dialog as dark as the shade background. The flag is set again on every start because the same
                 // dialog instance can later be shown over something else.
-                ComposeLiquidGlass.setOverShade(root, GlassConfig.dialogsActive && ShadeGlass.isDimmingShade())
+                val overShade = GlassConfig.dialogsActive && ShadeGlass.isDimmingShade()
+                ComposeLiquidGlass.setOverShade(root, overShade)
+                if (overShade) tileDialogs.add(root) else tileDialogs.remove(root)
                 logWindow(dialog)
                 watch(root)
                 wrapTree(root, root)
@@ -131,6 +135,12 @@ object DialogGlass {
         return false
     }
 
+    // Blur, refraction, reflection, rim, shadow and dim of a quick tiles dialog come from the Tiles page, like the tile
+    // it grew out of. Any other dialog keeps the Dialogs page. Resolved on every draw, so it follows the page live.
+    private fun surfaceKeyOf(root: View): String = if (root in tileDialogs) PrefKeys.TILES else PrefKeys.DIALOGS
+
+    private fun panelTint(root: View): Float = if (root in tileDialogs) GlassConfig.tileTint else GlassConfig.dialogTint
+
     private fun wrapTree(view: View, root: View) {
         trackSlider(view)
         val taken = ButtonGlass.owns(view)
@@ -144,6 +154,7 @@ object DialogGlass {
             val group = view is ViewGroup
             if (!panel && group && !AccentColors.isAccent(view) && coversAncestor(view, root)) {
                 ViewGlassUnderlay.attach(view, PrefKeys.DIALOGS, { GlassConfig.dialogsActive }, { 0f }, glass = false)
+                ViewGlassUnderlay.setSurfaceKeyOf(view) { surfaceKeyOf(root) }
                 return@run
             }
             ViewGlassUnderlay.attach(
@@ -152,14 +163,15 @@ object DialogGlass {
                 { GlassConfig.dialogsActive },
                 {
                     when {
-                        panel -> GlassConfig.dialogTint
+                        panel -> panelTint(root)
                         AccentColors.isAccent(view) -> if (group) GlassConfig.dialogActiveTint else GlassConfig.dialogAccentTint
-                        group -> GlassConfig.dialogTint
+                        group -> panelTint(root)
                         else -> GlassConfig.dialogButtonTint
                     }
                 },
                 rimOnTop = !panel
             )
+            ViewGlassUnderlay.setSurfaceKeyOf(view) { surfaceKeyOf(root) }
         }
         if (view is ViewGroup) {
             for (index in 0 until view.childCount) wrapTree(view.getChildAt(index), root)
