@@ -531,3 +531,16 @@ shortcut tint, then the icon. While there is no backdrop frame yet the stock col
   window left out of the backdrop), even before `ShadeGlass.isDimmingShade()` reports the scrim dim.
 - Not compiled or run on a device here. Check the log for `DialogGlass: ... overShade=true` and that the dialog card
   is as bright as the tile it came from.
+
+## Tile dialog backdrop never takes the shade window
+
+- `ComposeLiquidGlass.excludeLayers` kept a glass-bearing window below the chosen root in the capture (`glassBelow`).
+  In SystemUI that kept the notification shade window, with its scrim and stock blur, in the backdrop of a tile dialog,
+  so the dialog glass was as dark as the shade background. The shade window was only left out when `overShade` was set
+  for the chosen root, which missed the frames where the chosen root was not the dialog yet or the flag was not set.
+  The shade window (`WindowLayers.NOTIFICATION_SHADE_LAYER`) is now left out for every chosen root: the shade glass
+  samples what is behind it, and a window above the shade (a tile dialog, the volume panel) samples the same picture.
+- `DialogGlass` treats every `AnchorDialog` subclass as a tile dialog even when the Dialogs page is off, because its
+  card glass is drawn by `TranssionGlassOverlay` from the Tiles page. `overShade` is still set for the log.
+- Not compiled or run on a device here. Check the log for `ComposeLiquidGlass: dialog backdrop without the shade
+  window = true` and that the tile dialog glass matches the tile it came from.

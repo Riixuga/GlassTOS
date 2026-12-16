@@ -52,8 +52,10 @@ object DialogGlass {
                 // the dialog as dark as the shade background. The flag is set again on every start because the same
                 // dialog instance can later be shown over something else.
                 // AnchorDialog is the XOS dialog a quick tile grows into (media output, Wi-Fi, mobile data). It is
-                // always a tile dialog, even if the shade scrim has not reported its dim yet.
-                val overShade = GlassConfig.dialogsActive && (ShadeGlass.isDimmingShade() || isAnchorDialog(dialog))
+                // always a tile dialog, even if the shade scrim has not reported its dim yet or the Dialogs page
+                // is off: its card glass is drawn by TranssionGlassOverlay from the Tiles page.
+                val tileDialog = isAnchorDialog(dialog)
+                val overShade = tileDialog || (GlassConfig.dialogsActive && ShadeGlass.isDimmingShade())
                 ComposeLiquidGlass.setOverShade(root, overShade)
                 if (overShade) tileDialogs.add(root) else tileDialogs.remove(root)
                 logWindow(dialog)

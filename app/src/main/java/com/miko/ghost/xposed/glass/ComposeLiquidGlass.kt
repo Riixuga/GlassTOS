@@ -732,7 +732,13 @@ object ComposeLiquidGlass : BackdropClient {
             val chosenIndex = excluded.indexOfFirst { it.root.get() === chosen }
             excluded.forEachIndexed { index, window ->
                 val root = window.root.get()
-                val leftOut = overShade && window.layer == WindowLayers.NOTIFICATION_SHADE_LAYER
+                // The shade window carries the scrim and the stock blur. It is never part of a backdrop: the shade
+                // glass samples what is behind it, and a window above the shade (a tile dialog, the volume panel)
+                // must sample the same picture. Keeping it in (glassBelow) handed the tile dialog glass a picture
+                // already as dark as the shade background, so the dialog blended into the shade. Left out for
+                // every chosen root, not only when overShade was set for it.
+                val shade = window.layer == WindowLayers.NOTIFICATION_SHADE_LAYER
+                val leftOut = shade && (overShade || index != chosenIndex)
                 val glassBelow = !window.own && !leftOut && chosenIndex >= 0 && index < chosenIndex && root != null &&
                     roots.any { it === root }
                 if (!window.surface.isValid) excludedAt = 0L
