@@ -49,12 +49,20 @@ object TransitionGlass {
 
     fun install(): Int = installCompose() + installGhost() + installWindowBackground()
 
+    // A tile that grows into a dialog is drawn by this class while it moves, and by QsTileGlass before and after. When
+    // the expansion starts in the shade, the moving glass uses the tile glass (Tiles style and tint) instead of the
+    // Transitions page, so the tile, the expanding card and the dialog (DialogGlass follows the tiles in the same
+    // case) are one glass and nothing changes in blur, rim, shadow, dim or tint along the way.
+    private fun surfaceKey(): String = if (ShadeGlass.isDimmingShade()) PrefKeys.TILES else PrefKeys.TRANSITIONS
+
+    private fun tint(): Float = if (ShadeGlass.isDimmingShade()) GlassConfig.tileTint else GlassConfig.transitionTint
+
     private fun installWindowBackground(): Int = HookEnv.findClass(TRANSITION_ANIMATOR).hookAllAfter(WINDOW_BACKGROUND) { chain, _ ->
         if (!GlassConfig.transitionsActive) return@hookAllAfter
         val layer = chain.args.getOrNull(0) as? Drawable ?: return@hookAllAfter
         val stock = layer.alpha
         if (appliedAlpha[layer] == stock) return@hookAllAfter
-        val alpha = (stock * GlassConfig.transitionTint).roundToInt().coerceIn(0, OPAQUE)
+        val alpha = (stock * tint()).roundToInt().coerceIn(0, OPAQUE)
         appliedAlpha[layer] = alpha
         layer.alpha = alpha
     }
@@ -79,7 +87,7 @@ object TransitionGlass {
             return@hookAll chain.proceed()
         }
         Guard.run("TransitionGlass.ghost", Unit) { drawGhostGlass(drawable, canvas, alpha) }
-        drawable.setField(CURRENT_ALPHA, (alpha * GlassConfig.transitionTint).roundToInt().coerceIn(0, OPAQUE))
+        drawable.setField(CURRENT_ALPHA, (alpha * tint()).roundToInt().coerceIn(0, OPAQUE))
         try {
             chain.proceed()
         } finally {
@@ -104,7 +112,7 @@ object TransitionGlass {
         val width = ghostBounds.width().toFloat()
         val height = ghostBounds.height().toFloat()
         val radii = ghostRadii(drawable, shape, minOf(width, height) / 2f)
-        val surface = GlassConfig.surface(PrefKeys.TRANSITIONS)
+        val surface = GlassConfig.surface(surfaceKey())
         ComposeLiquidGlass.drawView(
             view,
             canvas,
@@ -139,7 +147,7 @@ object TransitionGlass {
         val top = state.field(TOP_RADIUS) as? Float ?: 0f
         val bottom = state.field(BOTTOM_RADIUS) as? Float ?: 0f
         val radii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
-        val surface = GlassConfig.surface(PrefKeys.TRANSITIONS)
+        val surface = GlassConfig.surface(surfaceKey())
         val node = drawScope.field(DRAW_NODE)
         val location = if (node?.javaClass?.name == OVERLAY_NODE) node.field(VIEW_LOCATION) as? IntArray else null
         if (location == null) {
@@ -164,7 +172,7 @@ object TransitionGlass {
 
     private fun tinted(color: Long): Long {
         val argb = ComposeToolkit.toArgb(color) ?: return color
-        val alpha = (Color.alpha(argb) * GlassConfig.transitionTint).roundToInt().coerceIn(0, OPAQUE)
+        val alpha = (Color.alpha(argb) * tint()).roundToInt().coerceIn(0, OPAQUE)
         return ComposeToolkit.colorOf(ColorUtils.setAlphaComponent(argb, alpha))
     }
 }
