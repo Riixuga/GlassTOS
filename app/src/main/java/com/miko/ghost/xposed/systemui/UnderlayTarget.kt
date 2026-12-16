@@ -41,6 +41,9 @@ internal class UnderlayTarget(
     var backdrop: ((View) -> Drawable?)? = null
     var rimExtend: ((View) -> Int)? = null
     var glassFade: (() -> Float)? = null
+    // Fixed glass tint colour (e.g. the white tile tint). When set, the stock background is hidden instead of being
+    // drawn over the glass, so a dark stock fill cannot darken the glass.
+    var tintColor: (() -> Int)? = null
 
     companion object {
         const val OPAQUE = 255

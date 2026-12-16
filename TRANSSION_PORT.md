@@ -518,3 +518,16 @@ shortcut tint, then the icon. While there is no backdrop frame yet the stock col
   without a backdrop for the first second or two after the shade opened. An older frame is still dropped, then
   `prewarm()` requests the new picture as before.
 - The dialog backdrop without the shade window is the `overShade` handling of 8b290ad; it is not duplicated here.
+
+## Tile dialog glass matches the tiles
+
+- A tile dialog (XOS `AnchorDialog`: media output, Wi-Fi, mobile data) drew its card through `ViewGlassUnderlay`,
+  which passed a transparent tint to the shader and drew the dialog's dark stock background at 30% over the glass.
+  The result was about 56% of the wallpaper brightness, almost the same as the shade background (60%), so the dialog
+  blended into the shade. `ViewGlassUnderlay.attach` now takes `tintColor`: the glass shader gets that colour as its
+  whole tint and the stock background is set to alpha 0 instead of being drawn over the glass. `DialogGlass` passes
+  the white tile tint (`tileTint`, like `TranssionGlassOverlay.tintFor`) for the card, `AnchorBackgroundView` and the
+  dialog groups of a tile dialog. `AnchorDialog` subclasses are always treated as tile dialogs (TILES surface, shade
+  window left out of the backdrop), even before `ShadeGlass.isDimmingShade()` reports the scrim dim.
+- Not compiled or run on a device here. Check the log for `DialogGlass: ... overShade=true` and that the dialog card
+  is as bright as the tile it came from.

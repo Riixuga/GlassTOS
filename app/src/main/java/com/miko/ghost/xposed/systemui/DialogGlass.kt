@@ -24,6 +24,8 @@ object DialogGlass {
 
     private const val SYSTEM_UI_DIALOG = "${SystemUiModule.PACKAGE}.statusbar.phone.SystemUIDialog"
     private const val POWER_MENU_PACKAGE = "${SystemUiModule.PACKAGE}.globalactions."
+    private const val ANCHOR_DIALOG = "com.transsion.systemui.common.animator.AnchorDialog"
+    private const val ANCHOR_BACKGROUND_VIEW = "com.transsion.systemui.common.animator.AnchorBackgroundView"
     private const val PANEL_LAYER = 0.97f
     private const val OPAQUE = 255
     private const val BASE_SLIDER = "com.google.android.material.slider.BaseSlider"
@@ -49,7 +51,9 @@ object DialogGlass {
                 // A dialog over the dimmed shade must not get the shade (and its scrim) as its glass backdrop: that made
                 // the dialog as dark as the shade background. The flag is set again on every start because the same
                 // dialog instance can later be shown over something else.
-                val overShade = GlassConfig.dialogsActive && ShadeGlass.isDimmingShade()
+                // AnchorDialog is the XOS dialog a quick tile grows into (media output, Wi-Fi, mobile data). It is
+                // always a tile dialog, even if the shade scrim has not reported its dim yet.
+                val overShade = GlassConfig.dialogsActive && (ShadeGlass.isDimmingShade() || isAnchorDialog(dialog))
                 ComposeLiquidGlass.setOverShade(root, overShade)
                 if (overShade) tileDialogs.add(root) else tileDialogs.remove(root)
                 logWindow(dialog)
@@ -141,6 +145,24 @@ object DialogGlass {
 
     private fun panelTint(root: View): Float = if (root in tileDialogs) GlassConfig.tileTint else GlassConfig.dialogTint
 
+    // The white tint the tiles use (TranssionGlassOverlay.tintFor). A tile dialog card takes the same tint in the glass
+    // shader instead of scaling its dark stock background, which made the dialog as dark as the shade background.
+    private fun tileGlassTint(): Int {
+        val alpha = (GlassConfig.tileTint * OPAQUE).toInt().coerceIn(0, OPAQUE)
+        return Color.argb(alpha, OPAQUE, OPAQUE, OPAQUE)
+    }
+
+    private fun isDialogCard(view: View): Boolean = view.javaClass.name == ANCHOR_BACKGROUND_VIEW
+
+    private fun isAnchorDialog(dialog: Dialog): Boolean {
+        var type: Class<*>? = dialog.javaClass
+        while (type != null && type != Dialog::class.java) {
+            if (type.name == ANCHOR_DIALOG) return true
+            type = type.superclass
+        }
+        return false
+    }
+
     private fun wrapTree(view: View, root: View) {
         trackSlider(view)
         val taken = ButtonGlass.owns(view)
@@ -152,24 +174,28 @@ object DialogGlass {
             views.add(view)
             val panel = view === root
             val group = view is ViewGroup
-            if (!panel && group && !AccentColors.isAccent(view) && coversAncestor(view, root)) {
+            val card = panel || isDialogCard(view)
+            val accent = !card && AccentColors.isAccent(view)
+            if (!panel && group && !accent && coversAncestor(view, root)) {
                 ViewGlassUnderlay.attach(view, PrefKeys.DIALOGS, { GlassConfig.dialogsActive }, { 0f }, glass = false)
                 ViewGlassUnderlay.setSurfaceKeyOf(view) { surfaceKeyOf(root) }
                 return@run
             }
+            val tileTint = if (root in tileDialogs && (card || (group && !accent))) ({ tileGlassTint() }) else null
             ViewGlassUnderlay.attach(
                 view,
                 PrefKeys.DIALOGS,
                 { GlassConfig.dialogsActive },
                 {
                     when {
-                        panel -> panelTint(root)
-                        AccentColors.isAccent(view) -> if (group) GlassConfig.dialogActiveTint else GlassConfig.dialogAccentTint
+                        card -> panelTint(root)
+                        accent -> if (group) GlassConfig.dialogActiveTint else GlassConfig.dialogAccentTint
                         group -> panelTint(root)
                         else -> GlassConfig.dialogButtonTint
                     }
                 },
-                rimOnTop = !panel
+                rimOnTop = !panel,
+                tintColor = tileTint
             )
             ViewGlassUnderlay.setSurfaceKeyOf(view) { surfaceKeyOf(root) }
         }

@@ -217,7 +217,8 @@ object ViewGlassUnderlay {
         sheenOnTop: Boolean = false,
         backdrop: ((View) -> Drawable?)? = null,
         rimExtend: ((View) -> Int)? = null,
-        glassFade: (() -> Float)? = null
+        glassFade: (() -> Float)? = null,
+        tintColor: (() -> Int)? = null
     ) {
         val existing = targets[view]
         if (existing == null) {
@@ -230,6 +231,7 @@ object ViewGlassUnderlay {
                     it.backdrop = backdrop
                     it.rimExtend = rimExtend
                     it.glassFade = glassFade
+                    it.tintColor = tintColor
                 }
         } else {
             existing.tintInGlass = tintInGlass
@@ -243,6 +245,7 @@ object ViewGlassUnderlay {
             existing.backdrop = backdrop
             existing.rimExtend = rimExtend
             existing.glassFade = glassFade
+            existing.tintColor = tintColor
         }
         view.invalidate()
     }
@@ -295,14 +298,20 @@ object ViewGlassUnderlay {
         val current = background.alpha
         if (current != target.appliedAlpha) target.stockAlpha = current
         val tint = target.tint()
-        val alpha = if (target.tintInGlass) 0 else (target.stockAlpha * tint).roundToInt().coerceIn(0, UnderlayTarget.OPAQUE)
+        val fixedTint = target.tintColor
+        val alpha = if (target.tintInGlass || fixedTint != null) 0 else (target.stockAlpha * tint).roundToInt().coerceIn(0, UnderlayTarget.OPAQUE)
         if (current != alpha) background.alpha = alpha
         target.appliedAlpha = alpha
         if (target.stockAlpha <= 0 || !target.glassEnabled) return false
         val fade = target.glassFade?.invoke()?.coerceIn(0f, 1f) ?: 1f
         if (fade <= 0f) return false
-        target.dim = if (target.tintInGlass) tinted(background, tint) else Color.TRANSPARENT
-        target.glassDim = ColorBlend.over(target.dim, baseDim(view, target))
+        target.dim = when {
+            fixedTint != null -> fixedTint.invoke()
+            target.tintInGlass -> tinted(background, tint)
+            else -> Color.TRANSPARENT
+        }
+        // A fixed tint is the whole glass tint (the tile tint), so it is not stacked on the parent tint.
+        target.glassDim = if (fixedTint != null) target.dim else ColorBlend.over(target.dim, baseDim(view, target))
 
         val glass = target.glass?.takeIf { target.glassSource === background } ?: ViewGlassDrawable(view, background) {
             val surface = GlassConfig.surface(target.surfaceKeyOf?.invoke(view) ?: target.surfaceKey)
@@ -360,7 +369,7 @@ object ViewGlassUnderlay {
     private fun effectiveTint(baseView: View): Int {
         val base = targets[baseView] ?: return Color.TRANSPARENT
         if (!base.active() || !base.glassEnabled) return Color.TRANSPARENT
-        if (base.tintInGlass) return base.dim
+        if (base.tintInGlass || base.tintColor != null) return base.dim
         val stock = if (base.stockAlpha > 0) base.stockAlpha / UnderlayTarget.OPAQUE.toFloat() else 1f
         return tinted(baseView.background, stock * base.tint())
     }
