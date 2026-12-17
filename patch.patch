@@ -1,0 +1,453 @@
+diff -ruN a/app/src/main/java/com/miko/ghost/data/mapper/GlassPrefMapper.kt b/app/src/main/java/com/miko/ghost/data/mapper/GlassPrefMapper.kt
+--- a/app/src/main/java/com/miko/ghost/data/mapper/GlassPrefMapper.kt	2026-12-17 10:21:43.751482954 +0000
++++ b/app/src/main/java/com/miko/ghost/data/mapper/GlassPrefMapper.kt	2026-12-17 10:23:01.412242950 +0000
+@@ -53,12 +53,14 @@
+         GlassToggle.LAUNCHER_APP_LIBRARY -> PrefKeys.LAUNCHER_APP_LIBRARY
+         GlassToggle.DYNAMIC_ISLAND -> PrefKeys.DYNAMIC_ISLAND
+         GlassToggle.ISLAND_LANDSCAPE -> PrefKeys.ISLAND_LANDSCAPE
++        GlassToggle.IOS_TILES -> PrefKeys.IOS_TILES
+     }
+ 
+     fun default(toggle: GlassToggle): Boolean = when (toggle) {
+         GlassToggle.ENABLED -> PrefKeys.DEFAULT_ENABLED
+         GlassToggle.WALLPAPER_DIM -> true
+         GlassToggle.DYNAMIC_ISLAND, GlassToggle.ISLAND_LANDSCAPE -> PrefKeys.DEFAULT_ISLAND
++        GlassToggle.IOS_TILES -> PrefKeys.DEFAULT_IOS_TILES
+         GlassToggle.LOCKSCREEN_NOTIFICATIONS, GlassToggle.LOCKSCREEN_PILL, GlassToggle.LOCKSCREEN_SHORTCUTS, GlassToggle.LOCKSCREEN_CLOCK, GlassToggle.FINGERPRINT, GlassToggle.BOUNCER -> PrefKeys.DEFAULT_LOCKSCREEN
+         else -> PrefKeys.DEFAULT_MODULE
+     }
+diff -ruN a/app/src/main/java/com/miko/ghost/data/source/PrefKeys.kt b/app/src/main/java/com/miko/ghost/data/source/PrefKeys.kt
+--- a/app/src/main/java/com/miko/ghost/data/source/PrefKeys.kt	2026-12-17 10:21:43.752325543 +0000
++++ b/app/src/main/java/com/miko/ghost/data/source/PrefKeys.kt	2026-12-17 10:23:01.412423113 +0000
+@@ -133,6 +133,7 @@
+     const val DYNAMIC_ISLAND = "dynamic_island"
+     const val ISLAND_LANDSCAPE = "island_landscape"
+     const val ISLAND_OFFSET = "island_offset"
++    const val IOS_TILES = "ios_tiles"
+     const val HOOK_REPORT = "hook_report"
+ 
+     val STYLE_SURFACES = listOf(
+@@ -269,4 +270,7 @@
+ 
+     /** Tenths of a dp. 47 is the 4.7 dp downward shift the reference mod APK hard-codes. */
+     const val DEFAULT_ISLAND_OFFSET = 47f
++
++    /** The iOS tile layout only moves tiles around, so it stays off until it is switched on. */
++    const val DEFAULT_IOS_TILES = false
+ }
+diff -ruN a/app/src/main/java/com/miko/ghost/domain/model/GlassToggle.kt b/app/src/main/java/com/miko/ghost/domain/model/GlassToggle.kt
+--- a/app/src/main/java/com/miko/ghost/domain/model/GlassToggle.kt	2026-12-17 10:21:43.753206055 +0000
++++ b/app/src/main/java/com/miko/ghost/domain/model/GlassToggle.kt	2026-12-17 10:23:01.412723289 +0000
+@@ -44,5 +44,6 @@
+     LAUNCHER_WIDGETS,
+     LAUNCHER_APP_LIBRARY,
+     DYNAMIC_ISLAND,
+-    ISLAND_LANDSCAPE
++    ISLAND_LANDSCAPE,
++    IOS_TILES
+ }
+diff -ruN a/app/src/main/java/com/miko/ghost/ui/settings/GlassPage.kt b/app/src/main/java/com/miko/ghost/ui/settings/GlassPage.kt
+--- a/app/src/main/java/com/miko/ghost/ui/settings/GlassPage.kt	2026-12-17 10:21:43.755675480 +0000
++++ b/app/src/main/java/com/miko/ghost/ui/settings/GlassPage.kt	2026-12-17 10:23:01.414161012 +0000
+@@ -18,7 +18,8 @@
+     val styleParams: List<StyleParam> = StyleParam.entries,
+     val options: List<GlassToggle> = emptyList(),
+     val motion: List<GlassLevel> = emptyList(),
+-    val position: List<GlassLevel> = emptyList()
++    val position: List<GlassLevel> = emptyList(),
++    val preview: Boolean = false
+ ) {
+ 
+     STYLE(R.string.page_style, R.string.page_style_title, R.string.page_style_summary, null, null, true, listOf(GlassLevel.QUICK_TILES_DIM, GlassLevel.LAUNCHER_DIM)),
+@@ -361,6 +362,16 @@
+         true,
+         listOf(GlassLevel.LAUNCHER_APP_LIBRARY_TINT)
+     ),
++    IOS_TILES(
++        R.string.mod_ios_tiles,
++        R.string.page_ios_tiles_title,
++        R.string.mod_ios_tiles_summary,
++        GlassToggle.IOS_TILES,
++        null,
++        false,
++        emptyList(),
++        preview = true
++    ),
+     DYNAMIC_ISLAND(
+         R.string.mod_dynamic_island,
+         R.string.page_dynamic_island_title,
+@@ -374,5 +385,5 @@
+     );
+ 
+     val hasSettings: Boolean
+-        get() = hasStyle || levels.isNotEmpty() || options.isNotEmpty() || motion.isNotEmpty() || position.isNotEmpty()
++        get() = hasStyle || levels.isNotEmpty() || options.isNotEmpty() || motion.isNotEmpty() || position.isNotEmpty() || preview
+ }
+diff -ruN a/app/src/main/java/com/miko/ghost/ui/settings/GlassPageScreen.kt b/app/src/main/java/com/miko/ghost/ui/settings/GlassPageScreen.kt
+--- a/app/src/main/java/com/miko/ghost/ui/settings/GlassPageScreen.kt	2026-12-17 10:21:43.755690138 +0000
++++ b/app/src/main/java/com/miko/ghost/ui/settings/GlassPageScreen.kt	2026-12-17 10:23:01.414179455 +0000
+@@ -76,6 +76,10 @@
+             {
+                 IslandPreview(offsetDeciDp = levelValue(GlassLevel.ISLAND_OFFSET), modifier = dimmed)
+             }
++        } else if (page == GlassPage.IOS_TILES && state.loaded) {
++            {
++                IosTilesPreview(enabled = settings.isOn(GlassToggle.IOS_TILES), modifier = dimmed)
++            }
+         } else if (page == GlassPage.LOCKSCREEN_CLOCK && state.loaded) {
+             {
+                 ClockPreview(
+diff -ruN a/app/src/main/java/com/miko/ghost/ui/settings/IosTilesPreview.kt b/app/src/main/java/com/miko/ghost/ui/settings/IosTilesPreview.kt
+--- a/app/src/main/java/com/miko/ghost/ui/settings/IosTilesPreview.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/miko/ghost/ui/settings/IosTilesPreview.kt	2026-12-17 10:23:01.414616701 +0000
+@@ -0,0 +1,103 @@
++package com.miko.ghost.ui.settings
++
++import androidx.compose.animation.core.animateDpAsState
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.offset
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.unit.dp
++import com.miko.ghost.ui.components.GlassContainer
++import com.miko.ghost.ui.components.GlassScene
++
++/**
++ * Pinned preview of the iOS tiles page: the same blocks the quick settings panel has (the two connectivity pills,
++ * the media card, the two sliders and a few tiles) sliding between the stock arrangement and the iOS one.
++ */
++@Composable
++internal fun IosTilesPreview(enabled: Boolean, modifier: Modifier = Modifier) {
++    GlassContainer(CardShape, modifier.fillMaxWidth(), frosted = true) {
++        Box(
++            Modifier
++                .fillMaxWidth()
++                .height(IosPreviewHeight)
++                .padding(8.dp)
++                .clip(IosPreviewInner)
++        ) {
++            GlassScene(Modifier.fillMaxSize())
++            Box(
++                Modifier
++                    .align(Alignment.Center)
++                    .size(IosGridWidth, IosGridHeight)
++            ) {
++                IosBlocks.forEach { block -> IosPreviewBlock(block, enabled) }
++            }
++        }
++    }
++}
++
++@Composable
++private fun IosPreviewBlock(block: IosBlock, enabled: Boolean) {
++    val col = if (enabled) block.iosCol else block.oriCol
++    val row = if (enabled) block.iosRow else block.oriRow
++    val x by animateDpAsState(IosPitch * col, tween(IOS_MOVE_MS), label = "iosTileX")
++    val y by animateDpAsState(IosPitch * row, tween(IOS_MOVE_MS), label = "iosTileY")
++    Box(
++        Modifier
++            .offset(x = x, y = y)
++            .size(
++                IosCell * block.cols + IosGap * (block.cols - 1),
++                IosCell * block.rows + IosGap * (block.rows - 1)
++            )
++            .background(Color.White.copy(alpha = block.alpha), IosBlockShape)
++    )
++}
++
++private class IosBlock(
++    val oriCol: Int,
++    val oriRow: Int,
++    val iosCol: Int,
++    val iosRow: Int,
++    val cols: Int,
++    val rows: Int,
++    val alpha: Float
++)
++
++private val IosCell = 28.dp
++private val IosGap = 5.dp
++private val IosPitch = IosCell + IosGap
++private val IosGridWidth = IosCell * 4 + IosGap * 3
++private val IosGridHeight = IosCell * 5 + IosGap * 4
++private val IosPreviewHeight = 196.dp
++private val IosPreviewInner = RoundedCornerShape(22.dp)
++private val IosBlockShape = RoundedCornerShape(9.dp)
++private const val IOS_MOVE_MS = 320
++
++private val IosBlocks = listOf(
++    // Wi-Fi and mobile data pills
++    IosBlock(0, 0, 0, 0, 2, 1, 0.34f),
++    IosBlock(2, 0, 0, 1, 2, 1, 0.34f),
++    // Media card and the brightness / volume sliders
++    IosBlock(0, 1, 2, 0, 2, 2, 0.28f),
++    IosBlock(2, 1, 2, 2, 2, 2, 0.28f),
++    // Tiles
++    IosBlock(0, 3, 0, 2, 1, 1, 0.22f),
++    IosBlock(1, 3, 1, 2, 1, 1, 0.22f),
++    IosBlock(2, 3, 0, 3, 1, 1, 0.22f),
++    IosBlock(3, 3, 1, 3, 1, 1, 0.22f),
++    IosBlock(0, 4, 0, 4, 1, 1, 0.22f),
++    IosBlock(1, 4, 1, 4, 1, 1, 0.22f),
++    IosBlock(2, 4, 2, 4, 1, 1, 0.22f),
++    IosBlock(3, 4, 3, 4, 1, 1, 0.22f)
++)
+diff -ruN a/app/src/main/java/com/miko/ghost/ui/settings/ModGroup.kt b/app/src/main/java/com/miko/ghost/ui/settings/ModGroup.kt
+--- a/app/src/main/java/com/miko/ghost/ui/settings/ModGroup.kt	2026-12-17 10:21:43.755800170 +0000
++++ b/app/src/main/java/com/miko/ghost/ui/settings/ModGroup.kt	2026-12-17 10:23:01.414344227 +0000
+@@ -8,7 +8,7 @@
+     QUICK_SETTINGS(
+         R.string.group_quick_settings,
+         R.drawable.ic_section_quick_settings,
+-        listOf(GlassPage.BACKGROUND, GlassPage.TILES, GlassPage.FOOTER, GlassPage.VOLUME)
++        listOf(GlassPage.BACKGROUND, GlassPage.TILES, GlassPage.IOS_TILES, GlassPage.FOOTER, GlassPage.VOLUME)
+     ),
+     NOTIFICATIONS(
+         R.string.group_notifications,
+diff -ruN a/app/src/main/java/com/miko/ghost/xposed/systemui/GlassConfig.kt b/app/src/main/java/com/miko/ghost/xposed/systemui/GlassConfig.kt
+--- a/app/src/main/java/com/miko/ghost/xposed/systemui/GlassConfig.kt	2026-12-17 10:21:43.761362981 +0000
++++ b/app/src/main/java/com/miko/ghost/xposed/systemui/GlassConfig.kt	2026-12-17 10:23:01.416772091 +0000
+@@ -178,6 +178,8 @@
+         private set
+     var islandLandscape = PrefKeys.DEFAULT_ISLAND
+         private set
++    var iosTiles = PrefKeys.DEFAULT_IOS_TILES
++        private set
+ 
+     /** Vertical shift of the island window in dp. Positive moves it down. */
+     var islandOffsetDp = PrefKeys.DEFAULT_ISLAND_OFFSET / 10f
+@@ -320,6 +322,10 @@
+     val islandLandscapeActive: Boolean
+         get() = islandActive && islandLandscape
+ 
++    // Like the island, the tile layout moves views rather than drawing glass, so the power-saver pause does not apply.
++    val iosTilesActive: Boolean
++        get() = masterEnabled && iosTiles
++
+     val buttonsActive: Boolean
+         get() = enabled && buttons
+ 
+@@ -510,6 +516,7 @@
+         unlockRippleSpeed = percent(PrefKeys.UNLOCK_RIPPLE_SPEED, PrefKeys.DEFAULT_UNLOCK_RIPPLE_SPEED)
+         dynamicIsland = ModulePrefs.boolean(PrefKeys.DYNAMIC_ISLAND, PrefKeys.DEFAULT_ISLAND)
+         islandLandscape = ModulePrefs.boolean(PrefKeys.ISLAND_LANDSCAPE, PrefKeys.DEFAULT_ISLAND)
++        iosTiles = ModulePrefs.boolean(PrefKeys.IOS_TILES, PrefKeys.DEFAULT_IOS_TILES)
+         islandOffsetDp = ModulePrefs.float(PrefKeys.ISLAND_OFFSET, PrefKeys.DEFAULT_ISLAND_OFFSET) / 10f
+         sliderTint = percent(PrefKeys.SLIDER_TINT, PrefKeys.DEFAULT_SLIDER_TINT)
+         activeSliderTint = percent(PrefKeys.ACTIVE_SLIDER_TINT, PrefKeys.DEFAULT_ACTIVE_SLIDER_TINT)
+diff -ruN a/app/src/main/java/com/miko/ghost/xposed/systemui/IosTiles.kt b/app/src/main/java/com/miko/ghost/xposed/systemui/IosTiles.kt
+--- a/app/src/main/java/com/miko/ghost/xposed/systemui/IosTiles.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/miko/ghost/xposed/systemui/IosTiles.kt	2026-12-17 10:23:01.417645796 +0000
+@@ -0,0 +1,164 @@
++package com.miko.ghost.xposed.systemui
++
++import android.os.Handler
++import android.os.Looper
++import android.view.View
++import android.view.ViewGroup
++import com.miko.ghost.xposed.hook.Guard
++import com.miko.ghost.xposed.hook.HookEnv
++import com.miko.ghost.xposed.hook.HostApplication
++import com.miko.ghost.xposed.hook.call
++import com.miko.ghost.xposed.hook.field
++import com.miko.ghost.xposed.hook.hookAllAfter
++import java.io.File
++import java.util.WeakHashMap
++
++/**
++ * iOS tiles: the "iOS tiles" page switch (`GlassConfig.iosTilesActive`).
++ *
++ * The XOS control center is not one grid. What the dex of this build shows:
++ *
++ *  - `QSItemAdapterLayout` is the header block. `TrQSPanelHeaderController.onInit()` creates three views for it: a
++ *    `CustomGridLayout` (`mFirstTilesGroup`, the resident tiles, i.e. the Wi-Fi and mobile data pills), the
++ *    `SeekLayout` (brightness + volume sliders as one view) and the `QuickCenterMediaView`.
++ *  - The ordinary tiles live in the panel's own tile layout below it (`TrTileLayout` / `TrSideLabelTileLayout`).
++ *  - `CustomGridLayout` lays children out as a plain left-to-right flow: widths come from
++ *    `getTileMultipleOfColumns()`, every line is as tall as its tallest child.
++ *
++ * The iOS arrangement puts tiles next to the sliders, so it crosses those containers. Where exactly the views sit
++ * (parents, bounds, margins, clipping) is only known at runtime, so this stage walks the live view tree once the
++ * switch is on and writes it to the module log and to `cache/ios_tiles_probe.txt` of SystemUI. The positions are not
++ * moved yet: the placement is written from that tree.
++ */
++object IosTiles {
++
++    private const val HEADER = "com.android.systemui.qs.QSItemAdapterLayout"
++    private const val TAG_DUMP = "IosTiles.dump"
++    private const val TAG_REFRESH = "IosTiles.refresh"
++    private const val DUMP_DELAY_MS = 800L
++    private const val PARENT_LEVELS = 3
++    private const val MAX_DEPTH = 4
++    private const val MAX_NODES = 120
++    private const val LOG_CHUNK = 40
++    private const val FILE_NAME = "ios_tiles_probe.txt"
++
++    private val GRID_FIELDS = listOf(
++        "mOneCellWidth",
++        "mHorizontalSpace",
++        "mOffsetHorizontalSpace",
++        "mVerticalSpace",
++        "mSidePadding",
++        "mColumns",
++        "mMaxColumns",
++        "mCellMarginHorizontal",
++        "mCellMarginVertical"
++    )
++
++    private val mainHandler = Handler(Looper.getMainLooper())
++
++    /** Header blocks seen so far, so a switch change can lay them out (and probe them) again. */
++    private val headers = WeakHashMap<ViewGroup, Boolean>()
++
++    /** Header blocks already probed since the switch was last turned on. */
++    private val probed = WeakHashMap<ViewGroup, Boolean>()
++
++    fun install(): Int {
++        val header = HookEnv.findClass(HEADER) ?: return 0
++        return header.hookAllAfter("onLayout") { chain, _ -> onHeaderLayout(chain.thisObject) }
++    }
++
++    /** Runs when the switch changes: forgets the last probe and lays the header out again so it is probed anew. */
++    fun refresh() {
++        val targets = synchronized(headers) { headers.keys.toList() }
++        if (targets.isEmpty()) return
++        mainHandler.post {
++            targets.forEach { header ->
++                Guard.run(TAG_REFRESH, Unit) {
++                    synchronized(probed) { probed.remove(header) }
++                    header.requestLayout()
++                }
++            }
++        }
++    }
++
++    private fun onHeaderLayout(target: Any?) {
++        val header = target as? ViewGroup ?: return
++        synchronized(headers) { headers[header] = true }
++        if (!GlassConfig.iosTilesActive) return
++        val first = synchronized(probed) { probed.put(header, true) == null }
++        if (!first) return
++        mainHandler.postDelayed({ Guard.run(TAG_DUMP, Unit) { dump(header) } }, DUMP_DELAY_MS)
++    }
++
++    // Probe --------------------------------------------------------------------------------------------------
++
++    private fun dump(header: ViewGroup) {
++        if (!header.isAttachedToWindow) return
++        val parents = StringBuilder("IosTiles probe, header and its parents:")
++        parents.append("\n  header ").append(describe(header))
++        var top: View = header
++        var level = 0
++        var next = header.parent as? View
++        while (next != null && level < PARENT_LEVELS) {
++            parents.append("\n  up").append(level).append(' ').append(describe(next))
++            top = next
++            level++
++            next = next.parent as? View
++        }
++        val lines = ArrayList<String>()
++        walk(top, 0, lines)
++        val text = StringBuilder(parents)
++        HookEnv.log(parents.toString())
++        lines.chunked(LOG_CHUNK).forEach { chunk ->
++            val part = "IosTiles probe, tree below ${top.javaClass.simpleName}:\n" + chunk.joinToString("\n")
++            HookEnv.log(part)
++            text.append("\n\n").append(part)
++        }
++        writeFile(text.toString())
++    }
++
++    private fun walk(view: View, depth: Int, lines: MutableList<String>) {
++        if (lines.size >= MAX_NODES) return
++        lines.add("  ".repeat(depth) + describe(view))
++        if (view !is ViewGroup || depth >= MAX_DEPTH || isLeaf(view)) return
++        for (index in 0 until view.childCount) walk(view.getChildAt(index), depth + 1, lines)
++    }
++
++    /** Tiles, the media card and the sliders are listed but not opened: their insides do not matter for placement. */
++    private fun isLeaf(view: View): Boolean {
++        val name = view.javaClass.simpleName
++        return name == "SeekLayout" || name.endsWith("TileView") || name.endsWith("MediaView") || view.call("getTileSpec") != null
++    }
++
++    private fun describe(view: View): String {
++        val builder = StringBuilder(view.javaClass.name)
++        builder.append(" [").append(view.left).append(',').append(view.top).append(',')
++            .append(view.right).append(',').append(view.bottom).append(']')
++        if (view.visibility != View.VISIBLE) builder.append(" vis=").append(view.visibility)
++        if (view.translationX != 0f || view.translationY != 0f) {
++            builder.append(" tr=").append(view.translationX).append(',').append(view.translationY)
++        }
++        val params = view.layoutParams
++        if (params is ViewGroup.MarginLayoutParams) {
++            builder.append(" m=").append(params.leftMargin).append(',').append(params.topMargin).append(',')
++                .append(params.rightMargin).append(',').append(params.bottomMargin)
++        }
++        (view.call("getTileSpec") as? String)?.let { builder.append(" spec=").append(it) }
++        view.field("mTile")?.let { builder.append(" tile=").append(it.javaClass.simpleName) }
++        (view.call("getTileMultipleOfColumns") as? Int)?.let { builder.append(" cols=").append(it) }
++        (view.call("getTileMultipleOfRows") as? Int)?.let { builder.append(" rows=").append(it) }
++        if (view is ViewGroup) {
++            builder.append(" children=").append(view.childCount)
++            if (!view.clipChildren) builder.append(" noclip")
++            GRID_FIELDS.forEach { name ->
++                (view.field(name) as? Int)?.let { builder.append(' ').append(name).append('=').append(it) }
++            }
++        }
++        return builder.toString()
++    }
++
++    private fun writeFile(text: String) {
++        val dir = HostApplication.get()?.cacheDir ?: return
++        runCatching { File(dir, FILE_NAME).writeText(text) }
++    }
++}
+diff -ruN a/app/src/main/java/com/miko/ghost/xposed/systemui/SystemUiModule.kt b/app/src/main/java/com/miko/ghost/xposed/systemui/SystemUiModule.kt
+--- a/app/src/main/java/com/miko/ghost/xposed/systemui/SystemUiModule.kt	2026-12-17 10:21:43.762878584 +0000
++++ b/app/src/main/java/com/miko/ghost/xposed/systemui/SystemUiModule.kt	2026-12-17 10:23:01.417250881 +0000
+@@ -49,7 +49,8 @@
+         "SliderGlass" to SliderGlass::install,
+         "ButtonGlass" to ButtonGlass::install,
+         "IosLockGlass" to IosLockGlass::install,
+-        "DynamicIsland" to DynamicIsland::install
++        "DynamicIsland" to DynamicIsland::install,
++        "IosTiles" to IosTiles::install
+     )
+ 
+     private val refreshers: List<() -> Unit> = listOf(
+@@ -75,7 +76,8 @@
+         SwitchGlass::refresh,
+         SliderGlass::refresh,
+         ButtonGlass::refresh,
+-        DynamicIsland::refresh
++        DynamicIsland::refresh,
++        IosTiles::refresh
+     )
+ 
+     fun claim(): Boolean = started.compareAndSet(false, true)
+diff -ruN a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+--- a/app/src/main/res/values/strings.xml	2026-12-17 10:21:43.853423320 +0000
++++ b/app/src/main/res/values/strings.xml	2026-12-17 10:23:01.419598055 +0000
+@@ -396,6 +396,9 @@
+     <string name="page_dynamic_island_title">Dynamic Island</string>
+     <string name="option_island_landscape">Show in landscape</string>
+     <string name="option_island_landscape_summary">Experimental. Keep the island on screen when the phone is rotated</string>
++    <string name="mod_ios_tiles">iOS tiles</string>
++    <string name="page_ios_tiles_title">iOS tiles</string>
++    <string name="mod_ios_tiles_summary">Arrange the quick settings tiles like the iOS Control Center. Only the positions change</string>
+     <string name="section_position">Position</string>
+     <string name="level_island_offset">Vertical position</string>
+     <string name="value_dp">%1$.1f dp</string>
