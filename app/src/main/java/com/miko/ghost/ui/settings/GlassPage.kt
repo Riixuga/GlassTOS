@@ -18,7 +18,8 @@ enum class GlassPage(
     val styleParams: List<StyleParam> = StyleParam.entries,
     val options: List<GlassToggle> = emptyList(),
     val motion: List<GlassLevel> = emptyList(),
-    val position: List<GlassLevel> = emptyList()
+    val position: List<GlassLevel> = emptyList(),
+    val preview: Boolean = false
 ) {
 
     STYLE(R.string.page_style, R.string.page_style_title, R.string.page_style_summary, null, null, true, listOf(GlassLevel.QUICK_TILES_DIM, GlassLevel.LAUNCHER_DIM)),
@@ -361,6 +362,16 @@ enum class GlassPage(
         true,
         listOf(GlassLevel.LAUNCHER_APP_LIBRARY_TINT)
     ),
+    IOS_TILES(
+        R.string.mod_ios_tiles,
+        R.string.page_ios_tiles_title,
+        R.string.mod_ios_tiles_summary,
+        GlassToggle.IOS_TILES,
+        null,
+        false,
+        emptyList(),
+        preview = true
+    ),
     DYNAMIC_ISLAND(
         R.string.mod_dynamic_island,
         R.string.page_dynamic_island_title,
@@ -374,5 +385,5 @@ enum class GlassPage(
     );
 
     val hasSettings: Boolean
-        get() = hasStyle || levels.isNotEmpty() || options.isNotEmpty() || motion.isNotEmpty() || position.isNotEmpty()
+        get() = hasStyle || levels.isNotEmpty() || options.isNotEmpty() || motion.isNotEmpty() || position.isNotEmpty() || preview
 }

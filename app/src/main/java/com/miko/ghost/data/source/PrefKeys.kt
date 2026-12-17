@@ -133,6 +133,7 @@ object PrefKeys {
     const val DYNAMIC_ISLAND = "dynamic_island"
     const val ISLAND_LANDSCAPE = "island_landscape"
     const val ISLAND_OFFSET = "island_offset"
+    const val IOS_TILES = "ios_tiles"
     const val HOOK_REPORT = "hook_report"
 
     val STYLE_SURFACES = listOf(
@@ -269,4 +270,7 @@ object PrefKeys {
 
     /** Tenths of a dp. 47 is the 4.7 dp downward shift the reference mod APK hard-codes. */
     const val DEFAULT_ISLAND_OFFSET = 47f
+
+    /** The iOS tile layout only moves tiles around, so it stays off until it is switched on. */
+    const val DEFAULT_IOS_TILES = false
 }

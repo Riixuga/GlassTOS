@@ -49,7 +49,8 @@ object SystemUiModule {
         "SliderGlass" to SliderGlass::install,
         "ButtonGlass" to ButtonGlass::install,
         "IosLockGlass" to IosLockGlass::install,
-        "DynamicIsland" to DynamicIsland::install
+        "DynamicIsland" to DynamicIsland::install,
+        "IosTiles" to IosTiles::install
     )
 
     private val refreshers: List<() -> Unit> = listOf(
@@ -75,7 +76,8 @@ object SystemUiModule {
         SwitchGlass::refresh,
         SliderGlass::refresh,
         ButtonGlass::refresh,
-        DynamicIsland::refresh
+        DynamicIsland::refresh,
+        IosTiles::refresh
     )
 
     fun claim(): Boolean = started.compareAndSet(false, true)

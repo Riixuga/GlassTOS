@@ -76,6 +76,10 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
             {
                 IslandPreview(offsetDeciDp = levelValue(GlassLevel.ISLAND_OFFSET), modifier = dimmed)
             }
+        } else if (page == GlassPage.IOS_TILES && state.loaded) {
+            {
+                IosTilesPreview(enabled = settings.isOn(GlassToggle.IOS_TILES), modifier = dimmed)
+            }
         } else if (page == GlassPage.LOCKSCREEN_CLOCK && state.loaded) {
             {
                 ClockPreview(
