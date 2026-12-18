@@ -47,6 +47,8 @@ object IosTiles {
     private const val DIM_ALPHA = 0.4f
     private const val MAX_DROP_ROW = 30
     private const val MAX_VISIT = 800
+    private const val OFFSCREEN = 20000
+    private const val FOLDER_SCRIM_HIDE = 0f
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -56,6 +58,10 @@ object IosTiles {
     private val margins = WeakHashMap<ViewGroup, Int>()
     private val dimmed = WeakHashMap<View, Boolean>()
     private val pencils = WeakHashMap<ViewGroup, View>()
+    private val hiddenViews = WeakHashMap<View, Boolean>()
+    private val folderLogged = WeakHashMap<View, Boolean>()
+    private var dialogScroll: WeakReference<View>? = null
+    private var dialogScrollAlpha = 1f
 
     private var editing = false
     private var editor: IosTilesEditor? = null
@@ -131,7 +137,6 @@ object IosTiles {
         val body = IosLayout.bodyOf(header) ?: return
         if (GlassConfig.iosTilesActive) wrapPencil(body)
         val plan = activePlan(body) ?: return
-        measureFolder(body, plan)
         val group = body.group
         if (group != null) group.layout(plan.inset, 0, plan.inset + group.measuredWidth, plan.bodyHeight)
         for (slot in plan.slots) {
@@ -169,9 +174,12 @@ object IosTiles {
         val body = IosLayout.bodyOf(tiles) ?: return
         if (body.tiles !== tiles) return
         val plan = activePlan(body) ?: return
+        measureFolder(body, plan)
         for (slot in plan.slots) {
             if (slot.item.owner != OWNER_TILES) continue
-            place(slot, slot.col * plan.pitchX, slot.row * plan.pitchY)
+            val x = if (slot.item.id == ID_FOLDER) plan.inset + slot.col * plan.pitchX else slot.col * plan.pitchX
+            place(slot, x, slot.row * plan.pitchY)
+            if (slot.item.id == ID_FOLDER) keepFolderShown(slot, tiles)
         }
     }
 
@@ -195,11 +203,44 @@ object IosTiles {
     private fun place(slot: IosSlot, x: Int, y: Int) {
         val view = slot.item.view
         if (slot.visible) {
+            showView(view)
             view.layout(x, y, x + view.measuredWidth, y + view.measuredHeight)
         } else {
-            view.layout(x, y, x, y)
+            hideView(view)
+            view.layout(-OFFSCREEN, -OFFSCREEN, -OFFSCREEN, -OFFSCREEN)
         }
         setDim(view, slot.visible && slot.dim)
+    }
+
+    /**
+     * A tile collapsed to zero size still draws its icon and labels around its corner, so a hidden block is also made
+     * invisible and moved far outside the panel. Whoever shows it again (the stock layout does on every pass) is
+     * overruled on the next layout.
+     */
+    private fun hideView(view: View) {
+        if (view.visibility == View.VISIBLE) {
+            view.visibility = View.INVISIBLE
+            hiddenViews[view] = true
+        }
+    }
+
+    private fun showView(view: View) {
+        if (hiddenViews.remove(view) != null && view.visibility == View.INVISIBLE) view.visibility = View.VISIBLE
+    }
+
+    private fun keepFolderShown(slot: IosSlot, tiles: ViewGroup) {
+        val view = slot.item.view
+        if (!slot.visible) return
+        if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
+        if (view.alpha != 1f && !slot.dim) view.alpha = 1f
+        if (tiles.indexOfChild(view) != tiles.childCount - 1) tiles.bringChildToFront(view)
+        if (folderLogged.put(view, true) == null) {
+            HookEnv.log(
+                "IosTiles folder: [" + view.left + "," + view.top + "," + view.right + "," + view.bottom + "] vis=" +
+                    view.visibility + " alpha=" + view.alpha + " index=" + tiles.indexOfChild(view) + "/" + tiles.childCount +
+                    " parent=" + tiles.javaClass.simpleName + " attached=" + view.isAttachedToWindow
+            )
+        }
     }
 
     private fun setDim(view: View, on: Boolean) {
@@ -226,38 +267,41 @@ object IosTiles {
     private fun deactivate(header: ViewGroup) {
         stopEdit()
         closeDialog()
-        val folder = folders.remove(header)
-        if (folder != null) header.removeView(folder)
         for (view in dimmed.keys.toList()) view.alpha = 1f
         dimmed.clear()
-        val body = IosLayout.bodyOf(header)
-        if (body != null) restoreMargin(body)
+        for (view in hiddenViews.keys.toList()) view.visibility = View.VISIBLE
+        hiddenViews.clear()
+        val body = IosLayout.bodyOf(header) ?: return
+        val folder = folders.remove(body.tiles)
+        if (folder != null) body.tiles.removeView(folder)
+        restoreMargin(body)
     }
 
     // Folder -------------------------------------------------------------------------------------------------
 
     private fun ensureFolder(body: IosBody): IosFolderView? {
-        val header = body.header
-        var folder = folders[header]
+        val host = body.tiles
+        var folder = folders[host]
         if (!GlassConfig.iosFolderActive || !IosLayout.hasConnectivity(body)) {
             if (folder != null) {
-                header.removeView(folder)
-                folders.remove(header)
+                host.removeView(folder)
+                folders.remove(host)
             }
             return null
         }
         if (folder == null) {
-            folder = IosFolderView(header.context) { openDialog(header) }
-            folders[header] = folder
+            val header = body.header
+            folder = IosFolderView(host.context) { openDialog(header) }
+            folders[host] = folder
         }
-        if (folder.parent !== header) {
-            header.addView(folder, ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        if (folder.parent !== host) {
+            host.addView(folder, ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         return folder
     }
 
     private fun measureFolder(body: IosBody, plan: IosPlan) {
-        val folder = folders[body.header] ?: return
+        val folder = folders[body.tiles] ?: return
         val width = 2 * plan.pitchX - plan.gapX
         val height = 2 * plan.pitchY - plan.gapY
         folder.measure(
@@ -268,7 +312,7 @@ object IosTiles {
 
     private fun openDialog(header: ViewGroup) {
         val body = IosLayout.bodyOf(header) ?: return
-        val folder = folders[header] ?: return
+        val folder = folders[body.tiles] ?: return
         val root = controlRoot(body) ?: return
         closeDialog()
         val refs = ArrayList<IosTileRef>()
@@ -276,9 +320,18 @@ object IosTiles {
         val view = IosFolderDialog(root.context, refs) { closeDialog() }
         root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         dialog = view
+        val scroll = body.content.parent as? View
+        if (scroll != null) {
+            dialogScroll = WeakReference(scroll)
+            dialogScrollAlpha = scroll.alpha
+            scroll.alpha = FOLDER_SCRIM_HIDE
+        }
     }
 
     private fun closeDialog() {
+        val scroll = dialogScroll?.get()
+        dialogScroll = null
+        if (scroll != null) scroll.alpha = dialogScrollAlpha
         val view = dialog ?: return
         dialog = null
         (view.parent as? ViewGroup)?.removeView(view)

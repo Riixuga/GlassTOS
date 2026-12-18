@@ -242,7 +242,7 @@ internal object IosLayout {
             order++
         }
         if (folder != null) {
-            items.add(IosItem(ID_FOLDER, folder, OWNER_HEADER, 2, 2, CONN_NONE, 0, order))
+            items.add(IosItem(ID_FOLDER, folder, OWNER_TILES, 2, 2, CONN_NONE, 0, order))
             order++
         }
         for (index in 0 until body.tiles.childCount) {

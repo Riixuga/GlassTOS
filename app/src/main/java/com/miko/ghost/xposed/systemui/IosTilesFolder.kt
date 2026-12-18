@@ -295,7 +295,7 @@ internal class IosFolderDialog(
 
     init {
         isClickable = true
-        scrim.color = Color.argb(120, 0, 0, 0)
+        scrim.color = Color.argb(110, 0, 0, 0)
         label.color = Color.WHITE
         label.typeface = Typeface.DEFAULT_BOLD
         sub.color = Color.argb(170, 255, 255, 255)
