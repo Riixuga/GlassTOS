@@ -7,6 +7,7 @@ import com.miko.ghost.xposed.hook.RestartGuard
 import com.miko.ghost.xposed.ioslock.IosLockGlass
 import com.miko.ghost.xposed.prefs.ModulePrefs
 import com.miko.ghost.xposed.report.HookReporter
+import com.miko.ghost.xposed.systemui.iostiles.IosTiles as IosTilesLayer
 import java.util.concurrent.atomic.AtomicBoolean
 
 object SystemUiModule {
@@ -50,7 +51,7 @@ object SystemUiModule {
         "ButtonGlass" to ButtonGlass::install,
         "IosLockGlass" to IosLockGlass::install,
         "DynamicIsland" to DynamicIsland::install,
-        "IosTiles" to IosTiles::install
+        "IosTiles" to IosTilesLayer::install
     )
 
     private val refreshers: List<() -> Unit> = listOf(
@@ -77,7 +78,7 @@ object SystemUiModule {
         SliderGlass::refresh,
         ButtonGlass::refresh,
         DynamicIsland::refresh,
-        IosTiles::refresh
+        IosTilesLayer::refresh
     )
 
     fun claim(): Boolean = started.compareAndSet(false, true)

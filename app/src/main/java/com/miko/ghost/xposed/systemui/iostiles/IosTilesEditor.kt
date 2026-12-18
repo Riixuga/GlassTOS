@@ -1,0 +1,255 @@
+package com.miko.ghost.xposed.systemui.iostiles
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import kotlin.math.abs
+import kotlin.math.min
+
+/**
+ * The iOS tiles editor. It sits on top of the control center while editing and only draws and listens: an outline and
+ * a badge on every block, a ghost while one is dragged, and three buttons at the bottom. What a drop or a badge tap
+ * means is decided by the [Host], which stores the new arrangement and lays the panel out again.
+ *
+ * Block rectangles are in window coordinates, so the editor draws with the view's own window offset removed.
+ */
+internal class IosTilesEditor(context: Context, private val host: Host) : View(context) {
+
+    class Cell(val id: String, val rect: RectF, val hidden: Boolean)
+
+    interface Host {
+        fun cells(): List<Cell>
+        fun snap(id: String, left: Float, top: Float): RectF?
+        fun drop(id: String, left: Float, top: Float)
+        fun toggle(id: String)
+        fun reset()
+        fun tiles()
+        fun done()
+    }
+
+    private var cells: List<Cell> = emptyList()
+    private val origin = IntArray(2)
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val buttons = Array(BUTTONS) { RectF() }
+
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glyph = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private var pending = NONE
+    private var pendingId = ""
+    private var pendingButton = -1
+    private var dragging = false
+    private var downX = 0f
+    private var downY = 0f
+    private var start = RectF()
+    private val ghost = RectF()
+    private var target: RectF? = null
+
+    init {
+        isClickable = true
+        outline.style = Paint.Style.STROKE
+        outline.strokeWidth = 4f
+        glyph.style = Paint.Style.STROKE
+        glyph.strokeWidth = 7f
+        glyph.strokeCap = Paint.Cap.ROUND
+        glyph.color = Color.WHITE
+        text.color = Color.WHITE
+        text.textAlign = Paint.Align.CENTER
+        text.typeface = Typeface.DEFAULT_BOLD
+        text.textSize = 44f
+    }
+
+    fun reload() {
+        cells = host.cells()
+        invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        reload()
+    }
+
+    override fun onDetachedFromWindow() {
+        host.done()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val buttonWidth = 300f
+        val gap = 40f
+        val total = BUTTONS * buttonWidth + (BUTTONS - 1) * gap
+        var x = (w - total) / 2f
+        val top = h - 330f
+        for (index in 0 until BUTTONS) {
+            buttons[index].set(x, top, x + buttonWidth, top + 120f)
+            x += buttonWidth + gap
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        getLocationInWindow(origin)
+        drawChrome(canvas)
+        if (cells.isEmpty()) return
+        canvas.save()
+        canvas.translate(-origin[0].toFloat(), -origin[1].toFloat())
+        for (cell in cells) {
+            val moving = dragging && cell.id == pendingId
+            drawCell(canvas, cell, if (moving) 0.25f else 1f)
+        }
+        if (dragging) {
+            val snapped = target
+            if (snapped != null) {
+                fill.style = Paint.Style.FILL
+                fill.color = Color.argb(60, 10, 132, 255)
+                canvas.drawRoundRect(snapped, radiusOf(snapped), radiusOf(snapped), fill)
+            }
+            fill.style = Paint.Style.FILL
+            fill.color = Color.argb(70, 255, 255, 255)
+            canvas.drawRoundRect(ghost, radiusOf(ghost), radiusOf(ghost), fill)
+            outline.color = Color.WHITE
+            canvas.drawRoundRect(ghost, radiusOf(ghost), radiusOf(ghost), outline)
+        }
+        canvas.restore()
+    }
+
+    /** One-row blocks are fully rounded, two-row blocks (media, sliders, folder) keep a softer corner. */
+    private fun radiusOf(rect: RectF): Float = min(rect.width(), rect.height()) / 2f * (if (rect.height() > 260f) 0.5f else 1f)
+
+    private fun drawCell(canvas: Canvas, cell: Cell, strength: Float) {
+        val rect = cell.rect
+        val radius = radiusOf(rect)
+        val alpha = (strength * (if (cell.hidden) 110 else 230)).toInt()
+        outline.color = Color.argb(alpha, 255, 255, 255)
+        canvas.drawRoundRect(rect, radius, radius, outline)
+        val cx = rect.left + BADGE_INSET
+        val cy = rect.top + BADGE_INSET
+        fill.style = Paint.Style.FILL
+        fill.color = if (cell.hidden) Color.argb((strength * 255).toInt(), 48, 209, 88) else Color.argb((strength * 255).toInt(), 255, 69, 58)
+        canvas.drawCircle(cx, cy, BADGE_RADIUS, fill)
+        val arm = BADGE_RADIUS * 0.45f
+        canvas.drawLine(cx - arm, cy, cx + arm, cy, glyph)
+        if (cell.hidden) canvas.drawLine(cx, cy - arm, cx, cy + arm, glyph)
+    }
+
+    private fun drawChrome(canvas: Canvas) {
+        for (index in 0 until BUTTONS) {
+            val rect = buttons[index]
+            fill.style = Paint.Style.FILL
+            fill.color = if (index == BUTTONS - 1) Color.argb(235, 10, 132, 255) else Color.argb(110, 255, 255, 255)
+            canvas.drawRoundRect(rect, 60f, 60f, fill)
+            canvas.drawText(LABELS[index], rect.centerX(), rect.centerY() + 15f, text)
+        }
+        if (cells.isNotEmpty()) {
+            var top = Float.MAX_VALUE
+            for (cell in cells) top = min(top, cell.rect.top)
+            canvas.drawText("Hold and drag to rearrange", width / 2f, top - origin[1] - 40f, text)
+        }
+    }
+
+    private fun chromeAt(x: Float, y: Float): Int {
+        for (index in 0 until BUTTONS) {
+            if (buttons[index].contains(x, y)) return index
+        }
+        return -1
+    }
+
+    private fun cellAt(x: Float, y: Float): Cell? {
+        for (index in cells.indices.reversed()) {
+            if (cells[index].rect.contains(x, y)) return cells[index]
+        }
+        return null
+    }
+
+    private fun onBadge(cell: Cell, x: Float, y: Float): Boolean {
+        val dx = x - (cell.rect.left + BADGE_INSET)
+        val dy = y - (cell.rect.top + BADGE_INSET)
+        return dx * dx + dy * dy <= BADGE_HIT * BADGE_HIT
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        getLocationInWindow(origin)
+        val wx = event.x + origin[0]
+        val wy = event.y + origin[1]
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                reload()
+                pending = NONE
+                dragging = false
+                downX = wx
+                downY = wy
+                val button = chromeAt(event.x, event.y)
+                if (button >= 0) {
+                    pending = CHROME
+                    pendingButton = button
+                } else {
+                    val cell = cellAt(wx, wy)
+                    if (cell != null) {
+                        pendingId = cell.id
+                        if (onBadge(cell, wx, wy)) {
+                            pending = TOGGLE
+                        } else {
+                            pending = DRAG
+                            start = RectF(cell.rect)
+                        }
+                    }
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (pending == DRAG) {
+                    if (!dragging && (abs(wx - downX) > slop || abs(wy - downY) > slop)) dragging = true
+                    if (dragging) {
+                        ghost.set(start)
+                        ghost.offset(wx - downX, wy - downY)
+                        target = host.snap(pendingId, ghost.left, ghost.top)
+                        invalidate()
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (dragging) {
+                    host.drop(pendingId, ghost.left, ghost.top)
+                } else if (pending == TOGGLE) {
+                    val cell = cellAt(wx, wy)
+                    if (cell != null && cell.id == pendingId && onBadge(cell, wx, wy)) host.toggle(pendingId)
+                } else if (pending == CHROME && chromeAt(event.x, event.y) == pendingButton) {
+                    when (pendingButton) {
+                        0 -> host.reset()
+                        1 -> host.tiles()
+                        else -> host.done()
+                    }
+                }
+                finishTouch()
+            }
+            MotionEvent.ACTION_CANCEL -> finishTouch()
+        }
+        return true
+    }
+
+    private fun finishTouch() {
+        pending = NONE
+        dragging = false
+        target = null
+        if (isAttachedToWindow) reload()
+    }
+
+    private companion object {
+        const val BUTTONS = 3
+        const val NONE = 0
+        const val DRAG = 1
+        const val TOGGLE = 2
+        const val CHROME = 3
+        const val BADGE_INSET = 20f
+        const val BADGE_RADIUS = 32f
+        const val BADGE_HIT = 56f
+        val LABELS = arrayOf("Reset", "Tiles", "Done")
+    }
+}
