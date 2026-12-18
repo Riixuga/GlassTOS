@@ -180,6 +180,8 @@ object GlassConfig {
         private set
     var iosTiles = PrefKeys.DEFAULT_IOS_TILES
         private set
+    var iosTilesFolder = PrefKeys.DEFAULT_IOS_TILES_FOLDER
+        private set
 
     /** Vertical shift of the island window in dp. Positive moves it down. */
     var islandOffsetDp = PrefKeys.DEFAULT_ISLAND_OFFSET / 10f
@@ -325,6 +327,9 @@ object GlassConfig {
     // Like the island, the tile layout moves views rather than drawing glass, so the power-saver pause does not apply.
     val iosTilesActive: Boolean
         get() = masterEnabled && iosTiles
+
+    val iosFolderActive: Boolean
+        get() = iosTilesActive && iosTilesFolder
 
     val buttonsActive: Boolean
         get() = enabled && buttons
@@ -517,6 +522,7 @@ object GlassConfig {
         dynamicIsland = ModulePrefs.boolean(PrefKeys.DYNAMIC_ISLAND, PrefKeys.DEFAULT_ISLAND)
         islandLandscape = ModulePrefs.boolean(PrefKeys.ISLAND_LANDSCAPE, PrefKeys.DEFAULT_ISLAND)
         iosTiles = ModulePrefs.boolean(PrefKeys.IOS_TILES, PrefKeys.DEFAULT_IOS_TILES)
+        iosTilesFolder = ModulePrefs.boolean(PrefKeys.IOS_TILES_FOLDER, PrefKeys.DEFAULT_IOS_TILES_FOLDER)
         islandOffsetDp = ModulePrefs.float(PrefKeys.ISLAND_OFFSET, PrefKeys.DEFAULT_ISLAND_OFFSET) / 10f
         sliderTint = percent(PrefKeys.SLIDER_TINT, PrefKeys.DEFAULT_SLIDER_TINT)
         activeSliderTint = percent(PrefKeys.ACTIVE_SLIDER_TINT, PrefKeys.DEFAULT_ACTIVE_SLIDER_TINT)

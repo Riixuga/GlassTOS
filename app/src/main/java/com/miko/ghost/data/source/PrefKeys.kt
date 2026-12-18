@@ -134,6 +134,7 @@ object PrefKeys {
     const val ISLAND_LANDSCAPE = "island_landscape"
     const val ISLAND_OFFSET = "island_offset"
     const val IOS_TILES = "ios_tiles"
+    const val IOS_TILES_FOLDER = "ios_tiles_folder"
     const val HOOK_REPORT = "hook_report"
 
     val STYLE_SURFACES = listOf(
@@ -273,4 +274,7 @@ object PrefKeys {
 
     /** The iOS tile layout only moves tiles around, so it stays off until it is switched on. */
     const val DEFAULT_IOS_TILES = false
+
+    /** The connectivity folder is part of the iOS layout, so it is on whenever the layout is. */
+    const val DEFAULT_IOS_TILES_FOLDER = true
 }

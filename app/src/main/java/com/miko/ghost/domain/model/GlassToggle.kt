@@ -45,5 +45,6 @@ enum class GlassToggle {
     LAUNCHER_APP_LIBRARY,
     DYNAMIC_ISLAND,
     ISLAND_LANDSCAPE,
-    IOS_TILES
+    IOS_TILES,
+    IOS_TILES_FOLDER
 }

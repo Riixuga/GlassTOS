@@ -1,164 +1,457 @@
 package com.miko.ghost.xposed.systemui
 
+import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
-import com.miko.ghost.xposed.hook.HostApplication
 import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.hookAllAfter
-import java.io.File
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * iOS tiles: the "iOS tiles" page switch (`GlassConfig.iosTilesActive`).
+ * iOS tiles: the "iOS tiles" page switch (`GlassConfig.iosTilesActive`). Only positions change, no tile, state,
+ * glass or animation code is touched.
  *
- * The XOS control center is not one grid. What the dex of this build shows:
+ * The XOS control center is built from three containers laid one under the other in a vertical LinearLayout:
  *
- *  - `QSItemAdapterLayout` is the header block. `TrQSPanelHeaderController.onInit()` creates three views for it: a
- *    `CustomGridLayout` (`mFirstTilesGroup`, the resident tiles, i.e. the Wi-Fi and mobile data pills), the
- *    `SeekLayout` (brightness + volume sliders as one view) and the `QuickCenterMediaView`.
- *  - The ordinary tiles live in the panel's own tile layout below it (`TrTileLayout` / `TrSideLabelTileLayout`).
- *  - `CustomGridLayout` lays children out as a plain left-to-right flow: widths come from
- *    `getTileMultipleOfColumns()`, every line is as tall as its tallest child.
+ *  - `QSItemAdapterLayout` (the header): the resident tiles group (a `CustomGridLayout` with the Wi-Fi and mobile
+ *    data pills), the `QuickCenterMediaView` and the `SeekLayout` (brightness and volume as one view);
+ *  - `TrQSPanel` with the `TrTileLayout`: the ordinary round tiles in a fixed grid.
  *
- * The iOS arrangement puts tiles next to the sliders, so it crosses those containers. Where exactly the views sit
- * (parents, bounds, margins, clipping) is only known at runtime, so this stage walks the live view tree once the
- * switch is on and writes it to the module log and to `cache/ios_tiles_probe.txt` of SystemUI. The positions are not
- * moved yet: the placement is written from that tree.
+ * All of them are `clipChildren = false`. To arrange them as one grid, the header, the resident group and the tile
+ * layout are each made as tall as the whole arrangement and the panel is pulled up with a negative top margin until
+ * it covers the header. Every block is then placed by its own container, in one shared cell grid. The containers
+ * overlap but their empty areas do not take touches, so every block stays touchable.
+ *
+ * The connectivity folder is one extra view added to the header; it drives the real connectivity tiles, which are
+ * collapsed to nothing while the folder holds them. The pencil button opens the iOS editor (see [IosTilesEditor])
+ * while the switch is on, and the stock tile editor is one button away inside it.
  */
 object IosTiles {
 
     private const val HEADER = "com.android.systemui.qs.QSItemAdapterLayout"
-    private const val TAG_DUMP = "IosTiles.dump"
-    private const val TAG_REFRESH = "IosTiles.refresh"
-    private const val DUMP_DELAY_MS = 800L
-    private const val PARENT_LEVELS = 3
-    private const val MAX_DEPTH = 4
-    private const val MAX_NODES = 120
-    private const val LOG_CHUNK = 40
-    private const val FILE_NAME = "ios_tiles_probe.txt"
-
-    private val GRID_FIELDS = listOf(
-        "mOneCellWidth",
-        "mHorizontalSpace",
-        "mOffsetHorizontalSpace",
-        "mVerticalSpace",
-        "mSidePadding",
-        "mColumns",
-        "mMaxColumns",
-        "mCellMarginHorizontal",
-        "mCellMarginVertical"
+    private const val GRID = "com.transsion.systemui.controlcenter.widget.CustomGridLayout"
+    private val TILE_LAYOUTS = listOf(
+        "com.android.systemui.qs.TrTileLayout",
+        "com.android.systemui.qs.TrSideLabelTileLayout",
+        "com.transsion.systemui.controlcenter.qscontrol.TrQSPanel\$QSSideLabelTileLayout"
     )
+    private const val TAG = "IosTiles"
+    private const val DIM_ALPHA = 0.4f
+    private const val MAX_DROP_ROW = 30
+    private const val MAX_VISIT = 800
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** Header blocks seen so far, so a switch change can lay them out (and probe them) again. */
+    /** Header blocks seen so far, so a switch change can lay them out again. */
     private val headers = WeakHashMap<ViewGroup, Boolean>()
+    private val folders = WeakHashMap<ViewGroup, IosFolderView>()
+    private val margins = WeakHashMap<ViewGroup, Int>()
+    private val dimmed = WeakHashMap<View, Boolean>()
+    private val pencils = WeakHashMap<ViewGroup, View>()
 
-    /** Header blocks already probed since the switch was last turned on. */
-    private val probed = WeakHashMap<ViewGroup, Boolean>()
+    private var editing = false
+    private var editor: IosTilesEditor? = null
+    private var dialog: IosFolderDialog? = null
 
     fun install(): Int {
-        val header = HookEnv.findClass(HEADER) ?: return 0
-        return header.hookAllAfter("onLayout") { chain, _ -> onHeaderLayout(chain.thisObject) }
+        var count = 0
+        val header = HookEnv.findClass(HEADER)
+        if (header != null) {
+            count += header.hookAllAfter("onMeasure") { chain, _ ->
+                Guard.run("IosTiles.headerMeasure", Unit) { onHeaderMeasure(chain.thisObject) }
+            }
+            count += header.hookAllAfter("onLayout") { chain, _ ->
+                Guard.run("IosTiles.headerLayout", Unit) { onHeaderLayout(chain.thisObject) }
+            }
+        }
+        val grid = HookEnv.findClass(GRID)
+        if (grid != null) {
+            count += grid.hookAllAfter("onLayout") { chain, _ ->
+                Guard.run("IosTiles.groupLayout", Unit) { onGroupLayout(chain.thisObject) }
+            }
+        }
+        for (name in TILE_LAYOUTS) {
+            val tiles = HookEnv.findClass(name) ?: continue
+            count += tiles.hookAllAfter("onMeasure") { chain, _ ->
+                Guard.run("IosTiles.tilesMeasure", Unit) { onTilesMeasure(chain.thisObject) }
+            }
+            count += tiles.hookAllAfter("onLayout") { chain, _ ->
+                Guard.run("IosTiles.tilesLayout", Unit) { onTilesLayout(chain.thisObject) }
+            }
+        }
+        return count
     }
 
-    /** Runs when the switch changes: forgets the last probe and lays the header out again so it is probed anew. */
+    /** Runs when the switches change: lays the panel out again, or puts everything back when the layout is off. */
     fun refresh() {
         val targets = synchronized(headers) { headers.keys.toList() }
         if (targets.isEmpty()) return
         mainHandler.post {
-            targets.forEach { header ->
-                Guard.run(TAG_REFRESH, Unit) {
-                    synchronized(probed) { probed.remove(header) }
-                    header.requestLayout()
+            for (header in targets) {
+                Guard.run("IosTiles.refresh", Unit) {
+                    if (!GlassConfig.iosTilesActive) deactivate(header)
+                    val body = IosLayout.bodyOf(header)
+                    if (body != null) relayout(body)
                 }
             }
         }
     }
 
-    private fun onHeaderLayout(target: Any?) {
+    // Hooks --------------------------------------------------------------------------------------------------
+
+    private fun onHeaderMeasure(target: Any?) {
         val header = target as? ViewGroup ?: return
         synchronized(headers) { headers[header] = true }
-        if (!GlassConfig.iosTilesActive) return
-        val first = synchronized(probed) { probed.put(header, true) == null }
-        if (!first) return
-        mainHandler.postDelayed({ Guard.run(TAG_DUMP, Unit) { dump(header) } }, DUMP_DELAY_MS)
+        val body = IosLayout.bodyOf(header) ?: return
+        val plan = activePlan(body)
+        if (plan == null) {
+            restoreMargin(body)
+            return
+        }
+        val height = plan.bodyHeight
+        header.call("setMeasuredDimension", header.measuredWidth, height)
+        val group = body.group
+        if (group != null) group.call("setMeasuredDimension", group.measuredWidth, height)
+        measureFolder(body, plan)
+        val params = body.panel.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        if (!margins.containsKey(body.panel)) margins[body.panel] = params.topMargin
+        params.topMargin = -height
     }
 
-    // Probe --------------------------------------------------------------------------------------------------
-
-    private fun dump(header: ViewGroup) {
-        if (!header.isAttachedToWindow) return
-        val parents = StringBuilder("IosTiles probe, header and its parents:")
-        parents.append("\n  header ").append(describe(header))
-        var top: View = header
-        var level = 0
-        var next = header.parent as? View
-        while (next != null && level < PARENT_LEVELS) {
-            parents.append("\n  up").append(level).append(' ').append(describe(next))
-            top = next
-            level++
-            next = next.parent as? View
+    private fun onHeaderLayout(target: Any?) {
+        val header = target as? ViewGroup ?: return
+        val body = IosLayout.bodyOf(header) ?: return
+        if (GlassConfig.iosTilesActive) wrapPencil(body)
+        val plan = activePlan(body) ?: return
+        measureFolder(body, plan)
+        val group = body.group
+        if (group != null) group.layout(plan.inset, 0, plan.inset + group.measuredWidth, plan.bodyHeight)
+        for (slot in plan.slots) {
+            if (slot.item.owner != OWNER_HEADER) continue
+            place(slot, plan.inset + slot.col * plan.pitchX, slot.row * plan.pitchY)
         }
-        val lines = ArrayList<String>()
-        walk(top, 0, lines)
-        val text = StringBuilder(parents)
-        HookEnv.log(parents.toString())
-        lines.chunked(LOG_CHUNK).forEach { chunk ->
-            val part = "IosTiles probe, tree below ${top.javaClass.simpleName}:\n" + chunk.joinToString("\n")
-            HookEnv.log(part)
-            text.append("\n\n").append(part)
-        }
-        writeFile(text.toString())
     }
 
-    private fun walk(view: View, depth: Int, lines: MutableList<String>) {
-        if (lines.size >= MAX_NODES) return
-        lines.add("  ".repeat(depth) + describe(view))
-        if (view !is ViewGroup || depth >= MAX_DEPTH || isLeaf(view)) return
-        for (index in 0 until view.childCount) walk(view.getChildAt(index), depth + 1, lines)
+    private fun onGroupLayout(target: Any?) {
+        val group = target as? ViewGroup ?: return
+        val body = IosLayout.bodyOf(group) ?: return
+        if (body.group !== group) return
+        val plan = activePlan(body) ?: return
+        for (slot in plan.slots) {
+            if (slot.item.owner != OWNER_GROUP) continue
+            place(slot, slot.col * plan.pitchX, slot.row * plan.pitchY)
+        }
     }
 
-    /** Tiles, the media card and the sliders are listed but not opened: their insides do not matter for placement. */
-    private fun isLeaf(view: View): Boolean {
-        val name = view.javaClass.simpleName
-        return name == "SeekLayout" || name.endsWith("TileView") || name.endsWith("MediaView") || view.call("getTileSpec") != null
+    private fun onTilesMeasure(target: Any?) {
+        val tiles = target as? ViewGroup ?: return
+        val body = IosLayout.bodyOf(tiles) ?: return
+        if (body.tiles !== tiles) return
+        val plan = activePlan(body) ?: return
+        tiles.call("setMeasuredDimension", tiles.measuredWidth, plan.bodyHeight)
+        // The header only measures again when something asks it to, so a tile added or removed in the stock editor
+        // has to ask for it here.
+        if (abs(body.header.measuredHeight - plan.bodyHeight) > 1 && !body.header.isLayoutRequested) {
+            body.header.requestLayout()
+        }
     }
 
-    private fun describe(view: View): String {
-        val builder = StringBuilder(view.javaClass.name)
-        builder.append(" [").append(view.left).append(',').append(view.top).append(',')
-            .append(view.right).append(',').append(view.bottom).append(']')
-        if (view.visibility != View.VISIBLE) builder.append(" vis=").append(view.visibility)
-        if (view.translationX != 0f || view.translationY != 0f) {
-            builder.append(" tr=").append(view.translationX).append(',').append(view.translationY)
+    private fun onTilesLayout(target: Any?) {
+        val tiles = target as? ViewGroup ?: return
+        val body = IosLayout.bodyOf(tiles) ?: return
+        if (body.tiles !== tiles) return
+        val plan = activePlan(body) ?: return
+        for (slot in plan.slots) {
+            if (slot.item.owner != OWNER_TILES) continue
+            place(slot, slot.col * plan.pitchX, slot.row * plan.pitchY)
         }
-        val params = view.layoutParams
-        if (params is ViewGroup.MarginLayoutParams) {
-            builder.append(" m=").append(params.leftMargin).append(',').append(params.topMargin).append(',')
-                .append(params.rightMargin).append(',').append(params.bottomMargin)
+    }
+
+    // Arrangement --------------------------------------------------------------------------------------------
+
+    private fun activePlan(body: IosBody): IosPlan? {
+        if (!GlassConfig.iosTilesActive) return null
+        val metrics = IosLayout.metrics(body) ?: return null
+        val folder = ensureFolder(body)
+        val items = IosLayout.collect(body, metrics, folder)
+        if (folder != null) {
+            val refs = ArrayList<IosTileRef>()
+            for (item in items) {
+                if (item.conn != CONN_NONE) refs.add(IosTileRef.of(item.view, item.conn))
+            }
+            folder.setMembers(refs)
         }
-        (view.call("getTileSpec") as? String)?.let { builder.append(" spec=").append(it) }
-        view.field("mTile")?.let { builder.append(" tile=").append(it.javaClass.simpleName) }
-        (view.call("getTileMultipleOfColumns") as? Int)?.let { builder.append(" cols=").append(it) }
-        (view.call("getTileMultipleOfRows") as? Int)?.let { builder.append(" rows=").append(it) }
-        if (view is ViewGroup) {
-            builder.append(" children=").append(view.childCount)
-            if (!view.clipChildren) builder.append(" noclip")
-            GRID_FIELDS.forEach { name ->
-                (view.field(name) as? Int)?.let { builder.append(' ').append(name).append('=').append(it) }
+        return IosLayout.plan(metrics, items, editing, folder != null)
+    }
+
+    private fun place(slot: IosSlot, x: Int, y: Int) {
+        val view = slot.item.view
+        if (slot.visible) {
+            view.layout(x, y, x + view.measuredWidth, y + view.measuredHeight)
+        } else {
+            view.layout(x, y, x, y)
+        }
+        setDim(view, slot.visible && slot.dim)
+    }
+
+    private fun setDim(view: View, on: Boolean) {
+        if (on) {
+            dimmed[view] = true
+            view.alpha = DIM_ALPHA
+        } else if (dimmed.remove(view) != null) {
+            view.alpha = 1f
+        }
+    }
+
+    private fun restoreMargin(body: IosBody) {
+        val saved = margins.remove(body.panel) ?: return
+        val params = body.panel.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        params.topMargin = saved
+    }
+
+    private fun relayout(body: IosBody) {
+        body.header.requestLayout()
+        body.tiles.requestLayout()
+        body.content.requestLayout()
+    }
+
+    private fun deactivate(header: ViewGroup) {
+        stopEdit()
+        closeDialog()
+        val folder = folders.remove(header)
+        if (folder != null) header.removeView(folder)
+        for (view in dimmed.keys.toList()) view.alpha = 1f
+        dimmed.clear()
+        val body = IosLayout.bodyOf(header)
+        if (body != null) restoreMargin(body)
+    }
+
+    // Folder -------------------------------------------------------------------------------------------------
+
+    private fun ensureFolder(body: IosBody): IosFolderView? {
+        val header = body.header
+        var folder = folders[header]
+        if (!GlassConfig.iosFolderActive || !IosLayout.hasConnectivity(body)) {
+            if (folder != null) {
+                header.removeView(folder)
+                folders.remove(header)
+            }
+            return null
+        }
+        if (folder == null) {
+            folder = IosFolderView(header.context) { openDialog(header) }
+            folders[header] = folder
+        }
+        if (folder.parent !== header) {
+            header.addView(folder, ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        return folder
+    }
+
+    private fun measureFolder(body: IosBody, plan: IosPlan) {
+        val folder = folders[body.header] ?: return
+        val width = 2 * plan.pitchX - plan.gapX
+        val height = 2 * plan.pitchY - plan.gapY
+        folder.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+        )
+    }
+
+    private fun openDialog(header: ViewGroup) {
+        val body = IosLayout.bodyOf(header) ?: return
+        val folder = folders[header] ?: return
+        val root = controlRoot(body) ?: return
+        closeDialog()
+        val refs = ArrayList<IosTileRef>()
+        for (member in folder.currentMembers()) refs.add(IosTileRef(member.view, member.conn))
+        val view = IosFolderDialog(root.context, refs) { closeDialog() }
+        root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        dialog = view
+    }
+
+    private fun closeDialog() {
+        val view = dialog ?: return
+        dialog = null
+        (view.parent as? ViewGroup)?.removeView(view)
+    }
+
+    private fun controlRoot(body: IosBody): ViewGroup? {
+        val scroll = body.content.parent as? ViewGroup ?: return null
+        return scroll.parent as? ViewGroup ?: scroll
+    }
+
+    // Pencil and editor --------------------------------------------------------------------------------------
+
+    private class PencilWrapper(
+        val original: View.OnClickListener?,
+        private val header: WeakReference<ViewGroup>
+    ) : View.OnClickListener {
+        override fun onClick(view: View) {
+            val target = header.get()
+            if (GlassConfig.iosTilesActive && target != null && IosTiles.startEdit(target, view)) return
+            original?.onClick(view)
+        }
+    }
+
+    private fun currentClick(view: View): View.OnClickListener? =
+        view.field("mListenerInfo").field("mOnClickListener") as? View.OnClickListener
+
+    private fun wrapPencil(body: IosBody) {
+        val header = body.header
+        var pencil = pencils[header]
+        if (pencil == null) {
+            val root = controlRoot(body) ?: return
+            pencil = findPencil(root) ?: return
+            pencils[header] = pencil
+        }
+        val current = currentClick(pencil)
+        if (current == null || current is PencilWrapper) return
+        pencil.setOnClickListener(PencilWrapper(current, WeakReference(header)))
+    }
+
+    /** The pencil is the left one of the two round icon buttons of the control center's top bar. */
+    private fun findPencil(root: View): View? {
+        var best: View? = null
+        var bestX = Int.MAX_VALUE
+        val location = IntArray(2)
+        val stack = ArrayList<View>()
+        stack.add(root)
+        var visited = 0
+        while (stack.isNotEmpty() && visited < MAX_VISIT) {
+            val view = stack.removeAt(stack.size - 1)
+            visited++
+            if (view.javaClass.simpleName.endsWith("OSIconTextView")) {
+                view.getLocationInWindow(location)
+                if (location[0] < bestX) {
+                    bestX = location[0]
+                    best = view
+                }
+            }
+            if (view is ViewGroup && !IosLayout.hasType(view, "TrTileLayout") && !IosLayout.hasType(view, "QSItemAdapterLayout")) {
+                for (index in 0 until view.childCount) stack.add(view.getChildAt(index))
             }
         }
-        return builder.toString()
+        return best
     }
 
-    private fun writeFile(text: String) {
-        val dir = HostApplication.get()?.cacheDir ?: return
-        runCatching { File(dir, FILE_NAME).writeText(text) }
+    private fun startEdit(header: ViewGroup, pencil: View): Boolean {
+        val body = IosLayout.bodyOf(header) ?: return false
+        if (IosLayout.metrics(body) == null) return false
+        val root = controlRoot(body) ?: return false
+        if (editing) return true
+        closeDialog()
+        editing = true
+        val view = IosTilesEditor(root.context, EditHost(header, pencil))
+        root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        editor = view
+        relayout(body)
+        return true
+    }
+
+    private fun stopEdit() {
+        val view = editor
+        if (!editing && view == null) return
+        editor = null
+        editing = false
+        if (view != null) (view.parent as? ViewGroup)?.removeView(view)
+        val targets = synchronized(headers) { headers.keys.toList() }
+        for (header in targets) {
+            val body = IosLayout.bodyOf(header)
+            if (body != null) relayout(body)
+        }
+    }
+
+    private fun locate(plan: IosPlan, id: String, header: ViewGroup, left: Float, top: Float): IosTilesStore.Cell? {
+        var item: IosItem? = null
+        for (slot in plan.slots) {
+            if (slot.item.id == id) item = slot.item
+        }
+        val target = item ?: return null
+        val origin = IntArray(2)
+        header.getLocationInWindow(origin)
+        val col = ((left - origin[0] - plan.inset) / plan.pitchX).roundToInt().coerceIn(0, IOS_COLUMNS - target.cols)
+        val row = ((top - origin[1]) / plan.pitchY).roundToInt().coerceIn(0, MAX_DROP_ROW)
+        return IosTilesStore.Cell(col, row)
+    }
+
+    private fun rectOf(plan: IosPlan, origin: IntArray, col: Int, row: Int, cols: Int, rows: Int): RectF {
+        val left = origin[0] + plan.inset + col * plan.pitchX
+        val top = origin[1] + row * plan.pitchY
+        return RectF(
+            left.toFloat(),
+            top.toFloat(),
+            (left + cols * plan.pitchX - plan.gapX).toFloat(),
+            (top + rows * plan.pitchY - plan.gapY).toFloat()
+        )
+    }
+
+    private class EditHost(private val header: ViewGroup, private val pencil: View) : IosTilesEditor.Host {
+
+        override fun cells(): List<IosTilesEditor.Cell> {
+            val body = IosLayout.bodyOf(header) ?: return emptyList()
+            val plan = IosTiles.activePlan(body) ?: return emptyList()
+            val origin = IntArray(2)
+            header.getLocationInWindow(origin)
+            val result = ArrayList<IosTilesEditor.Cell>()
+            for (slot in plan.slots) {
+                if (!slot.visible) continue
+                val rect = IosTiles.rectOf(plan, origin, slot.col, slot.row, slot.item.cols, slot.item.rows)
+                result.add(IosTilesEditor.Cell(slot.item.id, rect, IosTilesStore.isHidden(slot.item.id)))
+            }
+            return result
+        }
+
+        override fun snap(id: String, left: Float, top: Float): RectF? {
+            val body = IosLayout.bodyOf(header) ?: return null
+            val plan = IosTiles.activePlan(body) ?: return null
+            val cell = IosTiles.locate(plan, id, header, left, top) ?: return null
+            var cols = 1
+            var rows = 1
+            for (slot in plan.slots) {
+                if (slot.item.id == id) {
+                    cols = slot.item.cols
+                    rows = slot.item.rows
+                }
+            }
+            val origin = IntArray(2)
+            header.getLocationInWindow(origin)
+            return IosTiles.rectOf(plan, origin, cell.col, cell.row, cols, rows)
+        }
+
+        override fun drop(id: String, left: Float, top: Float) {
+            val body = IosLayout.bodyOf(header) ?: return
+            val plan = IosTiles.activePlan(body) ?: return
+            val cell = IosTiles.locate(plan, id, header, left, top) ?: return
+            IosTilesStore.pin(id, cell.col, cell.row)
+            IosTiles.relayout(body)
+        }
+
+        override fun toggle(id: String) {
+            IosTilesStore.setHidden(id, !IosTilesStore.isHidden(id))
+            IosLayout.bodyOf(header)?.let { IosTiles.relayout(it) }
+        }
+
+        override fun reset() {
+            IosTilesStore.reset()
+            IosLayout.bodyOf(header)?.let { IosTiles.relayout(it) }
+        }
+
+        override fun tiles() {
+            IosTiles.stopEdit()
+            (IosTiles.currentClick(pencil) as? PencilWrapper)?.original?.onClick(pencil)
+        }
+
+        override fun done() {
+            IosTiles.stopEdit()
+        }
     }
 }

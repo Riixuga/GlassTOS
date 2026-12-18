@@ -370,6 +370,7 @@ enum class GlassPage(
         null,
         false,
         emptyList(),
+        options = listOf(GlassToggle.IOS_TILES_FOLDER),
         preview = true
     ),
     DYNAMIC_ISLAND(
