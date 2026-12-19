@@ -45,7 +45,6 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 fun PageScaffold(
     title: String,
     onBack: (() -> Unit)? = null,
-    largeTitle: Boolean = true,
     overlay: @Composable BoxScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
     pinned: (@Composable () -> Unit)? = null,
@@ -90,9 +89,7 @@ fun PageScaffold(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (largeTitle) {
-                    item(key = TITLE_KEY) { ScreenTitle(title, Modifier.graphicsLayer { alpha = 1f - collapse }) }
-                }
+                item(key = TITLE_KEY) { ScreenTitle(title, Modifier.graphicsLayer { alpha = 1f - collapse }) }
                 if (pinned != null) {
                     item(key = PINNED_KEY) {
                         Spacer(
