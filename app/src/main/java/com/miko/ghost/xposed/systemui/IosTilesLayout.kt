@@ -160,23 +160,26 @@ internal object IosLayout {
 
     private fun normalize(text: String): String = text.lowercase().filter { it.isLetterOrDigit() }
 
-    private fun isTile(view: View): Boolean = hasType(view, "TrQSTileView") || view.call("getTileSpec") != null
+    fun isTile(view: View): Boolean =
+        hasType(view, "TrQSTileView") || view.call("getTileSpec") != null || view.field("mTile") != null ||
+            view.javaClass.simpleName.contains("Tile", ignoreCase = true)
 
     private fun keyOf(view: View): String {
         val spec = (view.call("getTileSpec") as? String).orEmpty()
-        val tileClass = view.field("mTile")?.javaClass?.simpleName.orEmpty()
-        return normalize("$spec $tileClass")
+        val tileClass = view.field("mTile")?.javaClass?.simpleName.orEmpty().ifEmpty { view.javaClass.simpleName }
+        val desc = view.contentDescription?.toString().orEmpty()
+        return normalize("$spec $tileClass $desc")
     }
 
     fun connOf(key: String): Int = when {
-        key.contains("airplane") -> CONN_AIRPLANE
-        key.contains("hotspot") -> CONN_HOTSPOT
-        key.contains("wifi") -> CONN_WIFI
+        key.contains("airplane") || key.contains("flight") -> CONN_AIRPLANE
+        key.contains("hotspot") || key.contains("tether") -> CONN_HOTSPOT
+        key.contains("wifi") || key.contains("wlan") -> CONN_WIFI
         key.contains("bluetooth") || key.startsWith("bt") -> CONN_BLUETOOTH
-        key.contains("cell") || key.contains("mobile") || key.contains("internet") -> CONN_CELL
+        key.contains("cell") || key.contains("mobile") || key.contains("internet") || key.contains("data") || key.contains("sim") || key.contains("lte") -> CONN_CELL
         key.contains("vpn") -> CONN_VPN
         key.contains("nfc") -> CONN_NFC
-        key.contains("quickshare") || key.contains("nearbyshare") -> CONN_SHARE
+        key.contains("quickshare") || key.contains("nearbyshare") || key.contains("airdrop") || key.contains("share") -> CONN_SHARE
         else -> CONN_NONE
     }
 
@@ -204,13 +207,17 @@ internal object IosLayout {
     }
 
     private fun tileItem(view: View, owner: Int, m: IosMetrics, order: Int): IosItem? {
-        if (view.measuredWidth <= 0 || view.measuredHeight <= 0) return null
+        // A pass can run while a tile has not been measured yet (the header measures before its children). Its last
+        // laid-out size is used instead of dropping it, which left the tile at its stock position under the iOS grid.
+        val width = if (view.measuredWidth > 0) view.measuredWidth else view.width
+        val height = if (view.measuredHeight > 0) view.measuredHeight else view.height
+        if (width <= 0 || height <= 0) return null
         val spec = (view.call("getTileSpec") as? String).orEmpty()
         val tileClass = view.field("mTile")?.javaClass?.simpleName.orEmpty()
         val key = normalize("$spec $tileClass")
         val id = "tile:" + (if (spec.isNotEmpty()) spec else tileClass + order)
-        val cols = if (owner == OWNER_TILES) 1 else spanOf(view.measuredWidth, m.gapX, m.pitchX)
-        val rows = if (owner == OWNER_TILES) 1 else spanOf(view.measuredHeight, m.gapY, m.pitchY)
+        val cols = if (owner == OWNER_TILES) 1 else spanOf(width, m.gapX, m.pitchX)
+        val rows = if (owner == OWNER_TILES) 1 else spanOf(height, m.gapY, m.pitchY)
         return IosItem(id, view, owner, cols, rows, connOf(key), priorityOf(key, order), order)
     }
 
@@ -256,8 +263,10 @@ internal object IosLayout {
     }
 
     private fun blockItem(id: String, view: View, m: IosMetrics, order: Int): IosItem {
-        val cols = spanOf(view.measuredWidth, m.gapX, m.pitchX)
-        val rows = spanOf(view.measuredHeight, m.gapY, m.pitchY)
+        val width = if (view.measuredWidth > 0) view.measuredWidth else view.width
+        val height = if (view.measuredHeight > 0) view.measuredHeight else view.height
+        val cols = spanOf(max(1, width), m.gapX, m.pitchX)
+        val rows = spanOf(max(1, height), m.gapY, m.pitchY)
         return IosItem(id, view, OWNER_HEADER, cols, rows, CONN_NONE, 0, order)
     }
 
