@@ -544,27 +544,3 @@ shortcut tint, then the icon. While there is no backdrop frame yet the stock col
   card glass is drawn by `TranssionGlassOverlay` from the Tiles page. `overShade` is still set for the log.
 - Not compiled or run on a device here. Check the log for `ComposeLiquidGlass: dialog backdrop without the shade
   window = true` and that the tile dialog glass matches the tile it came from.
-
-## iOS folder and dialog glass, smooth tile moves
-
-- Screenshots showed three gaps in the iOS tiles layout: the 2x2 connectivity folder and its expanded dialog were drawn
-  with flat translucent paint instead of live glass (the tiles behind showed through and their labels doubled under
-  the card labels), the dialog appeared and vanished with no transition, and tiles that had not been measured yet in a
-  layout pass were skipped by `IosLayout.collect`, so they stayed at their stock position under the iOS grid.
-- `IosFolderView` now draws its card with `ComposeLiquidGlass.drawView` (TILES surface, `tileTint`, fallback flat
-  body) and keeps it alive while attached; `IosFolderDialog` draws every card with live glass (`tileTint`, or
-  `activeTileTint` when the tile is on), uses a stronger scrim (`SCRIM_ALPHA = 150`), fades and rises the cards in
-  (260 ms, `PathInterpolator(0.2, 0, 0, 1)`), fades them out on close (180 ms), and only removes the view after the
-  close animation. Icons, labels and colors follow the animation progress.
-- `IosTiles` slides a tile from its previous cell to the new one (240 ms, ease-out cubic). The slide moves layout
-  bounds only and never touches `translationX/Y`, `alpha` or `scale` of the stock views, so the stock open/close
-  animation keeps its own motion. It starts only after the new cell stays unchanged for 90 ms (`SETTLE_MS`) and only
-  when `stockBusy()` reports no transition on the tile or its containers (alpha/scale/ancestor translation not at
-  rest); otherwise the tile is placed at once with no slide. A running slide snaps to its cell when a transition
-  starts, and a repeated layout pass for the same cell leaves the slide alone (no restart, no shake). Tiles in a
-  container but not in the plan collapse to zero size. `IosLayout` falls back to the last laid-out size when
-  `measuredWidth/Height` is still 0.
-- Compiled with `./gradlew assembleRelease` on JDK 21 + Android SDK 37 (BUILD SUCCESSFUL). Not run on a device: no
-  phone attached and no `/dev/kvm` for an emulator. Check the log for `IosTiles.folder_glass` / `folder_dialog_glass`
-  draws and that the folder cards blur the wallpaper, the dialog opens/closes smoothly and tiles do not shake when
-  the page is opened or rearranged.

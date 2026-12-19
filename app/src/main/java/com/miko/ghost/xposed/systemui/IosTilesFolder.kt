@@ -1,13 +1,9 @@
 package com.miko.ghost.xposed.systemui
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -19,11 +15,7 @@ import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.PathInterpolator
 import android.widget.ImageView
-import com.miko.ghost.data.source.PrefKeys
-import com.miko.ghost.xposed.glass.ComposeLiquidGlass
-import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.field
 import java.util.WeakHashMap
@@ -130,7 +122,6 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rects = Array(SLOTS) { RectF() }
     private val area = RectF()
-    private val captureBounds = Rect()
     private var downX = 0f
     private var downY = 0f
 
@@ -203,13 +194,11 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        ComposeLiquidGlass.keepAlive(this, true)
         ui.post(ticker)
     }
 
     override fun onDetachedFromWindow() {
         ui.removeCallbacks(ticker)
-        ComposeLiquidGlass.keepAlive(this, false)
         super.onDetachedFromWindow()
     }
 
@@ -237,43 +226,16 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
         val height = this.height.toFloat()
         val radius = width * 0.24f
         area.set(0f, 0f, width, height)
-        if (!drawGlass(canvas, area, radius)) {
-            card.style = Paint.Style.FILL
-            card.color = Color.argb(46, 255, 255, 255)
-            canvas.drawRoundRect(area, radius, radius, card)
-            card.style = Paint.Style.STROKE
-            card.strokeWidth = Math.max(2f, width * 0.006f)
-            card.color = Color.argb(90, 255, 255, 255)
-            canvas.drawRoundRect(area, radius, radius, card)
-        }
+        card.style = Paint.Style.FILL
+        card.color = Color.argb(46, 255, 255, 255)
+        canvas.drawRoundRect(area, radius, radius, card)
+        card.style = Paint.Style.STROKE
+        card.strokeWidth = Math.max(2f, width * 0.006f)
+        card.color = Color.argb(90, 255, 255, 255)
+        canvas.drawRoundRect(area, radius, radius, card)
         for (slot in 0 until SLOTS) {
             val ref = refFor(SLOT_CONN[slot]) ?: continue
             drawButton(canvas, rects[slot], ref)
-        }
-    }
-
-    /** Live glass card (blur, refraction, rim) like the tiles; false keeps the flat body as fallback. */
-    private fun drawGlass(canvas: Canvas, rect: RectF, radius: Float): Boolean {
-        if (!GlassConfig.tilesActive || !isAttachedToWindow || width <= 0 || height <= 0) return false
-        val surface = GlassConfig.surface(PrefKeys.TILES)
-        val fraction = GlassConfig.tileTint
-        val tint = Color.argb((fraction * 255f).toInt().coerceIn(0, 255), 255, 255, 255)
-        val r = radius.coerceIn(0f, minOf(rect.width(), rect.height()) / 2f)
-        captureBounds.set(0, 0, width, height)
-        return Guard.run("IosTiles.folder_glass", false) {
-            ComposeLiquidGlass.drawView(
-                this,
-                canvas,
-                rect.left,
-                rect.top,
-                rect.width(),
-                rect.height(),
-                FloatArray(8) { r },
-                surface.blurRadiusPx,
-                tint,
-                surface.style,
-                captureBounds = captureBounds
-            )
         }
     }
 
@@ -308,7 +270,7 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
 internal class IosFolderDialog(
     context: Context,
     private val refs: List<IosTileRef>,
-    private val onClose: (View) -> Unit
+    private val onClose: () -> Unit
 ) : View(context) {
 
     private class Card(val ref: IosTileRef, val rect: RectF, val square: Boolean)
@@ -319,15 +281,10 @@ internal class IosFolderDialog(
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val label = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val sub = TextPaint(Paint.ANTI_ALIAS_FLAG)
-    private val captureBounds = Rect()
-    private val movingRect = RectF()
     private var downX = 0f
     private var downY = 0f
     private var downTime = 0L
     private var scale = 1f
-    private var progress = 0f
-    private var closing = false
-    private var animator: ValueAnimator? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -338,38 +295,11 @@ internal class IosFolderDialog(
 
     init {
         isClickable = true
+        scrim.color = Color.argb(110, 0, 0, 0)
+        label.color = Color.WHITE
         label.typeface = Typeface.DEFAULT_BOLD
+        sub.color = Color.argb(170, 255, 255, 255)
         sub.typeface = Typeface.DEFAULT
-    }
-
-    /** Plays the close animation first; the host removes the view when [onClose] fires. */
-    fun dismiss() {
-        if (closing) return
-        closing = true
-        ui.removeCallbacks(ticker)
-        animateTo(0f, CLOSE_MS) { onClose(this) }
-    }
-
-    private fun animateTo(target: Float, duration: Long, end: (() -> Unit)? = null) {
-        animator?.cancel()
-        val animation = ValueAnimator.ofFloat(progress, target)
-        animation.duration = duration
-        animation.interpolator = EASE
-        animation.addUpdateListener {
-            progress = it.animatedValue as Float
-            invalidate()
-        }
-        animation.addListener(object : AnimatorListenerAdapter() {
-            private var cancelled = false
-            override fun onAnimationCancel(a: Animator) {
-                cancelled = true
-            }
-            override fun onAnimationEnd(a: Animator) {
-                if (!cancelled) end?.invoke()
-            }
-        })
-        animator = animation
-        animation.start()
     }
 
     private fun refresh(): Boolean {
@@ -390,19 +320,11 @@ internal class IosFolderDialog(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         refresh()
-        ComposeLiquidGlass.keepAlive(this, true)
-        if (!closing) {
-            progress = 0f
-            animateTo(1f, OPEN_MS)
-        }
         ui.post(ticker)
     }
 
     override fun onDetachedFromWindow() {
-        animator?.cancel()
-        animator = null
         ui.removeCallbacks(ticker)
-        ComposeLiquidGlass.keepAlive(this, false)
         super.onDetachedFromWindow()
     }
 
@@ -445,81 +367,37 @@ internal class IosFolderDialog(
     }
 
     override fun onDraw(canvas: Canvas) {
-        val t = progress.coerceIn(0f, 1f)
-        val full = width.toFloat()
-        val heightF = height.toFloat()
-        scrim.color = Color.argb((SCRIM_ALPHA * t).toInt().coerceIn(0, 255), 0, 0, 0)
-        canvas.drawRect(0f, 0f, full, heightF, scrim)
-        if (t <= 0.001f) return
-        // Cards are offset by their own rect instead of a canvas translate: ComposeLiquidGlass.drawView takes the
-        // glass box in view coordinates and ignores canvas transforms, so a translated canvas made the glass sample
-        // a backdrop region shifted by the rise during the open animation.
-        val rise = (1f - t) * RISE_PX * scale
-        for (card in cards) {
-            movingRect.set(card.rect)
-            movingRect.offset(0f, rise)
-            drawCard(canvas, card, movingRect, t)
-        }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrim)
+        for (card in cards) drawCard(canvas, card)
     }
 
-    /** Live glass card with the Tiles surface and tint; false keeps the flat body as fallback. */
-    private fun drawGlass(canvas: Canvas, rect: RectF, radius: Float, active: Boolean, alpha: Float): Boolean {
-        if (!GlassConfig.tilesActive || !isAttachedToWindow || width <= 0 || height <= 0) return false
-        val surface = GlassConfig.surface(PrefKeys.TILES)
-        val fraction = if (active) GlassConfig.activeTileTint else GlassConfig.tileTint
-        val tint = Color.argb((fraction * 255f).toInt().coerceIn(0, 255), 255, 255, 255)
-        val r = radius.coerceIn(0f, minOf(rect.width(), rect.height()) / 2f)
-        captureBounds.set(0, 0, width, height)
-        return Guard.run("IosTiles.folder_dialog_glass", false) {
-            ComposeLiquidGlass.drawView(
-                this,
-                canvas,
-                rect.left,
-                rect.top,
-                rect.width(),
-                rect.height(),
-                FloatArray(8) { r },
-                surface.blurRadiusPx,
-                tint,
-                surface.style,
-                alpha = alpha,
-                captureBounds = captureBounds
-            )
-        }
-    }
-
-    private fun drawCard(canvas: Canvas, card: Card, rect: RectF, t: Float) {
+    private fun drawCard(canvas: Canvas, card: Card) {
+        val rect = card.rect
         val ref = card.ref
         val radius = if (card.square) 110f * scale else rect.height() / 2f
-        if (!drawGlass(canvas, rect, radius, ref.on, t)) {
-            fill.style = Paint.Style.FILL
-            fill.color = Color.argb(((if (ref.on) 70 else 44) * t).toInt().coerceIn(0, 255), 255, 255, 255)
-            canvas.drawRoundRect(rect, radius, radius, fill)
-            fill.style = Paint.Style.STROKE
-            fill.strokeWidth = Math.max(2f, 3f * scale)
-            fill.color = Color.argb((80 * t).toInt().coerceIn(0, 255), 255, 255, 255)
-            canvas.drawRoundRect(rect, radius, radius, fill)
-        }
+        fill.style = Paint.Style.FILL
+        fill.color = Color.argb(if (ref.on) 70 else 44, 255, 255, 255)
+        canvas.drawRoundRect(rect, radius, radius, fill)
+        fill.style = Paint.Style.STROKE
+        fill.strokeWidth = Math.max(2f, 3f * scale)
+        fill.color = Color.argb(80, 255, 255, 255)
+        canvas.drawRoundRect(rect, radius, radius, fill)
 
         val diameter = 112f * scale
         val iconLeft = rect.left + 28f * scale
         val iconTop = if (card.square) rect.top + 28f * scale else rect.centerY() - diameter / 2f
         fill.style = Paint.Style.FILL
         fill.color = if (ref.on) ref.accent() else Color.argb(64, 255, 255, 255)
-        fill.color = translucent(fill.color, t)
         canvas.drawCircle(iconLeft + diameter / 2f, iconTop + diameter / 2f, diameter / 2f, fill)
         val icon = ref.icon
         if (icon != null) {
             val half = diameter * 0.26f
             val cx = iconLeft + diameter / 2f
             val cy = iconTop + diameter / 2f
-            icon.alpha = (255 * t).toInt().coerceIn(0, 255)
             icon.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
             icon.draw(canvas)
         }
 
-        label.color = Color.argb((255 * t).toInt().coerceIn(0, 255), 255, 255, 255)
-        sub.color = Color.argb((170 * t).toInt().coerceIn(0, 255), 255, 255, 255)
         label.textSize = 46f * scale
         sub.textSize = 40f * scale
         val textLeft: Float
@@ -552,11 +430,11 @@ internal class IosFolderDialog(
                 val held = SystemClock.uptimeMillis() - downTime
                 val card = cardAt(event.x, event.y)
                 if (card == null) {
-                    dismiss()
+                    onClose()
                 } else if (cardAt(downX, downY) === card) {
                     if (held > LONG_PRESS_MS) {
                         card.ref.longClick()
-                        dismiss()
+                        onClose()
                     } else {
                         card.ref.click()
                         ui.postDelayed({ if (refresh()) invalidate() }, 250L)
@@ -574,17 +452,9 @@ internal class IosFolderDialog(
         return null
     }
 
-    private fun translucent(color: Int, t: Float): Int =
-        Color.argb((Color.alpha(color) * t).toInt().coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
-
     private companion object {
         const val REFRESH_MS = 500L
         const val LONG_PRESS_MS = 450L
-        const val SCRIM_ALPHA = 150
-        const val RISE_PX = 46f
-        const val OPEN_MS = 260L
-        const val CLOSE_MS = 180L
-        val EASE = PathInterpolator(0.2f, 0f, 0f, 1f)
         val SQUARE_ORDER = intArrayOf(CONN_WIFI, CONN_SHARE, CONN_CELL, CONN_BLUETOOTH)
         val PILL_ORDER = intArrayOf(CONN_HOTSPOT, CONN_VPN, CONN_NFC)
     }

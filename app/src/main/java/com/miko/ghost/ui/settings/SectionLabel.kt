@@ -11,7 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.miko.ghost.ui.components.AppIcon
-import com.miko.ghost.ui.theme.OnInkMuted
+import com.miko.ghost.ui.theme.Accent
 
 @Composable
 internal fun SectionLabel(text: String, modifier: Modifier = Modifier, @DrawableRes icon: Int? = null) {
@@ -20,7 +20,7 @@ internal fun SectionLabel(text: String, modifier: Modifier = Modifier, @Drawable
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (icon != null) AppIcon(icon, tint = OnInkMuted, size = 16.dp)
-        Text(text, style = MaterialTheme.typography.labelLarge, color = OnInkMuted)
+        if (icon != null) AppIcon(icon, tint = Accent, size = 16.dp)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = Accent)
     }
 }

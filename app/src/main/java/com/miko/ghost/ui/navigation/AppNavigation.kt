@@ -13,8 +13,6 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.miko.ghost.di.AppContainer
 import com.miko.ghost.ui.about.AboutScreen
-import com.miko.ghost.ui.licenses.LicensesScreen
-import com.miko.ghost.ui.licenses.licensesViewModelFactory
 import com.miko.ghost.ui.onboarding.OnboardingScreen
 import com.miko.ghost.ui.onboarding.onboardingViewModelFactory
 import com.miko.ghost.ui.settings.GlassPageScreen
@@ -73,10 +71,7 @@ fun AppNavigation(container: AppContainer) {
                 StatusScreen(viewModel(factory = statusViewModelFactory(container)), onBack = { back() })
             }
             entry<AboutRoute> {
-                AboutScreen(onBack = { back() }, onOpenLicenses = { backStack.add(LicensesRoute) })
-            }
-            entry<LicensesRoute> {
-                LicensesScreen(viewModel(factory = licensesViewModelFactory(container)), onBack = { back() })
+                AboutScreen(onBack = { back() })
             }
         }
     )
