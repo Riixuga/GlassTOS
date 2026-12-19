@@ -14,8 +14,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The iOS tiles editor. It sits on top of the control center while editing and only draws and listens: an outline and
- * a badge on every block, a resize handle on every tile, a ghost while one is dragged, and three buttons at the
+ * The iOS tiles editor. It sits on top of the control center while editing and only draws and listens: a badge on
+ * every block, a resize handle on every tile, a ghost while one is dragged, and three buttons at the
  * bottom. What a drop or a badge tap
  * means is decided by the [Host], which stores the new arrangement and lays the panel out again.
  *
@@ -174,10 +174,6 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
 
     private fun drawCell(canvas: Canvas, cell: Cell, strength: Float) {
         val rect = cell.rect
-        val radius = radiusOf(rect)
-        val alpha = (strength * (if (cell.hidden) 110 else 230)).toInt()
-        outline.color = Color.argb(alpha, 255, 255, 255)
-        canvas.drawRoundRect(rect, radius, radius, outline)
         val cx = rect.left + BADGE_INSET
         val cy = rect.top + BADGE_INSET
         fill.style = Paint.Style.FILL

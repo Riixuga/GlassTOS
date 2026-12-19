@@ -133,6 +133,7 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rects = Array(SLOTS) { RectF() }
     private val area = RectF()
+    private val pulseStart = LongArray(SLOTS) { -PULSE_MS }
     private var downX = 0f
     private var downY = 0f
     private var animateUntil = 0L
@@ -206,7 +207,9 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
             val ref = refFor(SLOT_CONN[slot])
             if (ref != null) {
                 ref.click()
-                animateUntil = SystemClock.uptimeMillis() + FOLLOW_FOR_MS
+                val now = SystemClock.uptimeMillis()
+                pulseStart[slot] = now
+                animateUntil = now + FOLLOW_FOR_MS
                 ui.removeCallbacks(follow)
                 ui.post(follow)
                 return
@@ -259,9 +262,10 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
             card.color = Color.argb(90, 255, 255, 255)
             canvas.drawRoundRect(area, radius, radius, card)
         }
+        val now = SystemClock.uptimeMillis()
         for (slot in 0 until SLOTS) {
             val ref = refFor(SLOT_CONN[slot]) ?: continue
-            drawButton(canvas, rects[slot], ref)
+            drawButton(canvas, rects[slot], ref, now, slot)
         }
     }
 
@@ -271,10 +275,11 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
             TranssionGlassOverlay.drawTiles(this, canvas, rect, radius, null, 1f)
         }
 
-    private fun drawButton(canvas: Canvas, rect: RectF, ref: IosTileRef) {
+    private fun drawButton(canvas: Canvas, rect: RectF, ref: IosTileRef, now: Long, slot: Int) {
         fill.style = Paint.Style.FILL
         fill.color = if (ref.on) ref.accent() else Color.argb(64, 255, 255, 255)
-        val radius = rect.width() / 2f
+        val pulse = pulseOf(now, pulseStart[slot])
+        val radius = rect.width() / 2f * pulse
         canvas.drawCircle(rect.centerX(), rect.centerY(), radius, fill)
         val icon = ref.icon ?: return
         val half = radius * 0.5f
@@ -287,11 +292,18 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
         icon.draw(canvas)
     }
 
+    /** One short bump of the tapped button, drawn on the button itself. */
+    private fun pulseOf(now: Long, start: Long): Float {
+        val t = ((now - start).toFloat() / PULSE_MS).coerceIn(0f, 1f)
+        return 1f + 0.14f * kotlin.math.sin(Math.PI.toFloat() * t)
+    }
+
     private companion object {
         const val SLOTS = 7
         const val REFRESH_MS = 1000L
         const val FOLLOW_MS = 16L
         const val FOLLOW_FOR_MS = 1400L
+        const val PULSE_MS = 240L
         val SLOT_CONN = intArrayOf(CONN_AIRPLANE, CONN_SHARE, CONN_WIFI, CONN_CELL, CONN_BLUETOOTH, CONN_HOTSPOT, CONN_VPN)
     }
 }
@@ -311,7 +323,7 @@ internal class IosFolderDialog(
 
     private val cards = ArrayList<Card>()
     private val ui = Handler(Looper.getMainLooper())
-    private val scrim = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pulseStart = WeakHashMap<IosTileRef, Long>()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val label = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val sub = TextPaint(Paint.ANTI_ALIAS_FLAG)
@@ -324,11 +336,21 @@ internal class IosFolderDialog(
     private var progress = 0f
     private var closing = false
     private var animator: ValueAnimator? = null
+    private var followUntil = 0L
 
     private val ticker = object : Runnable {
         override fun run() {
             if (refresh()) invalidate()
             ui.postDelayed(this, REFRESH_MS)
+        }
+    }
+
+    /** Follows a toggled tile frame by frame for a moment so its card updates and pulses in place. */
+    private val follow = object : Runnable {
+        override fun run() {
+            refresh()
+            invalidate()
+            if (SystemClock.uptimeMillis() < followUntil) ui.postDelayed(this, FOLLOW_MS)
         }
     }
 
@@ -397,6 +419,7 @@ internal class IosFolderDialog(
         animator?.cancel()
         animator = null
         ui.removeCallbacks(ticker)
+        ui.removeCallbacks(follow)
         super.onDetachedFromWindow()
     }
 
@@ -440,11 +463,10 @@ internal class IosFolderDialog(
 
     override fun onDraw(canvas: Canvas) {
         val t = progress.coerceIn(0f, 1f)
-        val full = width.toFloat()
-        val heightF = height.toFloat()
-        scrim.color = Color.argb((SCRIM_ALPHA * t).toInt().coerceIn(0, 255), 0, 0, 0)
-        canvas.drawRect(0f, 0f, full, heightF, scrim)
+        // No dim layer of its own: the control center behind the dialog is faded out by IosTiles.fadeContent, so
+        // the dim cannot stack with the glass body of the cards.
         if (t <= 0.001f) return
+        val now = SystemClock.uptimeMillis()
         // Cards are offset by their own rect instead of a canvas translate: ComposeLiquidGlass.drawView takes the
         // glass box in view coordinates and ignores canvas transforms, so a translated canvas made the glass sample
         // a backdrop region shifted by the rise during the open animation.
@@ -452,7 +474,7 @@ internal class IosFolderDialog(
         for (card in cards) {
             movingRect.set(card.rect)
             movingRect.offset(0f, rise)
-            drawCard(canvas, card, movingRect, t)
+            drawCard(canvas, card, movingRect, t, now)
         }
     }
 
@@ -465,7 +487,7 @@ internal class IosFolderDialog(
         }
     }
 
-    private fun drawCard(canvas: Canvas, card: Card, rect: RectF, t: Float) {
+    private fun drawCard(canvas: Canvas, card: Card, rect: RectF, t: Float, now: Long) {
         val ref = card.ref
         val radius = if (card.square) 110f * scale else rect.height() / 2f
         if (!drawGlass(canvas, rect, radius, t)) {
@@ -478,9 +500,11 @@ internal class IosFolderDialog(
             canvas.drawRoundRect(rect, radius, radius, fill)
         }
 
-        val diameter = 112f * scale
-        val iconLeft = rect.left + 28f * scale
-        val iconTop = if (card.square) rect.top + 28f * scale else rect.centerY() - diameter / 2f
+        val pulse = pulseOf(now, pulseStart[ref] ?: -PULSE_MS)
+        val diameter = 112f * scale * pulse
+        val box = 112f * scale
+        val iconLeft = rect.left + 28f * scale + (box - diameter) / 2f
+        val iconTop = (if (card.square) rect.top + 28f * scale else rect.centerY() - box / 2f) + (box - diameter) / 2f
         fill.style = Paint.Style.FILL
         fill.color = if (ref.on) ref.accent() else Color.argb(64, 255, 255, 255)
         fill.color = translucent(fill.color, t)
@@ -507,7 +531,7 @@ internal class IosFolderDialog(
             labelY = rect.bottom - 100f * scale
             subY = rect.bottom - 44f * scale
         } else {
-            textLeft = iconLeft + diameter + 28f * scale
+            textLeft = rect.left + 28f * scale + box + 28f * scale
             labelY = rect.centerY() - 4f * scale
             subY = rect.centerY() + 46f * scale
         }
@@ -535,8 +559,13 @@ internal class IosFolderDialog(
                         card.ref.longClick()
                         dismiss()
                     } else {
+                        val now = SystemClock.uptimeMillis()
                         card.ref.click()
-                        ui.postDelayed({ if (refresh()) invalidate() }, 250L)
+                        pulseStart[card.ref] = now
+                        followUntil = now + FOLLOW_FOR_MS
+                        ui.removeCallbacks(follow)
+                        ui.post(follow)
+                        invalidate()
                     }
                 }
             }
@@ -554,10 +583,18 @@ internal class IosFolderDialog(
     private fun translucent(color: Int, t: Float): Int =
         Color.argb((Color.alpha(color) * t).toInt().coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
 
+    /** One short bump of the tapped card icon, drawn on the card itself. */
+    private fun pulseOf(now: Long, start: Long): Float {
+        val p = ((now - start).toFloat() / PULSE_MS).coerceIn(0f, 1f)
+        return 1f + 0.14f * kotlin.math.sin(Math.PI.toFloat() * p)
+    }
+
     private companion object {
         const val REFRESH_MS = 500L
+        const val FOLLOW_MS = 16L
+        const val FOLLOW_FOR_MS = 500L
+        const val PULSE_MS = 260L
         const val LONG_PRESS_MS = 450L
-        const val SCRIM_ALPHA = 150
         const val RISE_PX = 46f
         const val OPEN_MS = 260L
         const val CLOSE_MS = 180L

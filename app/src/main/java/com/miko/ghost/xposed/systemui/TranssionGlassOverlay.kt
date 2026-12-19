@@ -88,11 +88,19 @@ object TranssionGlassOverlay {
         val mediaClass = HookEnv.findClass(MEDIA_VIEW)
         val itemBgClass = HookEnv.findClass(QS_ITEM_BG)
         hooks += iconFrameClass.hookAll("onDraw") { chain ->
-            around(inTile, chain.thisObject as? View) { chain.proceed() }
+            val view = chain.thisObject as? View
+            // A resized tile draws its own small plain icon circle as the frame background, no stock frame glass.
+            if (view != null && resizedRadius(view) > 0f) {
+                null
+            } else {
+                around(inTile, view) { chain.proceed() }
+            }
         }
         hooks += HookEnv.findClass(TR_ICON_FRAME).hookAllAfter("onDraw") { chain, _ ->
             val view = chain.thisObject as? View ?: return@hookAllAfter
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
+            // A tile the iOS layout made bigger is drawn by its own tile view (see resized_tile below).
+            if (resizedRadius(view) > 0f) return@hookAllAfter
             if (bigTile(view)) {
                 // The round button inside the wide Wi-Fi / mobile data tiles is a glass button of the Footer buttons
                 // page, in both states; the tint of the active one comes from there too.
@@ -117,19 +125,21 @@ object TranssionGlassOverlay {
             }
         }
         hooks += HookEnv.findClass(TR_TILE_VIEW).hookAll("onDraw") { chain ->
-            around(inTile, chain.thisObject as? View) { chain.proceed() }
-        }
-        // A tile that takes more than one cell in the iOS tiles layout is drawn as one glass body of its full size,
-        // active or not, with the corner radius the layout gave it.
-        hooks += HookEnv.findClass(TR_TILE_VIEW).hookAllAfter("onDraw") { chain, _ ->
-            val view = chain.thisObject as? View ?: return@hookAllAfter
-            val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
-            if (!GlassConfig.tilesActive) return@hookAllAfter
-            val radius = resizedRadius(view)
-            if (radius <= 0f || view.width < MIN_SIZE || view.height < MIN_SIZE) return@hookAllAfter
-            Guard.run("TranssionGlassOverlay.resized_tile", Unit) {
-                scratch.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
-                withView(view) { drawSurface(canvas, scratch, radius, PrefKeys.TILES) }
+            val view = chain.thisObject as? View
+            val radius = if (view != null) resizedRadius(view) else 0f
+            if (view != null && radius > 0f && GlassConfig.tilesActive) {
+                // A tile that takes more than one cell is drawn as one glass body of its full size before its own
+                // icon and labels, so they stay sharp on top and no white stock body shows under it.
+                val canvas = chain.args.firstOrNull() as? Canvas
+                if (canvas != null && view.width >= MIN_SIZE && view.height >= MIN_SIZE) {
+                    Guard.run("TranssionGlassOverlay.resized_tile", Unit) {
+                        scratch.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
+                        withView(view) { drawSurface(canvas, scratch, radius, PrefKeys.TILES) }
+                    }
+                }
+                null
+            } else {
+                around(inTile, view) { chain.proceed() }
             }
         }
         hooks += HookEnv.findClass(TR_SEEKBAR).hookAll("onDraw") { chain ->
@@ -242,6 +252,10 @@ object TranssionGlassOverlay {
                 return@hookAllAfter
             }
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
+            val marked = liveView.get() ?: foundView
+            if (marked != null && resizedRadius(marked) > 0f &&
+                (tileViewType?.isInstance(marked) == true || iconFrameType?.isInstance(marked) == true)
+            ) return@hookAllAfter
             if (bigTileIconFrame(liveView.get() ?: foundView)) return@hookAllAfter
             if (!hadLive && foundView != null) liveView.set(foundView)
             foundView?.let { ComposeLiquidGlass.keepAlive(it, true) }
@@ -518,6 +532,8 @@ object TranssionGlassOverlay {
                 // The wide Wi-Fi / mobile data tiles carry no tint at all; only the round button inside them does
                 // (Footer buttons page).
                 bigTile(view) -> 0f
+                // Resized tiles never take the white active tint: they stay dark glass in both states.
+                resizedRadius(view) > 0f -> GlassConfig.tileTint
                 active -> GlassConfig.activeTileTint
                 else -> GlassConfig.tileTint
             }
