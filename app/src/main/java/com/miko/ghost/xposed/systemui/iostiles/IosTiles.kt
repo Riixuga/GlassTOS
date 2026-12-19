@@ -148,6 +148,7 @@ object IosTiles {
             if (slot.item.owner != OWNER_HEADER) continue
             place(slot, plan.inset + slot.col * plan.pitchX, slot.row * plan.pitchY)
         }
+        collapseStray(body.header, plan.slots)
     }
 
     private fun onGroupLayout(target: Any?) {
@@ -159,6 +160,7 @@ object IosTiles {
             if (slot.item.owner != OWNER_GROUP) continue
             place(slot, slot.col * plan.pitchX, slot.row * plan.pitchY)
         }
+        collapseStray(group, plan.slots)
     }
 
     private fun onTilesMeasure(target: Any?) {
@@ -186,6 +188,7 @@ object IosTiles {
             place(slot, x, slot.row * plan.pitchY)
             if (slot.item.id == ID_FOLDER) reportFolder(slot, tiles)
         }
+        collapseStray(tiles, plan.slots)
     }
 
     // Arrangement --------------------------------------------------------------------------------------------
@@ -268,6 +271,17 @@ object IosTiles {
         body.content.requestLayout()
     }
 
+    /** Tiles that are in the container but not in the plan go to zero size, so no stock position shows through. */
+    private fun collapseStray(container: ViewGroup, slots: List<IosSlot>) {
+        val known = HashSet<View>()
+        for (slot in slots) known.add(slot.item.view)
+        for (index in 0 until container.childCount) {
+            val child = container.getChildAt(index)
+            if (!IosLayout.isTile(child) || known.contains(child)) continue
+            child.layout(0, 0, 0, 0)
+        }
+    }
+
     private fun deactivate(header: ViewGroup) {
         stopEdit()
         closeDialog()
@@ -332,7 +346,7 @@ object IosTiles {
         closeDialog()
         val refs = ArrayList<IosTileRef>()
         for (member in holder.view.currentMembers()) refs.add(IosTileRef(member.view, member.conn))
-        val view = IosFolderDialog(root.context, refs) { closeDialog() }
+        val view = IosFolderDialog(root.context, refs) { removeDialog(it) }
         root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         dialog = view
         holder.layer.visibility = View.INVISIBLE
@@ -345,12 +359,16 @@ object IosTiles {
     }
 
     private fun closeDialog() {
+        dialog?.dismiss()
+    }
+
+    private fun removeDialog(view: View) {
+        if (dialog !== view) return
+        dialog = null
         val scroll = dialogScroll?.get()
         dialogScroll = null
         if (scroll != null) scroll.alpha = dialogScrollAlpha
         for (holder in folders.values.toList()) holder.layer.visibility = View.VISIBLE
-        val view = dialog ?: return
-        dialog = null
         (view.parent as? ViewGroup)?.removeView(view)
     }
 
