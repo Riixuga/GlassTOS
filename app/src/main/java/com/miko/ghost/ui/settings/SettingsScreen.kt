@@ -39,7 +39,9 @@ fun SettingsScreen(
         .graphicsLayer { alpha = dim }
 
     PageScaffold(
-        title = stringResource(R.string.app_name),
+        // The hero card carries the app name, so the bar stays empty on the home screen.
+        title = "",
+        largeTitle = false,
         overlay = {
             HomeMenu(
                 visible = menuOpen,
@@ -57,6 +59,9 @@ fun SettingsScreen(
             item(key = "restart") { RestartBanner(state.restart, state.status.safeMode, viewModel::onRestart, Modifier.animateItem()) }
         }
         if (!state.loaded) return@PageScaffold
+        item(key = "hero") {
+            HeroCard(state.status, Modifier.animateItem())
+        }
         item(key = "master") {
             MasterCard(enabled) { viewModel.onToggle(GlassToggle.ENABLED, it) }
         }

@@ -11,23 +11,29 @@ import android.view.View
 import android.view.ViewConfiguration
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * The iOS tiles editor. It sits on top of the control center while editing and only draws and listens: an outline and
- * a badge on every block, a ghost while one is dragged, and three buttons at the bottom. What a drop or a badge tap
+ * a badge on every block, a resize handle on every tile, a ghost while one is dragged, and three buttons at the
+ * bottom. What a drop or a badge tap
  * means is decided by the [Host], which stores the new arrangement and lays the panel out again.
  *
  * Block rectangles are in window coordinates, so the editor draws with the view's own window offset removed.
  */
 internal class IosTilesEditor(context: Context, private val host: Host) : View(context) {
 
-    class Cell(val id: String, val rect: RectF, val hidden: Boolean)
+    class Cell(val id: String, val rect: RectF, val hidden: Boolean, val cols: Int, val rows: Int)
 
     interface Host {
         fun cells(): List<Cell>
+        /** Cell pitch and gap in pixels: pitchX, pitchY, gapX, gapY. */
+        fun cellMetrics(): FloatArray?
         fun snap(id: String, left: Float, top: Float): RectF?
         fun drop(id: String, left: Float, top: Float)
         fun toggle(id: String)
+        fun resizable(id: String): Boolean
+        fun resize(id: String, cols: Int, rows: Int)
         fun reset()
         fun tiles()
         fun done()
@@ -52,6 +58,19 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
     private var start = RectF()
     private val ghost = RectF()
     private var target: RectF? = null
+
+    // Resizing: the cell's rectangle at the start, the shape it would get now and the cell pitch it snaps to.
+    private var resizing = false
+    private val resizeStart = RectF()
+    private var resizeRect: RectF? = null
+    private var resizeCols = 1
+    private var resizeRows = 1
+    private var startCols = 1
+    private var startRows = 1
+    private var pitchX = 1f
+    private var pitchY = 1f
+    private var gapX = 0f
+    private var gapY = 0f
 
     init {
         isClickable = true
@@ -118,11 +137,40 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
             outline.color = Color.WHITE
             canvas.drawRoundRect(ghost, radiusOf(ghost), radiusOf(ghost), outline)
         }
+        val shape = resizeRect
+        if (resizing && shape != null) {
+            val radius = radiusOf(shape)
+            fill.style = Paint.Style.FILL
+            fill.color = Color.argb(65, 10, 132, 255)
+            canvas.drawRoundRect(shape, radius, radius, fill)
+            outline.color = Color.argb(235, 10, 132, 255)
+            outline.strokeWidth = 5f
+            canvas.drawRoundRect(shape, radius, radius, outline)
+            text.color = Color.WHITE
+            text.textSize = 44f
+            canvas.drawText(resizeCols.toString() + "×" + resizeRows, shape.centerX(), shape.centerY() + 15f, text)
+            outline.strokeWidth = 4f
+        }
         canvas.restore()
     }
 
-    /** One-row blocks are fully rounded, two-row blocks (media, sliders, folder) keep a softer corner. */
-    private fun radiusOf(rect: RectF): Float = min(rect.width(), rect.height()) / 2f * (if (rect.height() > 260f) 0.5f else 1f)
+    /** Wide and tall shapes and small ones are fully rounded, a big square keeps a softer corner. */
+    private fun radiusOf(rect: RectF): Float {
+        val width = rect.width()
+        val height = rect.height()
+        val shortSide = min(width, height)
+        return if (height > width * 1.3f || width > height * 1.3f || shortSide <= 260f) shortSide / 2f else shortSide * 0.28f
+    }
+
+    private fun handleRect(rect: RectF): RectF =
+        RectF(rect.right - HANDLE_SIZE - BADGE_INSET, rect.bottom - HANDLE_SIZE - BADGE_INSET, rect.right - BADGE_INSET, rect.bottom - BADGE_INSET)
+
+    private fun onHandle(cell: Cell, x: Float, y: Float): Boolean {
+        if (!host.resizable(cell.id)) return false
+        val area = handleRect(cell.rect)
+        area.inset(-HANDLE_SLOP, -HANDLE_SLOP)
+        return area.contains(x, y)
+    }
 
     private fun drawCell(canvas: Canvas, cell: Cell, strength: Float) {
         val rect = cell.rect
@@ -138,6 +186,26 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         val arm = BADGE_RADIUS * 0.45f
         canvas.drawLine(cx - arm, cy, cx + arm, cy, glyph)
         if (cell.hidden) canvas.drawLine(cx, cy - arm, cx, cy + arm, glyph)
+        if (!host.resizable(cell.id)) return
+        val handle = handleRect(rect)
+        fill.style = Paint.Style.FILL
+        fill.color = Color.argb((strength * 220).toInt(), 255, 255, 255)
+        canvas.drawRoundRect(handle, 14f, 14f, fill)
+        glyph.color = Color.argb((strength * 255).toInt(), 0, 0, 0)
+        val centerX = handle.centerX()
+        val centerY = handle.centerY()
+        val half = handle.width() / 2f * 0.42f
+        val x0 = centerX - half
+        val y0 = centerY + half
+        val x1 = centerX + half
+        val y1 = centerY - half
+        canvas.drawLine(x0, y0, x1, y1, glyph)
+        val tick = half * 0.45f
+        canvas.drawLine(x1, y1, x1 - tick, y1, glyph)
+        canvas.drawLine(x1, y1, x1, y1 + tick, glyph)
+        canvas.drawLine(x0, y0, x0 + tick, y0, glyph)
+        canvas.drawLine(x0, y0, x0, y0 - tick, glyph)
+        glyph.color = Color.WHITE
     }
 
     private fun drawChrome(canvas: Canvas) {
@@ -184,6 +252,8 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
                 reload()
                 pending = NONE
                 dragging = false
+                resizing = false
+                resizeRect = null
                 downX = wx
                 downY = wy
                 val button = chromeAt(event.x, event.y)
@@ -196,6 +266,19 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
                         pendingId = cell.id
                         if (onBadge(cell, wx, wy)) {
                             pending = TOGGLE
+                        } else if (onHandle(cell, wx, wy)) {
+                            pending = RESIZE
+                            resizeStart.set(cell.rect)
+                            resizeRect = RectF(cell.rect)
+                            resizeCols = cell.cols
+                            resizeRows = cell.rows
+                            startCols = cell.cols
+                            startRows = cell.rows
+                            val metrics = host.cellMetrics()
+                            pitchX = metrics?.get(0) ?: 1f
+                            pitchY = metrics?.get(1) ?: 1f
+                            gapX = metrics?.get(2) ?: 0f
+                            gapY = metrics?.get(3) ?: 0f
                         } else {
                             pending = DRAG
                             start = RectF(cell.rect)
@@ -204,6 +287,26 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                if (pending == RESIZE) {
+                    val dx = wx - downX
+                    val dy = wy - downY
+                    if (!resizing && (abs(dx) > slop || abs(dy) > slop)) resizing = true
+                    if (resizing) {
+                        val cols = ((resizeStart.width() + dx + gapX) / pitchX).roundToInt().coerceIn(1, MAX_RESIZE)
+                        val rows = ((resizeStart.height() + dy + gapY) / pitchY).roundToInt().coerceIn(1, MAX_RESIZE)
+                        if (cols != resizeCols || rows != resizeRows) {
+                            resizeCols = cols
+                            resizeRows = rows
+                            resizeRect?.set(
+                                resizeStart.left,
+                                resizeStart.top,
+                                resizeStart.left + cols * pitchX - gapX,
+                                resizeStart.top + rows * pitchY - gapY
+                            )
+                            invalidate()
+                        }
+                    }
+                }
                 if (pending == DRAG) {
                     if (!dragging && (abs(wx - downX) > slop || abs(wy - downY) > slop)) dragging = true
                     if (dragging) {
@@ -217,6 +320,21 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
             MotionEvent.ACTION_UP -> {
                 if (dragging) {
                     host.drop(pendingId, ghost.left, ghost.top)
+                } else if (pending == RESIZE) {
+                    if (resizing) {
+                        if (resizeCols != startCols || resizeRows != startRows) host.resize(pendingId, resizeCols, resizeRows)
+                    } else {
+                        // A tap on the handle steps through the shapes: 1x1, 1x2, 2x1, 2x2.
+                        val cell = cellAt(wx, wy)
+                        if (cell != null && cell.id == pendingId && onHandle(cell, wx, wy)) {
+                            var index = -1
+                            for (position in SHAPES.indices) {
+                                if (SHAPES[position].first == cell.cols && SHAPES[position].second == cell.rows) index = position
+                            }
+                            val next = SHAPES[(if (index >= 0) index + 1 else 0) % SHAPES.size]
+                            host.resize(pendingId, next.first, next.second)
+                        }
+                    }
                 } else if (pending == TOGGLE) {
                     val cell = cellAt(wx, wy)
                     if (cell != null && cell.id == pendingId && onBadge(cell, wx, wy)) host.toggle(pendingId)
@@ -237,6 +355,8 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
     private fun finishTouch() {
         pending = NONE
         dragging = false
+        resizing = false
+        resizeRect = null
         target = null
         if (isAttachedToWindow) reload()
     }
@@ -247,9 +367,14 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         const val DRAG = 1
         const val TOGGLE = 2
         const val CHROME = 3
+        const val RESIZE = 4
+        const val MAX_RESIZE = 2
+        const val HANDLE_SIZE = 64f
+        const val HANDLE_SLOP = 16f
         const val BADGE_INSET = 20f
         const val BADGE_RADIUS = 32f
         const val BADGE_HIT = 56f
         val LABELS = arrayOf("Reset", "Tiles", "Done")
+        val SHAPES = listOf(Pair(1, 1), Pair(1, 2), Pair(2, 1), Pair(2, 2))
     }
 }

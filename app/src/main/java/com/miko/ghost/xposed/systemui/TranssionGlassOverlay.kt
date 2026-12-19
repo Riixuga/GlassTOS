@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
@@ -21,6 +22,7 @@ import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.intercept
 import com.miko.ghost.xposed.hook.setField
+import com.miko.ghost.xposed.systemui.iostiles.IosTiles
 import io.github.libxposed.api.XposedInterface.Chain
 
 /**
@@ -103,6 +105,8 @@ object TranssionGlassOverlay {
             }
             if (!GlassConfig.tilesActive) return@hookAllAfter
             if ((view.field("mState") as? Int) != STATE_ACTIVE) return@hookAllAfter
+            // A tile the iOS layout made bigger gets one glass body over its whole size (see resized_tile below).
+            if (resizedRadius(view) > 0f) return@hookAllAfter
             Guard.run("TranssionGlassOverlay.active_tile", Unit) {
                 if (!loggedActiveTile) {
                     loggedActiveTile = true
@@ -114,6 +118,19 @@ object TranssionGlassOverlay {
         }
         hooks += HookEnv.findClass(TR_TILE_VIEW).hookAll("onDraw") { chain ->
             around(inTile, chain.thisObject as? View) { chain.proceed() }
+        }
+        // A tile that takes more than one cell in the iOS tiles layout is drawn as one glass body of its full size,
+        // active or not, with the corner radius the layout gave it.
+        hooks += HookEnv.findClass(TR_TILE_VIEW).hookAllAfter("onDraw") { chain, _ ->
+            val view = chain.thisObject as? View ?: return@hookAllAfter
+            val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
+            if (!GlassConfig.tilesActive) return@hookAllAfter
+            val radius = resizedRadius(view)
+            if (radius <= 0f || view.width < MIN_SIZE || view.height < MIN_SIZE) return@hookAllAfter
+            Guard.run("TranssionGlassOverlay.resized_tile", Unit) {
+                scratch.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
+                withView(view) { drawSurface(canvas, scratch, radius, PrefKeys.TILES) }
+            }
         }
         hooks += HookEnv.findClass(TR_SEEKBAR).hookAll("onDraw") { chain ->
             inVolume.set(true)
@@ -275,6 +292,37 @@ object TranssionGlassOverlay {
             flag.set(false)
             liveView.set(previous)
         }
+    }
+
+    /**
+     * The tile glass for views of the iOS tiles that are not stock tiles (the connectivity folder and its dialog):
+     * the same surface, tint and live backdrop as the tiles. [captureBounds] is the view-local area the backdrop
+     * capture must cover, [alpha] fades the whole surface. False when the tile glass is off.
+     */
+    fun drawTiles(view: View, canvas: Canvas, rect: RectF, radius: Float, captureBounds: Rect?, alpha: Float): Boolean {
+        if (!GlassConfig.tilesActive) return false
+        if (rect.width() < MIN_SIZE || rect.height() < MIN_SIZE) return false
+        if (alpha <= 0.01f) return true
+        val layer = if (alpha < 0.999f) canvas.saveLayerAlpha(rect, (alpha * 255f).toInt().coerceIn(0, 255)) else -1
+        try {
+            withView(view) { drawSurface(canvas, rect, radius, PrefKeys.TILES, captureBounds) }
+        } finally {
+            if (layer >= 0) canvas.restoreToCount(layer)
+        }
+        return true
+    }
+
+    /** Corner radius the iOS layout gave to this tile or to the tile it sits in, 0 when it kept its stock size. */
+    private fun resizedRadius(view: View?): Float {
+        var current: View? = view
+        var depth = 0
+        while (current != null && depth < 5) {
+            val radius = IosTiles.cornerRadius(current)
+            if (radius > 0f) return radius
+            current = current.parent as? View
+            depth++
+        }
+        return 0f
     }
 
     private inline fun withView(view: View, block: () -> Unit) {
@@ -518,7 +566,7 @@ object TranssionGlassOverlay {
         drawSurface(canvas, volumeRect, half, PrefKeys.VOLUME)
     }
 
-    private fun drawSurface(canvas: Canvas, rect: RectF, radius: Float, key: String) {
+    private fun drawSurface(canvas: Canvas, rect: RectF, radius: Float, key: String, captureBounds: Rect? = null) {
         liveView.get()?.let { ComposeLiquidGlass.keepAlive(it, true) }
         val width = rect.width()
         val height = rect.height()
@@ -526,7 +574,7 @@ object TranssionGlassOverlay {
         // Real glass first: ComposeLiquidGlass samples the live backdrop, so the surface gets blur and refraction
         // instead of only the flat body and the rim drawn below. It returns false until the first capture frame
         // exists (and whenever the capture is unavailable), and then the flat body is the fallback.
-        if (drawLive(canvas, rect, radius, key)) return
+        if (drawLive(canvas, rect, radius, key, captureBounds)) return
         val style = GlassConfig.surface(key).style
         val density = Resources.getSystem().displayMetrics.density
         val r = radius.coerceIn(0f, minOf(width, height) / 2f)
@@ -554,7 +602,7 @@ object TranssionGlassOverlay {
         }
     }
 
-    private fun drawLive(canvas: Canvas, rect: RectF, radius: Float, key: String): Boolean {
+    private fun drawLive(canvas: Canvas, rect: RectF, radius: Float, key: String, captureBounds: Rect? = null): Boolean {
         val view = liveView.get() ?: return false
         if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return false
         ComposeLiquidGlass.keepAlive(view, true)
@@ -573,7 +621,8 @@ object TranssionGlassOverlay {
                 FloatArray(8) { r },
                 surface.blurRadiusPx,
                 tint,
-                surface.style
+                surface.style,
+                captureBounds = captureBounds
             )
         }
         if (liveLogged.add(key)) {

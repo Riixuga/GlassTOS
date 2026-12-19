@@ -7,6 +7,7 @@ import com.miko.ghost.xposed.hook.field
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+import java.util.WeakHashMap
 
 internal const val IOS_COLUMNS = 4
 
@@ -161,25 +162,55 @@ internal object IosLayout {
     private fun normalize(text: String): String = text.lowercase().filter { it.isLetterOrDigit() }
 
     fun isTile(view: View): Boolean =
-        hasType(view, "TrQSTileView") || view.call("getTileSpec") != null || view.field("mTile") != null ||
-            view.javaClass.simpleName.contains("Tile", ignoreCase = true)
+        hasType(view, "TrQSTileView") || view.call("getTileSpec") != null || view.field("mTile") != null
 
-    private fun keyOf(view: View): String {
-        val spec = (view.call("getTileSpec") as? String).orEmpty()
-        val tileClass = view.field("mTile")?.javaClass?.simpleName.orEmpty().ifEmpty { view.javaClass.simpleName }
-        val desc = view.contentDescription?.toString().orEmpty()
-        return normalize("$spec $tileClass $desc")
+    /**
+     * The first size each tile view was measured at. A resized tile is measured to its new shape by the layout, so
+     * its own size cannot be read back as "how many cells it takes"; the stock one-cell size is kept instead.
+     */
+    private val originalSizes = WeakHashMap<View, Pair<Int, Int>>()
+
+    private fun originalSize(view: View): Pair<Int, Int> {
+        synchronized(originalSizes) {
+            val known = originalSizes[view]
+            if (known != null) return known
+            val created = Pair(view.measuredWidth, view.measuredHeight)
+            originalSizes[view] = created
+            return created
+        }
     }
 
+    /** Everything the connectivity and priority checks look at: spec, tile class, view class, description. */
+    private fun keyOf(view: View, spec: String): String {
+        val tile = view.field("mTile")
+        val tileClass = tile?.javaClass?.simpleName.orEmpty()
+        val desc = view.contentDescription?.toString().orEmpty()
+        var inner = ""
+        if (tile != null) {
+            try {
+                inner = tile.call("getTileSpec")?.toString().orEmpty()
+            } catch (ignored: Throwable) {
+            }
+            try {
+                inner = inner + " " + tile.javaClass.simpleName
+            } catch (ignored: Throwable) {
+            }
+        }
+        return normalize("$spec $tileClass ${view.javaClass.simpleName} $desc $inner")
+    }
+
+    private fun specOf(view: View): String = (view.call("getTileSpec") as? String).orEmpty()
+
     fun connOf(key: String): Int = when {
-        key.contains("airplane") || key.contains("flight") -> CONN_AIRPLANE
+        key.contains("airplane") || key.contains("flight") || key.contains("aeroplane") -> CONN_AIRPLANE
         key.contains("hotspot") || key.contains("tether") -> CONN_HOTSPOT
-        key.contains("wifi") || key.contains("wlan") -> CONN_WIFI
-        key.contains("bluetooth") || key.startsWith("bt") -> CONN_BLUETOOTH
-        key.contains("cell") || key.contains("mobile") || key.contains("internet") || key.contains("data") || key.contains("sim") || key.contains("lte") -> CONN_CELL
+        key.contains("wifi") || key.contains("wireless") || key.contains("wlan") -> CONN_WIFI
+        key.contains("bluetooth") || key.startsWith("bt") || key.contains("bt") -> CONN_BLUETOOTH
+        key.contains("cell") || key.contains("mobile") || key.contains("internet") || key.contains("data") ||
+            key.contains("network") || key.contains("cellular") -> CONN_CELL
         key.contains("vpn") -> CONN_VPN
         key.contains("nfc") -> CONN_NFC
-        key.contains("quickshare") || key.contains("nearbyshare") || key.contains("airdrop") || key.contains("share") -> CONN_SHARE
+        key.contains("quickshare") || key.contains("nearbyshare") || key.contains("share") || key.contains("nearby") -> CONN_SHARE
         else -> CONN_NONE
     }
 
@@ -189,12 +220,12 @@ internal object IosLayout {
         if (group != null) {
             for (index in 0 until group.childCount) {
                 val view = group.getChildAt(index)
-                if (isTile(view) && connOf(keyOf(view)) != CONN_NONE) return true
+                if (isTile(view) && connOf(keyOf(view, specOf(view))) != CONN_NONE) return true
             }
         }
         for (index in 0 until body.tiles.childCount) {
             val view = body.tiles.getChildAt(index)
-            if (isTile(view) && connOf(keyOf(view)) != CONN_NONE) return true
+            if (isTile(view) && connOf(keyOf(view, specOf(view))) != CONN_NONE) return true
         }
         return false
     }
@@ -206,17 +237,29 @@ internal object IosLayout {
         return 1000 + order
     }
 
-    private fun tileItem(view: View, owner: Int, m: IosMetrics, order: Int): IosItem? {
-        val width = if (view.measuredWidth > 0) view.measuredWidth else view.width
-        val height = if (view.measuredHeight > 0) view.measuredHeight else view.height
-        if (width <= 0 || height <= 0) return null
-        val spec = (view.call("getTileSpec") as? String).orEmpty()
+    /** One tile as a layout item; null while the tile has not been measured yet. */
+    private fun tileItem(view: View, owner: Int, m: IosMetrics, order: Int, folderPresent: Boolean): IosItem? {
+        if (view.measuredWidth <= 0 || view.measuredHeight <= 0) return null
+        var spec = specOf(view)
         val tileClass = view.field("mTile")?.javaClass?.simpleName.orEmpty()
-        val key = normalize("$spec $tileClass")
-        val id = "tile:" + (if (spec.isNotEmpty()) spec else tileClass + order)
-        val cols = if (owner == OWNER_TILES) 1 else spanOf(width, m.gapX, m.pitchX)
-        val rows = if (owner == OWNER_TILES) 1 else spanOf(height, m.gapY, m.pitchY)
-        return IosItem(id, view, owner, cols, rows, connOf(key), priorityOf(key, order), order)
+        val key = keyOf(view, spec)
+        if (spec.isEmpty()) spec = tileClass + order
+        val id = "tile:$spec"
+        val conn = connOf(key)
+        val absorbed = folderPresent && conn != CONN_NONE
+        var cols = 1
+        var rows = 1
+        if (!absorbed) {
+            val original = originalSize(view)
+            cols = spanOf(original.first, m.gapX, m.pitchX)
+            rows = spanOf(original.second, m.gapY, m.pitchY)
+            val chosen = IosTilesStore.sizeOf(id)
+            if (chosen != null) {
+                cols = chosen.cols
+                rows = chosen.rows
+            }
+        }
+        return IosItem(id, view, owner, cols, rows, conn, priorityOf(key, order), order)
     }
 
     private fun spanOf(size: Int, gap: Int, pitch: Int): Int =
@@ -224,6 +267,7 @@ internal object IosLayout {
 
     /** Every block that takes part in the arrangement, in the order the stock layout lists them. */
     fun collect(body: IosBody, m: IosMetrics, folder: View?): List<IosItem> {
+        val folderPresent = folder != null
         val items = ArrayList<IosItem>()
         var order = 0
         val group = body.group
@@ -231,7 +275,7 @@ internal object IosLayout {
             for (index in 0 until group.childCount) {
                 val view = group.getChildAt(index)
                 if (view.visibility == View.GONE || !isTile(view)) continue
-                val item = tileItem(view, OWNER_GROUP, m, order)
+                val item = tileItem(view, OWNER_GROUP, m, order, folderPresent)
                 order++
                 if (item != null) items.add(item)
             }
@@ -253,7 +297,7 @@ internal object IosLayout {
         for (index in 0 until body.tiles.childCount) {
             val view = body.tiles.getChildAt(index)
             if (view.visibility == View.GONE || !isTile(view)) continue
-            val item = tileItem(view, OWNER_TILES, m, order)
+            val item = tileItem(view, OWNER_TILES, m, order, folderPresent)
             order++
             if (item != null) items.add(item)
         }
@@ -261,16 +305,15 @@ internal object IosLayout {
     }
 
     private fun blockItem(id: String, view: View, m: IosMetrics, order: Int): IosItem {
-        val width = if (view.measuredWidth > 0) view.measuredWidth else view.width
-        val height = if (view.measuredHeight > 0) view.measuredHeight else view.height
-        val cols = spanOf(max(1, width), m.gapX, m.pitchX)
-        val rows = spanOf(max(1, height), m.gapY, m.pitchY)
+        val cols = spanOf(view.measuredWidth, m.gapX, m.pitchX)
+        val rows = spanOf(view.measuredHeight, m.gapY, m.pitchY)
         return IosItem(id, view, OWNER_HEADER, cols, rows, CONN_NONE, 0, order)
     }
 
     /**
-     * The arrangement: blocks the user placed keep their cell, the folder / media card / sliders go where the iOS
-     * layout has them, and every other tile flows into the free cells in reading order.
+     * The arrangement: the folder takes the first cell, the pills, the media card and the sliders go where the iOS
+     * layout has them, blocks the user moved keep their cell, and every other tile flows into the free cells in
+     * reading order.
      */
     fun plan(m: IosMetrics, items: List<IosItem>, editing: Boolean, folderPresent: Boolean): IosPlan {
         val store = IosTilesStore
@@ -308,21 +351,15 @@ internal object IosLayout {
             }
         }
 
-        for (pin in store.pinned()) {
-            val item = byId[pin.first] ?: continue
-            if (done.contains(item.id)) continue
-            if (fits(pin.second.col, pin.second.row, item.cols, item.rows)) take(item, pin.second.col, pin.second.row)
-        }
+        val folder = byId[ID_FOLDER]
+        if (folder != null && !done.contains(ID_FOLDER) && fits(0, 0, folder.cols, folder.rows)) take(folder, 0, 0)
 
         var pillRow = 0
         for (item in items) {
-            if (done.contains(item.id)) continue
+            if (done.contains(item.id) || item.id == ID_FOLDER) continue
             var col = -1
             var row = 0
-            if (item.id == ID_FOLDER) {
-                col = 0
-                row = 0
-            } else if (item.owner == OWNER_GROUP) {
+            if (item.owner == OWNER_GROUP) {
                 col = 0
                 row = pillRow
                 pillRow += item.rows
@@ -334,6 +371,13 @@ internal object IosLayout {
                 row = 2
             }
             if (col >= 0 && fits(col, row, item.cols, item.rows)) take(item, col, row)
+        }
+
+        for (pin in store.pinned()) {
+            val item = byId[pin.first] ?: continue
+            if (done.contains(item.id)) continue
+            if (item.id == ID_FOLDER || item.id == ID_MEDIA || item.id == ID_SEEK) continue
+            if (fits(pin.second.col, pin.second.row, item.cols, item.rows)) take(item, pin.second.col, pin.second.row)
         }
 
         val flow = ArrayList<IosItem>()

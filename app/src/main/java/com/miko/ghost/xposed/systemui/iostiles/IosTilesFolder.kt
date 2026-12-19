@@ -25,7 +25,7 @@ import android.view.animation.PathInterpolator
 import android.widget.ImageView
 import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.systemui.GlassConfig
-import com.miko.ghost.xposed.glass.ComposeLiquidGlass
+import com.miko.ghost.xposed.systemui.TranssionGlassOverlay
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.field
@@ -133,14 +133,23 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rects = Array(SLOTS) { RectF() }
     private val area = RectF()
-    private val captureBounds = Rect()
     private var downX = 0f
     private var downY = 0f
+    private var animateUntil = 0L
 
     private val ticker = object : Runnable {
         override fun run() {
             if (refreshMembers()) invalidate()
             ui.postDelayed(this, REFRESH_MS)
+        }
+    }
+
+    /** After a tap the buttons follow the tile's state change frame by frame instead of waiting for the ticker. */
+    private val follow = object : Runnable {
+        override fun run() {
+            refreshMembers()
+            invalidate()
+            if (SystemClock.uptimeMillis() < animateUntil) ui.postDelayed(this, FOLLOW_MS)
         }
     }
 
@@ -197,7 +206,9 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
             val ref = refFor(SLOT_CONN[slot])
             if (ref != null) {
                 ref.click()
-                ui.postDelayed({ if (refreshMembers()) invalidate() }, 250L)
+                animateUntil = SystemClock.uptimeMillis() + FOLLOW_FOR_MS
+                ui.removeCallbacks(follow)
+                ui.post(follow)
                 return
             }
         }
@@ -206,13 +217,12 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        ComposeLiquidGlass.keepAlive(this, true)
         ui.post(ticker)
     }
 
     override fun onDetachedFromWindow() {
         ui.removeCallbacks(ticker)
-        ComposeLiquidGlass.keepAlive(this, false)
+        ui.removeCallbacks(follow)
         super.onDetachedFromWindow()
     }
 
@@ -255,30 +265,11 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
         }
     }
 
-    /** Live glass card (blur, refraction, rim) like the tiles; false keeps the flat body as fallback. */
-    private fun drawGlass(canvas: Canvas, rect: RectF, radius: Float): Boolean {
-        if (!GlassConfig.tilesActive || !isAttachedToWindow || width <= 0 || height <= 0) return false
-        val surface = GlassConfig.surface(PrefKeys.TILES)
-        val fraction = GlassConfig.tileTint
-        val tint = Color.argb((fraction * 255f).toInt().coerceIn(0, 255), 255, 255, 255)
-        val r = radius.coerceIn(0f, minOf(rect.width(), rect.height()) / 2f)
-        captureBounds.set(0, 0, width, height)
-        return Guard.run("IosTiles.folder_glass", false) {
-            ComposeLiquidGlass.drawView(
-                this,
-                canvas,
-                rect.left,
-                rect.top,
-                rect.width(),
-                rect.height(),
-                FloatArray(8) { r },
-                surface.blurRadiusPx,
-                tint,
-                surface.style,
-                captureBounds = captureBounds
-            )
+    /** The shared tile glass (blur, refraction, rim, tint) like the tiles; false keeps the flat body as fallback. */
+    private fun drawGlass(canvas: Canvas, rect: RectF, radius: Float): Boolean =
+        Guard.run("IosTiles.folder_glass", false) {
+            TranssionGlassOverlay.drawTiles(this, canvas, rect, radius, null, 1f)
         }
-    }
 
     private fun drawButton(canvas: Canvas, rect: RectF, ref: IosTileRef) {
         fill.style = Paint.Style.FILL
@@ -298,7 +289,9 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
 
     private companion object {
         const val SLOTS = 7
-        const val REFRESH_MS = 500L
+        const val REFRESH_MS = 1000L
+        const val FOLLOW_MS = 16L
+        const val FOLLOW_FOR_MS = 1400L
         val SLOT_CONN = intArrayOf(CONN_AIRPLANE, CONN_SHARE, CONN_WIFI, CONN_CELL, CONN_BLUETOOTH, CONN_HOTSPOT, CONN_VPN)
     }
 }
@@ -393,7 +386,6 @@ internal class IosFolderDialog(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         refresh()
-        ComposeLiquidGlass.keepAlive(this, true)
         if (!closing) {
             progress = 0f
             animateTo(1f, OPEN_MS)
@@ -405,7 +397,6 @@ internal class IosFolderDialog(
         animator?.cancel()
         animator = null
         ui.removeCallbacks(ticker)
-        ComposeLiquidGlass.keepAlive(this, false)
         super.onDetachedFromWindow()
     }
 
@@ -465,36 +456,19 @@ internal class IosFolderDialog(
         }
     }
 
-    /** Live glass card with the Tiles surface and tint; false keeps the flat body as fallback. */
-    private fun drawGlass(canvas: Canvas, rect: RectF, radius: Float, active: Boolean, alpha: Float): Boolean {
-        if (!GlassConfig.tilesActive || !isAttachedToWindow || width <= 0 || height <= 0) return false
-        val surface = GlassConfig.surface(PrefKeys.TILES)
-        val fraction = if (active) GlassConfig.activeTileTint else GlassConfig.tileTint
-        val tint = Color.argb((fraction * 255f).toInt().coerceIn(0, 255), 255, 255, 255)
-        val r = radius.coerceIn(0f, minOf(rect.width(), rect.height()) / 2f)
+    /** The shared tile glass for one card; false keeps the flat body as fallback. */
+    private fun drawGlass(canvas: Canvas, rect: RectF, radius: Float, alpha: Float): Boolean {
+        if (!isAttachedToWindow || width <= 0 || height <= 0) return false
         captureBounds.set(0, 0, width, height)
         return Guard.run("IosTiles.folder_dialog_glass", false) {
-            ComposeLiquidGlass.drawView(
-                this,
-                canvas,
-                rect.left,
-                rect.top,
-                rect.width(),
-                rect.height(),
-                FloatArray(8) { r },
-                surface.blurRadiusPx,
-                tint,
-                surface.style,
-                alpha = alpha,
-                captureBounds = captureBounds
-            )
+            TranssionGlassOverlay.drawTiles(this, canvas, rect, radius, captureBounds, alpha)
         }
     }
 
     private fun drawCard(canvas: Canvas, card: Card, rect: RectF, t: Float) {
         val ref = card.ref
         val radius = if (card.square) 110f * scale else rect.height() / 2f
-        if (!drawGlass(canvas, rect, radius, ref.on, t)) {
+        if (!drawGlass(canvas, rect, radius, t)) {
             fill.style = Paint.Style.FILL
             fill.color = Color.argb(((if (ref.on) 70 else 44) * t).toInt().coerceIn(0, 255), 255, 255, 255)
             canvas.drawRoundRect(rect, radius, radius, fill)
@@ -590,74 +564,5 @@ internal class IosFolderDialog(
         val EASE = PathInterpolator(0.2f, 0f, 0f, 1f)
         val SQUARE_ORDER = intArrayOf(CONN_WIFI, CONN_SHARE, CONN_CELL, CONN_BLUETOOTH)
         val PILL_ORDER = intArrayOf(CONN_HOTSPOT, CONN_VPN, CONN_NFC)
-    }
-}
-
-
-/**
- * Draws the folder above the control center instead of inside it. The folder's cell is still reserved by an empty
- * anchor view in the tile layout, so the arrangement does not change; this layer follows the anchor's place on screen
- * (and its visibility and alpha) before every frame. Touches outside the folder fall through to the panel below.
- */
-internal class IosFolderLayer(
-    context: Context,
-    private val anchor: View,
-    private val folder: View
-) : FrameLayout(context) {
-
-    private val here = IntArray(2)
-    private val there = IntArray(2)
-    private var observer: ViewTreeObserver? = null
-    private val listener = ViewTreeObserver.OnPreDrawListener {
-        follow()
-        true
-    }
-
-    init {
-        clipChildren = false
-        clipToPadding = false
-        addView(folder, FrameLayout.LayoutParams(1, 1))
-    }
-
-    /** The folder card has the size of the two cells the anchor stands for. */
-    fun setSize(width: Int, height: Int) {
-        val params = folder.layoutParams
-        if (params.width == width && params.height == height) return
-        params.width = width
-        params.height = height
-        folder.layoutParams = params
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        val current = viewTreeObserver
-        observer = current
-        current.addOnPreDrawListener(listener)
-    }
-
-    override fun onDetachedFromWindow() {
-        val current = observer
-        observer = null
-        if (current != null && current.isAlive) current.removeOnPreDrawListener(listener)
-        super.onDetachedFromWindow()
-    }
-
-    private fun follow() {
-        val shown = anchor.isAttachedToWindow && anchor.isShown && anchor.width > 0 && anchor.height > 0
-        val state = if (shown) View.VISIBLE else View.INVISIBLE
-        if (folder.visibility != state) folder.visibility = state
-        if (!shown) return
-        anchor.getLocationInWindow(there)
-        getLocationInWindow(here)
-        folder.translationX = (there[0] - here[0]).toFloat()
-        folder.translationY = (there[1] - here[1]).toFloat()
-        var alpha = 1f
-        val stop = parent as? View
-        var view: View? = anchor
-        while (view != null && view !== stop) {
-            alpha *= view.alpha
-            view = view.parent as? View
-        }
-        folder.alpha = alpha
     }
 }
