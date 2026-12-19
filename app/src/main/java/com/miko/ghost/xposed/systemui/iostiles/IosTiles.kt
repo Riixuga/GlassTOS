@@ -1,11 +1,18 @@
 package com.miko.ghost.xposed.systemui.iostiles
 
 import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
 import android.widget.TextView
@@ -69,6 +76,10 @@ object IosTiles {
     private const val FADE_OUT_MS = 180L
     private const val FADE_IN_MS = 220L
     private const val SETTLED = 0.999f
+    private const val ACCENT_ON = 0xFF0A84FF.toInt()
+    private const val CIRCLE_OFF = 0x4DFFFFFF
+    private const val TEXT_ON = 0xFFFFFFFF.toInt()
+    private const val TEXT_SUB = 0xB3FFFFFF.toInt()
 
     private val ENTER = PathInterpolator(0.22f, 1f, 0.36f, 1f)
     private val SLIDE = PathInterpolator(0.2f, 0.9f, 0.1f, 1f)
@@ -86,9 +97,15 @@ object IosTiles {
     private val radii = WeakHashMap<View, Float>()
     /** Where a resized tile was before the new shape, so it can grow from there. */
     private val movedFrom = WeakHashMap<View, RectF>()
-    /** Label gravities of a tile before the layout changed them. */
-    private val labelGravity = WeakHashMap<View, IntArray>()
-    private val savedAlpha = WeakHashMap<View, Float>()
+    /** Shape of every resized tile: columns and rows. */
+    private val shapes = WeakHashMap<View, IntArray>()
+    /** What a resized tile looked like before it was restyled, so it can be put back. */
+    private val styles = WeakHashMap<View, ResizedStyle>()
+    /** Touch forwarders on resized tiles and the listeners they replaced. */
+    private val touchViews = WeakHashMap<View, Boolean>()
+    private val touchOrig = WeakHashMap<View, View.OnTouchListener?>()
+    /** Glass-button touch listeners of resized tiles, taken off so their press animation cannot change the icon scale. */
+    private val frameTouch = WeakHashMap<View, View.OnTouchListener?>()
 
     private var fadedContent: WeakReference<View>? = null
     private var panelFraction = 1f
@@ -140,6 +157,9 @@ object IosTiles {
         if (tileView != null) {
             count += tileView.hookAllAfter("onStateChanged") { chain, _ ->
                 Guard.run("IosTiles.tileStateChanged", Unit) { onTileStateChanged(chain.thisObject) }
+            }
+            count += tileView.hookAllAfter("handleStateChanged") { chain, _ ->
+                Guard.run("IosTiles.tileHandleState", Unit) { onTileStateChanged(chain.thisObject) }
             }
         }
         val update = HookEnv.findClass(ANIM_UPDATE)
@@ -236,28 +256,25 @@ object IosTiles {
         for (slot in plan.slots) {
             if (slot.item.owner != OWNER_TILES) continue
             val isFolder = slot.item.id == ID_FOLDER
-            val x = if (isFolder) plan.inset + slot.col * plan.pitchX else slot.col * plan.pitchX
+            val x = plan.inset + slot.col * plan.pitchX
             place(slot, x, slot.row * plan.pitchY, plan, !isFolder)
             if (isFolder) bringToFront(slot.item.view)
         }
     }
 
     /**
-     * Tiles that took more than one cell show their label, every other tile keeps the label hidden. The stock code
-     * resets this whenever the tile state changes, so it is put back right after.
+     * Tiles that took more than one cell get their own small icon and their two text lines, every other tile keeps
+     * the label hidden. The stock code resets this whenever the tile state changes, so it is put back right after.
      */
     private fun onTileStateChanged(target: Any?) {
         val view = target as? View ?: return
-        val labels = view.field("mLabelContainer") as? View
-        if (cornerRadius(view) > 0f) {
-            view.call("setLabelVisibility", true)
-            if (labels != null) {
-                labels.visibility = View.VISIBLE
-                labels.alpha = 1f
-            }
-        } else if (labels != null) {
-            labels.visibility = View.GONE
+        if (!GlassConfig.iosTilesActive) return
+        if (shapes.containsKey(view)) {
+            applyResized(view)
+            return
         }
+        val labels = view.field("mLabelContainer") as? View
+        if (labels != null && cornerRadius(view) <= 0f) labels.visibility = View.GONE
     }
 
     /** The control center's own item animator reports its frames here; they drive [applyMotion] from the stock timing. */
@@ -390,68 +407,323 @@ object IosTiles {
         settle(view, slot.dim, x, y, width, height)
     }
 
-    /** A tile of more than one cell gets its icon and its label laid out inside the bigger body. */
+    /** A tile of more than one cell gets its own small plain icon circle and label lines inside the bigger body. */
     private fun layoutLabel(view: View, item: IosItem) {
         if (item.cols > 1 || item.rows > 1) {
-            val width = view.width
-            val height = view.height
-            if (width <= 0 || height <= 0) return
-            val frame = view.field("mIconFrame") as? View ?: return
-            val labels = view.field("mLabelContainer") as? View ?: return
-            labels.visibility = View.VISIBLE
-            labels.alpha = 1f
-            val label = view.field("mLabel") as? TextView
-            val second = view.field("mSecondLabel") as? TextView
-            if (!labelGravity.containsKey(view)) {
-                labelGravity[view] = intArrayOf(label?.gravity ?: 0, second?.gravity ?: 0)
-            }
-            label?.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            second?.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            val pad = (min(width, height) * 0.13f).roundToInt()
-            val gap = (min(width, height) * 0.05f).roundToInt()
-            val frameWidth = frame.measuredWidth
-            val frameHeight = frame.measuredHeight
-            if (item.cols == 2 && item.rows == 1) {
-                // Wide: the icon on the left, the label next to it.
-                val top = (height - frameHeight) / 2
-                frame.layout(pad, top, pad + frameWidth, top + frameHeight)
-                val labelWidth = max(1, width - pad - frameWidth - gap - pad)
-                val left = pad + frameWidth + gap
-                layoutLabelBox(labels, left, labelWidth, height, true)
-            } else if (item.cols == 1 && item.rows == 2) {
-                // Tall: the label on top, the icon at the bottom.
-                val top = height - pad - frameHeight
-                frame.layout(pad, top, pad + frameWidth, top + frameHeight)
-                val labelWidth = max(1, width - 2 * pad)
-                layoutLabelBox(labels, pad, labelWidth, height, false, pad)
-            } else {
-                // Big: the label on the left, the icon on the right.
-                val left = width - pad - frameWidth
-                val top = (height - frameHeight) / 2
-                frame.layout(left, top, left + frameWidth, top + frameHeight)
-                val labelWidth = max(1, left - gap - pad)
-                layoutLabelBox(labels, pad, labelWidth, height, true)
-            }
-            frame.invalidate()
-            labels.invalidate()
+            shapes[view] = intArrayOf(item.cols, item.rows)
+            ensureTouch(view)
+            applyResized(view)
         } else {
-            val saved = labelGravity.remove(view)
-            if (saved != null) {
-                (view.field("mLabel") as? TextView)?.gravity = saved[0]
-                (view.field("mSecondLabel") as? TextView)?.gravity = saved[1]
-            }
+            shapes.remove(view)
+            restoreResized(view)
             (view.field("mLabelContainer") as? View)?.visibility = View.GONE
         }
     }
 
-    private fun layoutLabelBox(labels: View, left: Int, width: Int, height: Int, centered: Boolean, top: Int = 0) {
-        labels.measure(
-            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST)
+    private class ResizedStyle(
+        val labelSize: Float,
+        val secondSize: Float,
+        val labelColor: Int,
+        val secondColor: Int,
+        val labelFace: Typeface?,
+        val secondFace: Typeface?,
+        val labelGravity: Int,
+        val secondGravity: Int,
+        val labelMaxLines: Int,
+        val secondMaxLines: Int,
+        val labelEllipsize: TextUtils.TruncateAt?,
+        val secondEllipsize: TextUtils.TruncateAt?,
+        val labelPadding: Boolean,
+        val secondPadding: Boolean,
+        val secondText: String
+    ) {
+        /** Last stock background of the tile body seen before it was cleared for the glass. */
+        var background: Drawable? = null
+    }
+
+    /**
+     * Styles a resized tile like the reference: no stock white body, a small flat icon circle (accent when on,
+     * translucent when off) and the title with its state text next to it (wide) or under it (big, tall).
+     */
+    private fun applyResized(view: View) {
+        val span = shapes[view] ?: return
+        val cols = span[0]
+        val rows = span[1]
+        val width = view.width
+        val height = view.height
+        if (width <= 0 || height <= 0) return
+        val frame = view.field("mIconFrame") as? View ?: return
+        val labels = view.field("mLabelContainer") as? View ?: return
+        val label = view.field("mLabel") as? TextView
+        val second = view.field("mSecondLabel") as? TextView
+        val state = view.field("mState") as? Int ?: 1
+        val on = state == 2
+        val style = styles[view] ?: ResizedStyle(
+            label?.textSize ?: 0f,
+            second?.textSize ?: 0f,
+            label?.currentTextColor ?: 0,
+            second?.currentTextColor ?: 0,
+            label?.typeface,
+            second?.typeface,
+            label?.gravity ?: 0,
+            second?.gravity ?: 0,
+            label?.maxLines ?: Int.MAX_VALUE,
+            second?.maxLines ?: Int.MAX_VALUE,
+            label?.ellipsize,
+            second?.ellipsize,
+            label?.includeFontPadding ?: true,
+            second?.includeFontPadding ?: true,
+            second?.text?.toString().orEmpty()
+        ).also { styles[view] = it }
+        val current = view.background
+        if (current != null) {
+            style.background = current
+            view.background = null
+        }
+        labels.visibility = View.VISIBLE
+        labels.alpha = 1f
+        if (label != null) {
+            label.visibility = View.VISIBLE
+            label.maxLines = 1
+            label.ellipsize = TextUtils.TruncateAt.END
+        }
+        if (second != null) {
+            second.visibility = View.VISIBLE
+            second.maxLines = 1
+            second.ellipsize = TextUtils.TruncateAt.END
+            if (second.text.isNullOrBlank()) second.text = if (on) "Aktif" else "Mati"
+        }
+        frame.visibility = View.VISIBLE
+        if (!frameTouch.containsKey(frame)) {
+            frameTouch[frame] = runCatching {
+                frame.field("mListenerInfo")?.field("mOnTouchListener") as? View.OnTouchListener
+            }.getOrNull()
+            frame.setOnTouchListener(null)
+        }
+        frame.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (on) ACCENT_ON else CIRCLE_OFF)
+        }
+
+        val pad: Float
+        val target: Float
+        val cx: Float
+        val cy: Float
+        val textLeft: Float
+        val textWidth: Float
+        val titleSize: Float
+        val subSize: Float
+        if (cols == 2 && rows == 1) {
+            // Wide: small icon on the left, title and state text on the right.
+            pad = height * 0.14f
+            target = height * 0.64f
+            cx = pad + target / 2f
+            cy = height / 2f
+            val gap = height * 0.12f
+            textLeft = pad + target + gap
+            textWidth = max(1f, width - textLeft - pad)
+            titleSize = height * 0.235f
+            subSize = height * 0.195f
+        } else if (cols == 2 && rows == 2) {
+            // Big: small icon top-left, title and state text bottom-left.
+            pad = width * 0.085f
+            target = width * 0.25f
+            cx = pad + target / 2f
+            cy = pad + target / 2f
+            textLeft = pad
+            textWidth = max(1f, width - 2f * pad)
+            titleSize = width * 0.09f
+            subSize = width * 0.076f
+        } else {
+            // Tall: small icon top-left, title and state text bottom-left.
+            pad = width * 0.10f
+            target = width * 0.44f
+            cx = pad + target / 2f
+            cy = pad + target / 2f
+            textLeft = pad
+            textWidth = max(1f, width - 2f * pad)
+            titleSize = width * 0.13f
+            subSize = width * 0.11f
+        }
+        val titleHeight = titleSize * 1.32f
+        val subHeight = subSize * 1.38f
+        val lineGap = titleSize * 0.12f
+        val titleTop: Float
+        val subTop: Float
+        if (cols == 2 && rows == 1) {
+            val total = titleHeight + lineGap + subHeight
+            titleTop = (height - total) / 2f
+            subTop = titleTop + titleHeight + lineGap
+        } else {
+            val bottom = height - pad
+            subTop = bottom - subHeight
+            titleTop = subTop - lineGap - titleHeight
+        }
+
+        val fw = (frame.measuredWidth.takeIf { it > 0 } ?: frame.width).coerceAtLeast(1)
+        val fh = (frame.measuredHeight.takeIf { it > 0 } ?: frame.height).coerceAtLeast(1)
+        frame.pivotX = fw / 2f
+        frame.pivotY = fh / 2f
+        frame.layout(
+            (cx - fw / 2f).roundToInt(),
+            (cy - fh / 2f).roundToInt(),
+            (cx + fw / 2f).roundToInt(),
+            (cy + fh / 2f).roundToInt()
         )
-        val labelHeight = labels.measuredHeight.coerceIn(1, height)
-        val labelTop = if (centered) (height - labelHeight) / 2 else top
-        labels.layout(left, labelTop, left + width, labelTop + labelHeight)
+        frame.scaleX = (target / fw).coerceIn(0.1f, 1f)
+        frame.scaleY = (target / fh).coerceIn(0.1f, 1f)
+        frame.invalidate()
+
+        val left = textLeft.roundToInt()
+        val boxWidth = textWidth.roundToInt().coerceAtLeast(1)
+        labels.layout(left, 0, left + boxWidth, height)
+        layoutLine(label, 0, titleTop.roundToInt(), boxWidth, titleHeight.roundToInt().coerceAtLeast(1), titleSize, TEXT_ON, Typeface.DEFAULT_BOLD)
+        layoutLine(second, 0, subTop.roundToInt(), boxWidth, subHeight.roundToInt().coerceAtLeast(1), subSize, TEXT_SUB, Typeface.DEFAULT)
+        labels.invalidate()
+    }
+
+    private fun layoutLine(tv: TextView?, left: Int, top: Int, width: Int, height: Int, size: Float, color: Int, face: Typeface) {
+        if (tv == null) return
+        tv.includeFontPadding = false
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+        tv.setTextColor(color)
+        tv.typeface = face
+        tv.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        tv.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+        )
+        tv.layout(left, top, left + width, top + height)
+    }
+
+    /** Puts a tile that went back to one cell into its stock look and gives it its own touch handling back. */
+    private fun restoreResized(view: View) {
+        val style = styles.remove(view) ?: run {
+            removeTouch(view)
+            return
+        }
+        removeTouch(view)
+        val frame = view.field("mIconFrame") as? View
+        if (frame != null) {
+            if (frameTouch.containsKey(frame)) frame.setOnTouchListener(frameTouch.remove(frame))
+            frame.scaleX = 1f
+            frame.scaleY = 1f
+            frame.background = null
+            frame.invalidate()
+        }
+        val label = view.field("mLabel") as? TextView
+        if (label != null) {
+            label.includeFontPadding = style.labelPadding
+            label.setTextSize(TypedValue.COMPLEX_UNIT_PX, style.labelSize)
+            label.setTextColor(style.labelColor)
+            label.typeface = style.labelFace
+            label.gravity = style.labelGravity
+            label.maxLines = style.labelMaxLines
+            label.ellipsize = style.labelEllipsize
+        }
+        val second = view.field("mSecondLabel") as? TextView
+        if (second != null) {
+            second.includeFontPadding = style.secondPadding
+            second.setTextSize(TypedValue.COMPLEX_UNIT_PX, style.secondSize)
+            second.setTextColor(style.secondColor)
+            second.typeface = style.secondFace
+            second.gravity = style.secondGravity
+            second.maxLines = style.secondMaxLines
+            second.ellipsize = style.secondEllipsize
+            second.text = style.secondText
+        }
+        (view.field("mLabelContainer") as? View)?.visibility = View.GONE
+        view.background = style.background
+        val state = runCatching { view.field("mTile")?.call("getState") }.getOrNull()
+        if (state != null) {
+            mainHandler.post {
+                Guard.run("IosTiles.restoreTile", Unit) {
+                    view.call("handleStateChanged", state)
+                    (view.field("mLabelContainer") as? View)?.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    // Touch on the whole shape of a resized tile ---------------------------------------------------------------
+
+    private class ResizedTouch : View.OnTouchListener {
+        private var downX = 0f
+        private var downY = 0f
+        private var downTime = 0L
+        private var moved = false
+
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    downTime = SystemClock.uptimeMillis()
+                    moved = false
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!moved) {
+                        val slop = ViewConfiguration.get(v.context).scaledTouchSlop
+                        if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) moved = true
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        val radius = radii[v] ?: 0f
+                        if (insideRounded(v, radius, downX, downY)) {
+                            val frame = v.field("mIconFrame") as? View
+                            val held = SystemClock.uptimeMillis() - downTime
+                            if (frame != null) {
+                                if (held >= ViewConfiguration.getLongPressTimeout().toLong()) frame.performLongClick()
+                                else frame.performClick()
+                            }
+                        }
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> return true
+            }
+            return false
+        }
+    }
+
+    private fun insideRounded(view: View, radius: Float, x: Float, y: Float): Boolean {
+        val w = view.width.toFloat()
+        val h = view.height.toFloat()
+        if (x < 0f || y < 0f || x > w || y > h) return false
+        val r = radius.coerceIn(0f, min(w, h) / 2f)
+        if (r <= 0f) return true
+        val cx = when {
+            x < r -> r
+            x > w - r -> w - r
+            else -> x
+        }
+        val cy = when {
+            y < r -> r
+            y > h - r -> h - r
+            else -> y
+        }
+        val dx = x - cx
+        val dy = y - cy
+        return dx * dx + dy * dy <= r * r + 1f
+    }
+
+    private fun ensureTouch(view: View) {
+        if (touchViews.containsKey(view)) return
+        touchViews[view] = true
+        touchOrig[view] = runCatching {
+            view.field("mListenerInfo")?.field("mOnTouchListener") as? View.OnTouchListener
+        }.getOrNull()
+        view.setOnTouchListener(ResizedTouch())
+    }
+
+    private fun removeTouch(view: View) {
+        if (!touchViews.containsKey(view)) return
+        touchViews.remove(view)
+        val original = touchOrig.remove(view)
+        view.setOnTouchListener(original)
     }
 
     /**
@@ -511,6 +783,8 @@ object IosTiles {
         dimmed.clear()
         for (view in hiddenViews.keys.toList()) view.visibility = View.VISIBLE
         hiddenViews.clear()
+        for (view in shapes.keys.toList()) restoreResized(view)
+        shapes.clear()
         radii.clear()
         val body = IosLayout.bodyOf(header) ?: return
         fadeContent(body.content, false, false)
@@ -610,18 +884,9 @@ object IosTiles {
     /** Fades the control center behind the dialog out, and back in when the dialog is gone. */
     private fun fadeContent(view: View, hide: Boolean, animate: Boolean) {
         view.animate().cancel()
-        if (hide) {
-            if (!savedAlpha.containsKey(view)) savedAlpha[view] = view.alpha
-            if (animate && view.isAttachedToWindow) {
-                view.animate().alpha(0f).setDuration(FADE_OUT_MS).setInterpolator(SLIDE).start()
-            } else {
-                view.alpha = 0f
-            }
-            return
-        }
-        val target = savedAlpha.remove(view) ?: 1f
-        if (animate && view.isAttachedToWindow) {
-            view.animate().alpha(target).setDuration(FADE_IN_MS).setInterpolator(SLIDE).start()
+        val target = if (hide) 0f else 1f
+        if (animate && view.isAttachedToWindow && view.alpha != target) {
+            view.animate().alpha(target).setDuration(if (hide) FADE_OUT_MS else FADE_IN_MS).setInterpolator(SLIDE).start()
         } else {
             view.alpha = target
         }
