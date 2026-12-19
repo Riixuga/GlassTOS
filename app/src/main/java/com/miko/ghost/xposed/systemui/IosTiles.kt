@@ -3,6 +3,8 @@ package com.miko.ghost.xposed.systemui
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import com.miko.ghost.xposed.hook.Guard
@@ -48,7 +50,24 @@ object IosTiles {
     private const val MAX_DROP_ROW = 30
     private const val MAX_VISIT = 800
     private const val OFFSCREEN = 20000
-    private const val FOLDER_SCRIM_HIDE = 0f
+    /** How long a new cell must stay unchanged before a tile slides to it. */
+    private const val SETTLE_MS = 90L
+    private const val SLIDE_MS = 240L
+    /** Deadline (uptime ms) until which a user-initiated cell change may slide its tile. */
+    private var slideDeadline = 0L
+
+    /** One slide in progress (or waiting to start, when [startedAt] is 0). [x] / [y] are the current position. */
+    private class Motion(
+        var x: Float,
+        var y: Float,
+        val fromX: Float,
+        val fromY: Float,
+        val targetX: Int,
+        val targetY: Int,
+        val width: Int,
+        val height: Int,
+        var startedAt: Long
+    )
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -59,9 +78,13 @@ object IosTiles {
     private val dimmed = WeakHashMap<View, Boolean>()
     private val pencils = WeakHashMap<ViewGroup, View>()
     private val hiddenViews = WeakHashMap<View, Boolean>()
-    private val folderLogged = WeakHashMap<View, Boolean>()
-    private var dialogScroll: WeakReference<View>? = null
-    private var dialogScrollAlpha = 1f
+    /** Target layout cell of every view placed by the iOS grid, so a new cell can be reached with a slide. */
+    private val placements = WeakHashMap<View, IntArray>()
+    private val motions = WeakHashMap<View, Motion>()
+    private val pendingMoves = WeakHashMap<View, Runnable>()
+    private var framePosted = false
+    private val choreographer by lazy { Choreographer.getInstance() }
+    private val frameCallback = Choreographer.FrameCallback { onFrame() }
 
     private var editing = false
     private var editor: IosTilesEditor? = null
@@ -137,12 +160,14 @@ object IosTiles {
         val body = IosLayout.bodyOf(header) ?: return
         if (GlassConfig.iosTilesActive) wrapPencil(body)
         val plan = activePlan(body) ?: return
+        measureFolder(body, plan)
         val group = body.group
         if (group != null) group.layout(plan.inset, 0, plan.inset + group.measuredWidth, plan.bodyHeight)
         for (slot in plan.slots) {
             if (slot.item.owner != OWNER_HEADER) continue
             place(slot, plan.inset + slot.col * plan.pitchX, slot.row * plan.pitchY)
         }
+        collapseStray(body.header, plan.slots)
     }
 
     private fun onGroupLayout(target: Any?) {
@@ -154,6 +179,7 @@ object IosTiles {
             if (slot.item.owner != OWNER_GROUP) continue
             place(slot, slot.col * plan.pitchX, slot.row * plan.pitchY)
         }
+        collapseStray(group, plan.slots)
     }
 
     private fun onTilesMeasure(target: Any?) {
@@ -174,13 +200,11 @@ object IosTiles {
         val body = IosLayout.bodyOf(tiles) ?: return
         if (body.tiles !== tiles) return
         val plan = activePlan(body) ?: return
-        measureFolder(body, plan)
         for (slot in plan.slots) {
             if (slot.item.owner != OWNER_TILES) continue
-            val x = if (slot.item.id == ID_FOLDER) plan.inset + slot.col * plan.pitchX else slot.col * plan.pitchX
-            place(slot, x, slot.row * plan.pitchY)
-            if (slot.item.id == ID_FOLDER) keepFolderShown(slot, tiles)
+            place(slot, slot.col * plan.pitchX, slot.row * plan.pitchY)
         }
+        collapseStray(tiles, plan.slots)
     }
 
     // Arrangement --------------------------------------------------------------------------------------------
@@ -203,43 +227,147 @@ object IosTiles {
     private fun place(slot: IosSlot, x: Int, y: Int) {
         val view = slot.item.view
         if (slot.visible) {
-            showView(view)
-            view.layout(x, y, x + view.measuredWidth, y + view.measuredHeight)
-        } else {
-            hideView(view)
-            view.layout(-OFFSCREEN, -OFFSCREEN, -OFFSCREEN, -OFFSCREEN)
+            if (hiddenViews.remove(view) != null && view.visibility == View.INVISIBLE) view.visibility = View.VISIBLE
         }
         setDim(view, slot.visible && slot.dim)
+        if (!slot.visible) {
+            cancelMotion(view)
+            if (view.visibility == View.VISIBLE) {
+                view.visibility = View.INVISIBLE
+                hiddenViews[view] = true
+            }
+            view.layout(-OFFSCREEN, -OFFSCREEN, -OFFSCREEN, -OFFSCREEN)
+            placements[view] = intArrayOf(x, y)
+            return
+        }
+        val width = if (view.measuredWidth > 0) view.measuredWidth else view.width
+        val height = if (view.measuredHeight > 0) view.measuredHeight else view.height
+        val previous = placements[view]
+        val motion = motions[view]
+        if (motion != null && motion.targetX == x && motion.targetY == y) {
+            // Same cell while the slide runs or waits: keep it. A repeated layout pass neither restarts the slide nor
+            // snaps the view to the end.
+            if (motion.startedAt == 0L) {
+                val left = motion.x.roundToInt()
+                val top = motion.y.roundToInt()
+                view.layout(left, top, left + motion.width, top + motion.height)
+            } else {
+                applyMotion(view, motion)
+            }
+            placements[view] = intArrayOf(x, y)
+            return
+        }
+        if (previous == null || (previous[0] == x && previous[1] == y)) {
+            cancelMotion(view)
+            view.layout(x, y, x + width, y + height)
+            placements[view] = intArrayOf(x, y)
+            return
+        }
+        val fromX = motion?.x ?: previous[0].toFloat()
+        val fromY = motion?.y ?: previous[1].toFloat()
+        cancelMotion(view)
+        placements[view] = intArrayOf(x, y)
+        if (fromX == x.toFloat() && fromY == y.toFloat()) {
+            view.layout(x, y, x + width, y + height)
+            return
+        }
+        if (!view.isAttachedToWindow) {
+            view.layout(x, y, x + width, y + height)
+            return
+        }
+        if (SystemClock.uptimeMillis() >= slideDeadline) {
+            // No user-initiated slide for this layout pass: snap at once, no animation.
+            view.layout(x, y, x + width, y + height)
+            return
+        }
+        // Wait until the cell stays unchanged for a moment. Layout passes that run during a transition can report a
+        // different size for a frame or two; sliding on those is what made tiles shake. The view stays at its old
+        // cell while it waits, so there is no jump before the slide.
+        val wait = Motion(fromX, fromY, fromX, fromY, x, y, width, height, 0L)
+        motions[view] = wait
+        val left = fromX.roundToInt()
+        val top = fromY.roundToInt()
+        view.layout(left, top, left + width, top + height)
+        val runnable = Runnable { startMotion(view) }
+        pendingMoves[view] = runnable
+        mainHandler.postDelayed(runnable, SETTLE_MS)
     }
 
-    /**
-     * A tile collapsed to zero size still draws its icon and labels around its corner, so a hidden block is also made
-     * invisible and moved far outside the panel. Whoever shows it again (the stock layout does on every pass) is
-     * overruled on the next layout.
-     */
-    private fun hideView(view: View) {
-        if (view.visibility == View.VISIBLE) {
-            view.visibility = View.INVISIBLE
-            hiddenViews[view] = true
+    private fun startMotion(view: View) {
+        pendingMoves.remove(view)
+        val motion = motions[view] ?: return
+        if (!view.isAttachedToWindow || SystemClock.uptimeMillis() >= slideDeadline) {
+            snapMotion(view, motion)
+            return
+        }
+        motion.startedAt = SystemClock.uptimeMillis()
+        if (!framePosted) {
+            framePosted = true
+            choreographer.postFrameCallback(frameCallback)
         }
     }
 
-    private fun showView(view: View) {
-        if (hiddenViews.remove(view) != null && view.visibility == View.INVISIBLE) view.visibility = View.VISIBLE
+    private fun onFrame() {
+        framePosted = false
+        var running = false
+        val now = SystemClock.uptimeMillis()
+        for (view in motions.keys.toList()) {
+            val motion = motions[view] ?: continue
+            if (motion.startedAt == 0L) continue
+            if (!view.isAttachedToWindow) {
+                snapMotion(view, motion)
+                continue
+            }
+            val t = ((now - motion.startedAt).toFloat() / SLIDE_MS).coerceIn(0f, 1f)
+            val rest = 1f - t
+            val eased = 1f - rest * rest * rest
+            motion.x = motion.fromX + (motion.targetX - motion.fromX) * eased
+            motion.y = motion.fromY + (motion.targetY - motion.fromY) * eased
+            if (t >= 1f) {
+                motions.remove(view)
+                view.layout(motion.targetX, motion.targetY, motion.targetX + motion.width, motion.targetY + motion.height)
+            } else {
+                applyMotion(view, motion)
+                running = true
+            }
+        }
+        if (running && !framePosted) {
+            framePosted = true
+            choreographer.postFrameCallback(frameCallback)
+        }
     }
 
-    private fun keepFolderShown(slot: IosSlot, tiles: ViewGroup) {
-        val view = slot.item.view
-        if (!slot.visible) return
-        if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
-        if (view.alpha != 1f && !slot.dim) view.alpha = 1f
-        if (tiles.indexOfChild(view) != tiles.childCount - 1) tiles.bringChildToFront(view)
-        if (folderLogged.put(view, true) == null) {
-            HookEnv.log(
-                "IosTiles folder: [" + view.left + "," + view.top + "," + view.right + "," + view.bottom + "] vis=" +
-                    view.visibility + " alpha=" + view.alpha + " index=" + tiles.indexOfChild(view) + "/" + tiles.childCount +
-                    " parent=" + tiles.javaClass.simpleName + " attached=" + view.isAttachedToWindow
-            )
+    private fun applyMotion(view: View, motion: Motion) {
+        val left = motion.x.roundToInt()
+        val top = motion.y.roundToInt()
+        view.layout(left, top, left + motion.width, top + motion.height)
+    }
+
+    private fun snapMotion(view: View, motion: Motion) {
+        cancelMotion(view)
+        view.layout(motion.targetX, motion.targetY, motion.targetX + motion.width, motion.targetY + motion.height)
+    }
+
+    private fun cancelMotion(view: View) {
+        pendingMoves.remove(view)?.let { mainHandler.removeCallbacks(it) }
+        motions.remove(view)
+    }
+
+    /** Allow the next relayout (triggered by a drop or toggle in the iOS editor) to slide tiles. */
+    fun requestSlide() {
+        slideDeadline = SystemClock.uptimeMillis() + 500L
+    }
+
+    /** Tiles that are in the container but not in the plan go to zero size, so no stock position shows through. */
+    private fun collapseStray(container: ViewGroup, slots: List<IosSlot>) {
+        val known = HashSet<View>()
+        for (slot in slots) known.add(slot.item.view)
+        for (index in 0 until container.childCount) {
+            val child = container.getChildAt(index)
+            if (!IosLayout.isTile(child) || known.contains(child)) continue
+            cancelMotion(child)
+            placements.remove(child)
+            child.layout(0, 0, 0, 0)
         }
     }
 
@@ -267,41 +395,44 @@ object IosTiles {
     private fun deactivate(header: ViewGroup) {
         stopEdit()
         closeDialog()
+        val folder = folders.remove(header)
+        if (folder != null) header.removeView(folder)
         for (view in dimmed.keys.toList()) view.alpha = 1f
         dimmed.clear()
+        for (view in motions.keys.toList()) cancelMotion(view)
+        for (view in placements.keys.toList()) cancelMotion(view)
         for (view in hiddenViews.keys.toList()) view.visibility = View.VISIBLE
         hiddenViews.clear()
-        val body = IosLayout.bodyOf(header) ?: return
-        val folder = folders.remove(body.tiles)
-        if (folder != null) body.tiles.removeView(folder)
-        restoreMargin(body)
+        pendingMoves.clear()
+        placements.clear()
+        val body = IosLayout.bodyOf(header)
+        if (body != null) restoreMargin(body)
     }
 
     // Folder -------------------------------------------------------------------------------------------------
 
     private fun ensureFolder(body: IosBody): IosFolderView? {
-        val host = body.tiles
-        var folder = folders[host]
+        val header = body.header
+        var folder = folders[header]
         if (!GlassConfig.iosFolderActive || !IosLayout.hasConnectivity(body)) {
             if (folder != null) {
-                host.removeView(folder)
-                folders.remove(host)
+                header.removeView(folder)
+                folders.remove(header)
             }
             return null
         }
         if (folder == null) {
-            val header = body.header
-            folder = IosFolderView(host.context) { openDialog(header) }
-            folders[host] = folder
+            folder = IosFolderView(header.context) { openDialog(header) }
+            folders[header] = folder
         }
-        if (folder.parent !== host) {
-            host.addView(folder, ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        if (folder.parent !== header) {
+            header.addView(folder, ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         return folder
     }
 
     private fun measureFolder(body: IosBody, plan: IosPlan) {
-        val folder = folders[body.tiles] ?: return
+        val folder = folders[body.header] ?: return
         val width = 2 * plan.pitchX - plan.gapX
         val height = 2 * plan.pitchY - plan.gapY
         folder.measure(
@@ -312,28 +443,22 @@ object IosTiles {
 
     private fun openDialog(header: ViewGroup) {
         val body = IosLayout.bodyOf(header) ?: return
-        val folder = folders[body.tiles] ?: return
+        val folder = folders[header] ?: return
         val root = controlRoot(body) ?: return
         closeDialog()
         val refs = ArrayList<IosTileRef>()
         for (member in folder.currentMembers()) refs.add(IosTileRef(member.view, member.conn))
-        val view = IosFolderDialog(root.context, refs) { closeDialog() }
+        val view = IosFolderDialog(root.context, refs) { removeDialog(it) }
         root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         dialog = view
-        val scroll = body.content.parent as? View
-        if (scroll != null) {
-            dialogScroll = WeakReference(scroll)
-            dialogScrollAlpha = scroll.alpha
-            scroll.alpha = FOLDER_SCRIM_HIDE
-        }
     }
 
     private fun closeDialog() {
-        val scroll = dialogScroll?.get()
-        dialogScroll = null
-        if (scroll != null) scroll.alpha = dialogScrollAlpha
-        val view = dialog ?: return
-        dialog = null
+        dialog?.dismiss()
+    }
+
+    private fun removeDialog(view: View) {
+        if (dialog === view) dialog = null
         (view.parent as? ViewGroup)?.removeView(view)
     }
 
@@ -485,16 +610,19 @@ object IosTiles {
             val plan = IosTiles.activePlan(body) ?: return
             val cell = IosTiles.locate(plan, id, header, left, top) ?: return
             IosTilesStore.pin(id, cell.col, cell.row)
+            IosTiles.requestSlide()
             IosTiles.relayout(body)
         }
 
         override fun toggle(id: String) {
             IosTilesStore.setHidden(id, !IosTilesStore.isHidden(id))
+            IosTiles.requestSlide()
             IosLayout.bodyOf(header)?.let { IosTiles.relayout(it) }
         }
 
         override fun reset() {
             IosTilesStore.reset()
+            IosTiles.requestSlide()
             IosLayout.bodyOf(header)?.let { IosTiles.relayout(it) }
         }
 
