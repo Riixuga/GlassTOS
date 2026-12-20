@@ -4,14 +4,15 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.RuntimeShader
 import android.graphics.Typeface
+import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
@@ -26,14 +27,15 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.view.animation.PathInterpolator
 import android.widget.ImageView
-import com.miko.ghost.data.source.PrefKeys
-import com.miko.ghost.xposed.systemui.GlassConfig
 import com.miko.ghost.xposed.systemui.TranssionGlassOverlay
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.field
 import java.util.WeakHashMap
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Live view of one quick settings tile for the folder and its dialog: label, state and icon are read from the tile
@@ -49,8 +51,18 @@ internal class IosTileRef(val view: View, val conn: Int) {
         private set
     var unavailable: Boolean = false
         private set
-    var icon: Drawable? = null
+
+    /**
+     * The glyph of the tile as a still white picture of its settled state. The stock icon is an animated vector that
+     * a view other than its own cannot play reliably: drawn live it showed up in the corner of the folder, empty or
+     * as a bare dot while it ran. A picture has no animation to go wrong, so the circle around it can be animated
+     * freely.
+     */
+    var icon: Bitmap? = null
         private set
+
+    /** True while the user hid this tile in the editor: the folder leaves it out (dimmed while the editor is open). */
+    var hidden: Boolean = false
 
     private var signature = ""
 
@@ -71,16 +83,50 @@ internal class IosTileRef(val view: View, val conn: Int) {
         secondary = sub
         on = level == 2
         unavailable = level == 0
-        icon = loadIcon(source)
+        val loaded = loadIcon(source)
+        if (loaded != null) icon = loaded
         return true
     }
 
-    private fun loadIcon(source: Any?): Drawable? {
-        val direct = source.call("getDrawable", view.context) as? Drawable
-        val base = direct ?: firstImage(view)?.drawable
-        val copy = base?.constantState?.newDrawable()?.mutate() ?: base
-        copy?.setTint(Color.WHITE)
-        return copy
+    /** The first source that draws something: the state's own icon, then whatever the tile view shows. */
+    private fun loadIcon(source: Any?): Bitmap? {
+        val candidates = ArrayList<Drawable>()
+        (source.call("getDrawable", view.context) as? Drawable)?.let { candidates.add(it) }
+        firstImage(view)?.drawable?.let { candidates.add(it) }
+        for (candidate in candidates) {
+            val picture = still(candidate)
+            if (picture != null && !isBlank(picture)) return picture
+        }
+        return null
+    }
+
+    /**
+     * Draws a private copy of [base] into a bitmap, white, with its animation already run to the end. The copy is
+     * never the stock instance (that one belongs to the hidden tile), and nothing keeps animating afterwards.
+     */
+    private fun still(base: Drawable): Bitmap? = runCatching {
+        val state = base.constantState ?: return@runCatching null
+        val copy = state.newDrawable().mutate()
+        val bitmap = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+        copy.setBounds(0, 0, ICON_PX, ICON_PX)
+        copy.setTint(Color.WHITE)
+        if (copy is Animatable) {
+            runCatching { copy.start() }
+            runCatching { copy.stop() }
+        }
+        copy.jumpToCurrentState()
+        copy.draw(Canvas(bitmap))
+        bitmap
+    }.getOrNull()
+
+    private fun isBlank(bitmap: Bitmap): Boolean {
+        val small = Bitmap.createScaledBitmap(bitmap, 16, 16, true)
+        val pixels = IntArray(256)
+        small.getPixels(pixels, 0, 16, 0, 0, 16, 16)
+        for (pixel in pixels) {
+            if ((pixel ushr 24) > 24) return false
+        }
+        return true
     }
 
     private fun firstImage(root: View): ImageView? {
@@ -125,6 +171,7 @@ internal class IosTileRef(val view: View, val conn: Int) {
     }
 
     companion object {
+        private const val ICON_PX = 96
         private val cache = WeakHashMap<View, IosTileRef>()
 
         /** One shared reference per tile view, so the folder does not rebuild icons on every layout pass. */
@@ -141,30 +188,49 @@ internal class IosTileRef(val view: View, val conn: Int) {
 }
 
 /**
- * The connectivity folder: a 2x2 card with Airplane, Quick Share and Wi-Fi as big buttons and mobile data,
- * Bluetooth, hotspot and VPN as the small ones in the last cell. Tap a button to toggle it; tap the card or hold it
- * to expand it into [IosFolderDialog].
+ * The connectivity folder: a 2x2 card with Airplane, Quick Share and Wi-Fi as big buttons and, in the last cell, the
+ * small ones: mobile data, Bluetooth, hotspot and NFC (VPN takes a free cell). A tile the user hid in the editor is
+ * left out and the small buttons close up. Tap a button to toggle it; tap the card or hold it to expand it into
+ * [IosFolderDialog].
+ *
+ * Every button answers a touch like a round tile: it grows a little with a small bounce, follows the finger when it
+ * is swiped, springs back when let go and glows while held. The card itself does the same when it is touched between
+ * the buttons.
  */
 internal class IosFolderView(context: Context, private val onOpen: () -> Unit) : View(context) {
 
     private var members: List<IosTileRef> = emptyList()
+    private var editing = false
+    private var memberSignature = ""
     private val ui = Handler(Looper.getMainLooper())
     private val card = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glyph = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val rects = Array(SLOTS) { RectF() }
+    /** The tile (CONN_*) shown by every button slot; CONN_NONE for an empty one. */
+    private val slotConn = IntArray(SLOTS)
+    private val presses = Array(SLOTS) { PressState(IosPress.BUTTON_SCALE) }
+    /** How far every button has moved from the off colour to the on colour, and for which tile that is valid. */
+    private val mix = FloatArray(SLOTS)
+    private val mixConn = IntArray(SLOTS)
+    private val dest = RectF()
     private val area = RectF()
-    private val pulseStart = LongArray(SLOTS) { -PULSE_MS }
+    private var lastDraw = 0L
     private var downX = 0f
     private var downY = 0f
+    private var downRawX = 0f
+    private var downRawY = 0f
     private var animateUntil = 0L
     private var pressedSlot = -1
+    private var cardPressed = false
     private var longFired = false
     private var moved = false
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val longPress = Runnable {
         if (!longFired && !moved && isAttachedToWindow) {
             longFired = true
-            val ref = if (pressedSlot >= 0) refFor(SLOT_CONN[pressedSlot]) else null
+            releasePress()
+            val ref = if (pressedSlot >= 0) refFor(slotConn[pressedSlot]) else null
             if (ref != null) ref.longClick() else onOpen()
         }
     }
@@ -193,23 +259,42 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.x
                     downY = event.y
+                    downRawX = event.rawX
+                    downRawY = event.rawY
                     longFired = false
                     moved = false
                     pressedSlot = slotAt(event.x, event.y)
                     parent?.requestDisallowInterceptTouchEvent(true)
+                    if (pressedSlot >= 0) {
+                        presses[pressedSlot].down(event.x, event.y, SystemClock.uptimeMillis())
+                    } else {
+                        cardPressed = true
+                        IosPress.of(this).down(event.x, event.y)
+                    }
+                    invalidate()
                     ui.removeCallbacks(longPress)
                     ui.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!moved && (kotlin.math.abs(event.x - downX) > slop || kotlin.math.abs(event.y - downY) > slop)) {
+                    val offsetX = event.rawX - downRawX
+                    val offsetY = event.rawY - downRawY
+                    if (!moved && (abs(offsetX) > slop || abs(offsetY) > slop)) {
                         moved = true
                         ui.removeCallbacks(longPress)
                     }
+                    if (pressedSlot >= 0) {
+                        val size = rects[pressedSlot].width()
+                        presses[pressedSlot].move(IosPress.rubber(offsetX, size), IosPress.rubber(offsetY, size), event.x, event.y)
+                    } else if (cardPressed) {
+                        IosPress.of(this).move(offsetX, offsetY, event.x, event.y)
+                    }
+                    invalidate()
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     ui.removeCallbacks(longPress)
+                    releasePress()
                     if (moved || longFired) return@setOnTouchListener true
                     if (pressedSlot >= 0) {
                         handleTap(pressedSlot)
@@ -220,6 +305,7 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     ui.removeCallbacks(longPress)
+                    releasePress()
                     true
                 }
                 else -> true
@@ -227,8 +313,28 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
         }
     }
 
-    fun setMembers(list: List<IosTileRef>) {
-        var same = members.size == list.size
+    /** Lets go of whatever is held: the button grows back with its bounce, or the whole card does. */
+    private fun releasePress() {
+        val now = SystemClock.uptimeMillis()
+        for (press in presses) {
+            if (press.held) press.up(now)
+        }
+        if (cardPressed) {
+            cardPressed = false
+            IosPress.of(this).up()
+        }
+        invalidate()
+    }
+
+    /**
+     * [list] is every connectivity tile of the panel. [editing] keeps the tiles the user hid in their place, dimmed, so
+     * the editor can switch them back on; otherwise they are left out and the small buttons close up.
+     */
+    fun setMembers(list: List<IosTileRef>, editing: Boolean) {
+        val signature = StringBuilder()
+        signature.append(editing)
+        for (ref in list) signature.append('|').append(ref.conn).append(if (ref.hidden) 'h' else 'v')
+        var same = members.size == list.size && memberSignature == signature.toString()
         if (same) {
             for (index in list.indices) {
                 if (members[index] !== list[index]) same = false
@@ -236,18 +342,45 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
         }
         if (same) return
         members = list
+        this.editing = editing
+        memberSignature = signature.toString()
+        assignSlots()
         refreshMembers()
         invalidate()
     }
 
     fun currentMembers(): List<IosTileRef> = members
 
-    /** Round button of the tile [conn] in this view's own coordinates; null when the folder has no such button. */
+    /** Round button of the tile [conn] in this view's own coordinates; null when the folder shows no such button. */
     fun buttonRect(conn: Int): RectF? {
         for (slot in 0 until SLOTS) {
-            if (SLOT_CONN[slot] == conn) return RectF(rects[slot])
+            if (slotConn[slot] == conn) return RectF(rects[slot])
         }
         return null
+    }
+
+    /** The big buttons keep their cells; the small ones fill the last cell in order, skipping tiles that are not shown. */
+    private fun assignSlots() {
+        for (slot in 0 until BIG_ORDER.size) {
+            slotConn[slot] = if (shownRef(BIG_ORDER[slot]) != null) BIG_ORDER[slot] else CONN_NONE
+        }
+        var next = BIG_ORDER.size
+        for (conn in SMALL_ORDER) {
+            if (next >= SLOTS) break
+            if (shownRef(conn) != null) {
+                slotConn[next] = conn
+                next++
+            }
+        }
+        while (next < SLOTS) {
+            slotConn[next] = CONN_NONE
+            next++
+        }
+    }
+
+    private fun shownRef(conn: Int): IosTileRef? {
+        val ref = refFor(conn) ?: return null
+        return if (ref.hidden && !editing) null else ref
     }
 
     private fun refreshMembers(): Boolean {
@@ -267,18 +400,16 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
 
     private fun slotAt(x: Float, y: Float): Int {
         for (slot in 0 until SLOTS) {
-            if (rects[slot].contains(x, y)) return slot
+            if (slotConn[slot] != CONN_NONE && rects[slot].contains(x, y)) return slot
         }
         return -1
     }
 
     private fun handleTap(slot: Int) {
-        val ref = refFor(SLOT_CONN[slot])
+        val ref = refFor(slotConn[slot])
         if (ref != null) {
             ref.click()
-            val now = SystemClock.uptimeMillis()
-            pulseStart[slot] = now
-            animateUntil = now + FOLLOW_FOR_MS
+            animateUntil = SystemClock.uptimeMillis() + FOLLOW_FOR_MS
             ui.removeCallbacks(follow)
             ui.post(follow)
             invalidate()
@@ -332,11 +463,21 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
             card.color = Color.argb(90, 255, 255, 255)
             canvas.drawRoundRect(area, radius, radius, card)
         }
+        IosPress.drawGlow(canvas, this, area, radius)
         val now = SystemClock.uptimeMillis()
+        val elapsed = if (lastDraw == 0L) 0L else (now - lastDraw).coerceIn(0L, 64L)
+        lastDraw = now
+        var animating = false
         for (slot in 0 until SLOTS) {
-            val ref = refFor(SLOT_CONN[slot]) ?: continue
-            drawButton(canvas, rects[slot], ref, now, slot)
+            val conn = slotConn[slot]
+            if (conn == CONN_NONE) {
+                if (presses[slot].tick(now)) animating = true
+                continue
+            }
+            val ref = refFor(conn) ?: continue
+            if (drawButton(canvas, rects[slot], ref, now, elapsed, slot)) animating = true
         }
+        if (animating) postInvalidateOnAnimation() else lastDraw = 0L
     }
 
     /** The shared tile glass (blur, refraction, rim, tint) like the tiles; false keeps the flat body as fallback. */
@@ -345,27 +486,49 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
             TranssionGlassOverlay.drawTiles(this, canvas, rect, radius, null, 1f)
         }
 
-    private fun drawButton(canvas: Canvas, rect: RectF, ref: IosTileRef, now: Long, slot: Int) {
+    /**
+     * One round button: its colour fades between off and on, it grows, follows the finger and glows with its own
+     * [PressState], and its still glyph is drawn inside the circle. True while it is still moving.
+     */
+    private fun drawButton(canvas: Canvas, rect: RectF, ref: IosTileRef, now: Long, elapsed: Long, slot: Int): Boolean {
+        val press = presses[slot]
+        var animating = press.tick(now)
+        val target = if (ref.on) 1f else 0f
+        if (mixConn[slot] != ref.conn) {
+            mixConn[slot] = ref.conn
+            mix[slot] = target
+        } else if (mix[slot] != target) {
+            val step = elapsed / MIX_MS
+            mix[slot] = if (mix[slot] < target) min(target, mix[slot] + step) else max(target, mix[slot] - step)
+        }
+        if (mix[slot] != target) animating = true
+        val dim = if (ref.hidden) 0.35f else 1f
         fill.style = Paint.Style.FILL
-        fill.color = if (ref.on) ref.accent() else Color.argb(64, 255, 255, 255)
-        val pulse = pulseOf(now, pulseStart[slot])
-        val radius = rect.width() / 2f * pulse
+        fill.color = blend(OFF_COLOR, ref.accent(), mix[slot], dim)
+        val radius = rect.width() / 2f
+        val saved = canvas.save()
+        canvas.translate(press.dx, press.dy)
+        canvas.scale(press.scale, press.scale, rect.centerX(), rect.centerY())
         canvas.drawCircle(rect.centerX(), rect.centerY(), radius, fill)
-        val icon = ref.icon ?: return
-        val half = radius * 0.5f
-        icon.setBounds(
-            (rect.centerX() - half).toInt(),
-            (rect.centerY() - half).toInt(),
-            (rect.centerX() + half).toInt(),
-            (rect.centerY() + half).toInt()
-        )
-        icon.draw(canvas)
+        IosPress.drawGlow(canvas, rect, radius, press.glow, press.touchX, press.touchY)
+        val icon = ref.icon
+        if (icon != null) {
+            val half = radius * 0.5f
+            dest.set(rect.centerX() - half, rect.centerY() - half, rect.centerX() + half, rect.centerY() + half)
+            glyph.alpha = (255f * dim).toInt()
+            canvas.drawBitmap(icon, null, dest, glyph)
+        }
+        canvas.restoreToCount(saved)
+        return animating
     }
 
-    /** One short bump of the tapped button, drawn on the button itself. */
-    private fun pulseOf(now: Long, start: Long): Float {
-        val t = ((now - start).toFloat() / PULSE_MS).coerceIn(0f, 1f)
-        return 1f + 0.14f * kotlin.math.sin(Math.PI.toFloat() * t)
+    private fun blend(from: Int, to: Int, amount: Float, alpha: Float): Int {
+        val t = amount.coerceIn(0f, 1f)
+        val a = Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t
+        val r = Color.red(from) + (Color.red(to) - Color.red(from)) * t
+        val g = Color.green(from) + (Color.green(to) - Color.green(from)) * t
+        val b = Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t
+        return Color.argb((a * alpha).toInt(), r.toInt(), g.toInt(), b.toInt())
     }
 
     private companion object {
@@ -373,8 +536,10 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
         const val REFRESH_MS = 1000L
         const val FOLLOW_MS = 16L
         const val FOLLOW_FOR_MS = 1400L
-        const val PULSE_MS = 240L
-        val SLOT_CONN = intArrayOf(CONN_AIRPLANE, CONN_SHARE, CONN_WIFI, CONN_CELL, CONN_BLUETOOTH, CONN_HOTSPOT, CONN_VPN)
+        const val MIX_MS = 200f
+        val OFF_COLOR = Color.argb(64, 255, 255, 255)
+        val BIG_ORDER = intArrayOf(CONN_AIRPLANE, CONN_SHARE, CONN_WIFI)
+        val SMALL_ORDER = intArrayOf(CONN_CELL, CONN_BLUETOOTH, CONN_HOTSPOT, CONN_NFC, CONN_VPN)
     }
 }
 
@@ -384,9 +549,11 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
  * settings, a tap outside closes the dialog.
  *
  * Opening: every card grows out of the round button of its own tile in the folder (no fade at all, the glass is
- * fully there from the first frame). While the cards stretch to their places they overlap and run together; a
- * smooth-union field (see [NECK_SHADER]) paints the liquid bridges between them, and the bridges thin out and snap
- * when the cards pull apart. Closing plays the same motion backwards into the folder buttons.
+ * fully there from the first frame), one after the other with a small bounce, as solid glass shapes. Closing plays
+ * the same motion backwards into the folder buttons.
+ *
+ * Every card answers a touch like a round tile: it grows a little with a small bounce, follows the finger when it is
+ * swiped, springs back when let go and glows while held.
  */
 internal class IosFolderDialog(
     context: Context,
@@ -398,6 +565,11 @@ internal class IosFolderDialog(
 ) : View(context) {
 
     private class Card(val ref: IosTileRef, val rect: RectF, val square: Boolean) {
+        /** Touch response of this card: grow, follow the finger, bounce, glow. */
+        val press = PressState()
+        /** How far the icon circle has moved from the off colour to the on colour. */
+        var mix = 0f
+        var mixKnown = false
         /** Icon circle of the finished card. */
         val icon = RectF()
         var unit = 0f
@@ -416,21 +588,23 @@ internal class IosFolderDialog(
     private var liveMove = FloatArray(0)
     private val startArea = RectF(startRect)
     private val ui = Handler(Looper.getMainLooper())
-    private val pulseStart = WeakHashMap<IosTileRef, Long>()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glyph = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val label = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val sub = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val captureBounds = Rect()
     private val clip = Path()
     private val iconRect = RectF()
-    private val neck = Paint()
-    private val neckBounds = RectF()
-    private val boxes = FloatArray(NECK_MAX * 4)
-    private val radii = FloatArray(NECK_MAX)
-    private var neckShader: RuntimeShader? = null
-    private var neckBroken = false
+    private val shown = RectF()
+    private val dest = RectF()
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var lastDraw = 0L
+    private var pressCard: Card? = null
+    private var moved = false
     private var downX = 0f
     private var downY = 0f
+    private var downRawX = 0f
+    private var downRawY = 0f
     private var downTime = 0L
     private var scale = 1f
     private var progress = 0f
@@ -445,7 +619,7 @@ internal class IosFolderDialog(
         }
     }
 
-    /** Follows a toggled tile frame by frame for a moment so its card updates and pulses in place. */
+    /** Follows a toggled tile frame by frame for a moment so its card updates in place. */
     private val follow = object : Runnable {
         override fun run() {
             refresh()
@@ -621,6 +795,8 @@ internal class IosFolderDialog(
         val t = progress.coerceIn(0f, 1f)
         if (t <= 0.001f || cards.isEmpty() || pieces.size != cards.size) return
         val now = SystemClock.uptimeMillis()
+        val elapsed = if (lastDraw == 0L) 0L else (now - lastDraw).coerceIn(0L, 64L)
+        lastDraw = now
         val count = cards.size
         // Every card has its own clock (a small stagger), so they do not all arrive at the same moment and the
         // gaps between them open one after the other.
@@ -648,66 +824,11 @@ internal class IosFolderDialog(
                 .coerceAtMost(minOf(halfW, halfH)).coerceAtLeast(0f)
             liveMove[index] = eased
         }
-        drawNecks(canvas, count, t)
+        var animating = false
         for (index in 0 until count) {
-            drawCard(canvas, cards[index], live[index], liveRadius[index], liveMove[index], index, now)
+            if (drawCard(canvas, cards[index], live[index], liveRadius[index], liveMove[index], index, now, elapsed)) animating = true
         }
-    }
-
-    /** Liquid bridges between the cards: the union of all card shapes with a smooth minimum, minus the cards. */
-    private fun drawNecks(canvas: Canvas, count: Int, t: Float) {
-        if (neckBroken || count < 2 || !GlassConfig.tilesActive) return
-        val k = NECK_K * scale * neckCurve(t)
-        if (k < 2f) return
-        val shader = neckShader ?: createNeckShader() ?: return
-        val used = minOf(count, NECK_MAX)
-        neckBounds.setEmpty()
-        for (index in 0 until NECK_MAX) {
-            if (index < used) {
-                val rect = live[index]
-                val halfW = rect.width() / 2f
-                val halfH = rect.height() / 2f
-                boxes[index * 4] = rect.centerX()
-                boxes[index * 4 + 1] = rect.centerY()
-                boxes[index * 4 + 2] = halfW
-                boxes[index * 4 + 3] = halfH
-                radii[index] = minOf(liveRadius[index], minOf(halfW, halfH))
-                neckBounds.union(rect)
-            } else {
-                boxes[index * 4] = 0f
-                boxes[index * 4 + 1] = 0f
-                boxes[index * 4 + 2] = 0f
-                boxes[index * 4 + 3] = 0f
-                radii[index] = 0f
-            }
-        }
-        neckBounds.inset(-k, -k)
-        Guard.run("IosTiles.folder_necks", Unit) {
-            shader.setFloatUniform("box", boxes)
-            shader.setFloatUniform("rad", radii)
-            shader.setFloatUniform("count", used.toFloat())
-            shader.setFloatUniform("k", k)
-            shader.setFloatUniform("tint", 1f, 1f, 1f, GlassConfig.tileTint.coerceIn(0.10f, 0.55f))
-            shader.setFloatUniform("rimAlpha", NECK_RIM)
-            neck.shader = shader
-            canvas.drawRect(neckBounds, neck)
-        }
-    }
-
-    private fun createNeckShader(): RuntimeShader? = try {
-        RuntimeShader(NECK_SHADER).also { neckShader = it }
-    } catch (error: Throwable) {
-        neckBroken = true
-        HookEnv.log("IosFolderDialog: liquid neck shader failed, cards open without bridges", error)
-        null
-    }
-
-    /** How far the bridges reach: none at the start (the cards are far apart), widest while they overlap, none at the end. */
-    private fun neckCurve(t: Float): Float = smooth(0.05f, 0.30f, t) * (1f - smooth(0.55f, 0.95f, t))
-
-    private fun smooth(from: Float, to: Float, x: Float): Float {
-        val v = ((x - from) / (to - from)).coerceIn(0f, 1f)
-        return v * v * (3f - 2f * v)
+        if (animating) postInvalidateOnAnimation() else lastDraw = 0L
     }
 
     /** The shared tile glass for one card; false keeps the flat body as fallback. */
@@ -719,18 +840,54 @@ internal class IosFolderDialog(
         }
     }
 
-    private fun drawCard(canvas: Canvas, card: Card, rect: RectF, radius: Float, move: Float, index: Int, now: Long) {
+    /**
+     * One card: the glass, the icon circle (its colour fades between off and on) with the still glyph inside it, and the
+     * two text lines. While it is touched the card is drawn grown, moved and glowing. True while it is still moving.
+     */
+    private fun drawCard(canvas: Canvas, card: Card, rect: RectF, radius: Float, move: Float, index: Int, now: Long, elapsed: Long): Boolean {
         val ref = card.ref
+        val press = card.press
+        var animating = press.tick(now)
+        val target = if (ref.on) 1f else 0f
+        if (!card.mixKnown) {
+            card.mixKnown = true
+            card.mix = target
+        } else if (card.mix != target) {
+            val step = elapsed / MIX_MS
+            card.mix = if (card.mix < target) minOf(target, card.mix + step) else maxOf(target, card.mix - step)
+        }
+        if (card.mix != target) animating = true
+
+        // The card as it is shown now: the live shape, grown and moved by the touch. The glass is drawn for that
+        // shape, so what it blurs and refracts is what is really behind it.
+        val grow = press.scale
+        shown.set(rect)
+        if (grow != 1f || press.dx != 0f || press.dy != 0f) {
+            val halfW = rect.width() * grow / 2f
+            val halfH = rect.height() * grow / 2f
+            shown.set(
+                rect.centerX() - halfW + press.dx,
+                rect.centerY() - halfH + press.dy,
+                rect.centerX() + halfW + press.dx,
+                rect.centerY() + halfH + press.dy
+            )
+        }
+        val shownRadius = radius * grow
         // Fully there from the first frame: no alpha ramp on the glass, the icon or the text.
-        if (!drawGlass(canvas, rect, radius)) {
+        if (!drawGlass(canvas, shown, shownRadius)) {
             fill.style = Paint.Style.FILL
             fill.color = Color.argb(if (ref.on) 70 else 44, 255, 255, 255)
-            canvas.drawRoundRect(rect, radius, radius, fill)
+            canvas.drawRoundRect(shown, shownRadius, shownRadius, fill)
             fill.style = Paint.Style.STROKE
             fill.strokeWidth = Math.max(2f, 3f * scale)
             fill.color = Color.argb(80, 255, 255, 255)
-            canvas.drawRoundRect(rect, radius, radius, fill)
+            canvas.drawRoundRect(shown, shownRadius, shownRadius, fill)
         }
+        IosPress.drawGlow(canvas, shown, shownRadius, press.glow, press.touchX, press.touchY)
+
+        val outer = canvas.save()
+        canvas.translate(press.dx, press.dy)
+        canvas.scale(grow, grow, rect.centerX(), rect.centerY())
 
         // The icon circle travels from the folder button to its place in the card.
         val from = iconStarts[index]
@@ -739,19 +896,18 @@ internal class IosFolderDialog(
         iconRect.top = from.top + (to.top - from.top) * move
         iconRect.right = from.right + (to.right - from.right) * move
         iconRect.bottom = from.bottom + (to.bottom - from.bottom) * move
-        val pulse = pulseOf(now, pulseStart[ref] ?: -PULSE_MS)
-        val diameter = minOf(iconRect.width(), iconRect.height()) * pulse
+        val diameter = minOf(iconRect.width(), iconRect.height())
         val cx = iconRect.centerX()
         val cy = iconRect.centerY()
         fill.style = Paint.Style.FILL
-        fill.color = if (ref.on) ref.accent() else Color.argb(64, 255, 255, 255)
+        fill.color = blend(OFF_COLOR, ref.accent(), card.mix)
         canvas.drawCircle(cx, cy, diameter / 2f, fill)
         val icon = ref.icon
         if (icon != null) {
             val half = diameter * 0.26f
-            icon.alpha = 255
-            icon.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
-            icon.draw(canvas)
+            glyph.alpha = 255
+            dest.set(cx - half, cy - half, cx + half, cy + half)
+            canvas.drawBitmap(icon, null, dest, glyph)
         }
 
         // The text sits at its final place and is only uncovered by the growing card (clipped to it).
@@ -783,6 +939,17 @@ internal class IosFolderDialog(
             canvas.drawText(TextUtils.ellipsize(ref.secondary, sub, room, TextUtils.TruncateAt.END).toString(), textLeft, subY, sub)
         }
         canvas.restoreToCount(saved)
+        canvas.restoreToCount(outer)
+        return animating
+    }
+
+    private fun blend(from: Int, to: Int, amount: Float): Int {
+        val t = amount.coerceIn(0f, 1f)
+        val a = Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t
+        val r = Color.red(from) + (Color.red(to) - Color.red(from)) * t
+        val g = Color.green(from) + (Color.green(to) - Color.green(from)) * t
+        val b = Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t
+        return Color.argb(a.toInt(), r.toInt(), g.toInt(), b.toInt())
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -790,31 +957,56 @@ internal class IosFolderDialog(
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
                 downY = event.y
+                downRawX = event.rawX
+                downRawY = event.rawY
                 downTime = SystemClock.uptimeMillis()
+                moved = false
                 parent?.requestDisallowInterceptTouchEvent(true)
+                val card = cardAt(event.x, event.y)
+                pressCard = card
+                card?.press?.down(event.x, event.y, downTime)
+                invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val card = pressCard
+                if (card != null) {
+                    val offsetX = event.rawX - downRawX
+                    val offsetY = event.rawY - downRawY
+                    if (!moved && (abs(offsetX) > slop || abs(offsetY) > slop)) moved = true
+                    val size = minOf(card.rect.width(), card.rect.height())
+                    card.press.move(IosPress.rubber(offsetX, size), IosPress.rubber(offsetY, size), event.x, event.y)
+                    invalidate()
+                }
             }
             MotionEvent.ACTION_UP -> {
-                val held = SystemClock.uptimeMillis() - downTime
+                val now = SystemClock.uptimeMillis()
+                val held = now - downTime
+                val pressed = pressCard
+                pressCard = null
+                pressed?.press?.up(now)
+                invalidate()
                 val card = cardAt(event.x, event.y)
-                if (card == null) {
-                    dismiss()
-                } else if (cardAt(downX, downY) === card) {
+                if (pressed == null) {
+                    if (card == null) dismiss()
+                } else if (!moved && card === pressed) {
                     if (held > LONG_PRESS_MS) {
                         // Holding a tile opens its own stock dialog. Remove this overlay first so the stock
                         // dialog (Wi-Fi list, mobile data, ...) is what the user sees, not this folder.
-                        val ref = card.ref
+                        val ref = pressed.ref
                         onClose(this)
                         ref.longClick()
                     } else {
-                        val now = SystemClock.uptimeMillis()
-                        card.ref.click()
-                        pulseStart[card.ref] = now
+                        pressed.ref.click()
                         followUntil = now + FOLLOW_FOR_MS
                         ui.removeCallbacks(follow)
                         ui.post(follow)
-                        invalidate()
                     }
                 }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                pressCard?.press?.up(SystemClock.uptimeMillis())
+                pressCard = null
+                invalidate()
             }
         }
         return true
@@ -827,71 +1019,21 @@ internal class IosFolderDialog(
         return null
     }
 
-    /** One short bump of the tapped card icon, drawn on the card itself. */
-    private fun pulseOf(now: Long, start: Long): Float {
-        val p = ((now - start).toFloat() / PULSE_MS).coerceIn(0f, 1f)
-        return 1f + 0.14f * kotlin.math.sin(Math.PI.toFloat() * p)
-    }
-
     private companion object {
         const val REFRESH_MS = 500L
         const val FOLLOW_MS = 16L
         const val FOLLOW_FOR_MS = 500L
-        const val PULSE_MS = 260L
+        const val MIX_MS = 200f
         const val LONG_PRESS_MS = 450L
         // Slower than before so the split can be seen. The timing of the whole motion is these two numbers.
         const val OPEN_MS = 560L
         const val CLOSE_MS = 400L
         // Share of the motion by which the last card starts later than the first one.
         const val STAGGER = 0.22f
-        // Reach of the liquid bridges at their widest, in px at 1080 wide. A bridge between two cards exists while
-        // this is more than twice the gap between them, so the cards pull apart (and the bridges snap) when it
-        // falls below 2 * 43 = 86.
-        const val NECK_K = 110f
-        const val NECK_RIM = 0.35f
-        const val NECK_MAX = 8
         val LINEAR = android.view.animation.LinearInterpolator()
         val LIQUID = PathInterpolator(0.22f, 1.28f, 0.36f, 1f)
         val SQUARE_ORDER = intArrayOf(CONN_WIFI, CONN_SHARE, CONN_CELL, CONN_BLUETOOTH)
         val PILL_ORDER = intArrayOf(CONN_HOTSPOT, CONN_VPN, CONN_NFC)
-
-        const val NECK_SHADER = """
-            uniform float4 box[8];
-            uniform float rad[8];
-            uniform float count;
-            uniform float k;
-            uniform float4 tint;
-            uniform float rimAlpha;
-
-            float sdBox(float2 p, float4 b, float r) {
-                float2 q = abs(p - b.xy) - b.zw + r;
-                return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-            }
-
-            float smin2(float a, float b, float kk) {
-                float h = max(kk - abs(a - b), 0.0) / kk;
-                return min(a, b) - h * h * kk * 0.25;
-            }
-
-            half4 main(float2 p) {
-                float dmin = 100000.0;
-                float du = 100000.0;
-                for (int i = 0; i < 8; i++) {
-                    if (float(i) < count) {
-                        float d = sdBox(p, box[i], rad[i]);
-                        dmin = min(dmin, d);
-                        du = smin2(du, d, k);
-                    }
-                }
-                float inside = clamp(0.5 - du, 0.0, 1.0);
-                // Only the part that is outside every card (2 px under them, so no seam shows at their edges).
-                float outside = clamp((dmin + 2.0) / 2.0, 0.0, 1.0);
-                float a = inside * outside;
-                if (a <= 0.0) return half4(0.0);
-                float rim = 1.0 - clamp(-du / 3.0, 0.0, 1.0);
-                float alpha = clamp(tint.a + rimAlpha * rim, 0.0, 1.0);
-                return half4(half3(tint.rgb * (alpha * a)), half(alpha * a));
-            }
-        """
+        val OFF_COLOR = Color.argb(64, 255, 255, 255)
     }
 }

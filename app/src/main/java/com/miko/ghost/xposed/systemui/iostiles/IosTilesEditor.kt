@@ -23,7 +23,11 @@ import kotlin.math.roundToInt
  */
 internal class IosTilesEditor(context: Context, private val host: Host) : View(context) {
 
-    class Cell(val id: String, val rect: RectF, val hidden: Boolean, val cols: Int, val rows: Int)
+    /**
+     * One block of the arrangement. A [child] cell is a tile inside the folder: it only has its own small on/off
+     * badge on its button, it cannot be dragged or resized on its own (the folder moves as one).
+     */
+    class Cell(val id: String, val rect: RectF, val hidden: Boolean, val cols: Int, val rows: Int, val child: Boolean = false)
 
     interface Host {
         fun cells(): List<Cell>
@@ -170,23 +174,32 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         RectF(rect.right - HANDLE_SIZE - BADGE_INSET, rect.bottom - HANDLE_SIZE - BADGE_INSET, rect.right - BADGE_INSET, rect.bottom - BADGE_INSET)
 
     private fun onHandle(cell: Cell, x: Float, y: Float): Boolean {
-        if (!host.resizable(cell.id)) return false
+        if (cell.child || !host.resizable(cell.id)) return false
         val area = handleRect(cell.rect)
         area.inset(-HANDLE_SLOP, -HANDLE_SLOP)
         return area.contains(x, y)
     }
 
+    private fun badgeX(cell: Cell): Float = if (cell.child) cell.rect.right - CHILD_INSET else cell.rect.left + BADGE_INSET
+
+    private fun badgeY(cell: Cell): Float = if (cell.child) cell.rect.top + CHILD_INSET else cell.rect.top + BADGE_INSET
+
+    private fun badgeRadius(cell: Cell): Float = if (cell.child) CHILD_RADIUS else BADGE_RADIUS
+
     private fun drawCell(canvas: Canvas, cell: Cell, strength: Float) {
         val rect = cell.rect
-        val cx = rect.left + BADGE_INSET
-        val cy = rect.top + BADGE_INSET
+        val cx = badgeX(cell)
+        val cy = badgeY(cell)
+        val radius = badgeRadius(cell)
         fill.style = Paint.Style.FILL
         fill.color = if (cell.hidden) Color.argb((strength * 255).toInt(), 48, 209, 88) else Color.argb((strength * 255).toInt(), 255, 69, 58)
-        canvas.drawCircle(cx, cy, BADGE_RADIUS, fill)
-        val arm = BADGE_RADIUS * 0.45f
+        canvas.drawCircle(cx, cy, radius, fill)
+        val arm = radius * 0.45f
+        if (cell.child) glyph.strokeWidth = 5f
         canvas.drawLine(cx - arm, cy, cx + arm, cy, glyph)
         if (cell.hidden) canvas.drawLine(cx, cy - arm, cx, cy + arm, glyph)
-        if (!host.resizable(cell.id)) return
+        if (cell.child) glyph.strokeWidth = 7f
+        if (cell.child || !host.resizable(cell.id)) return
         val handle = handleRect(rect)
         fill.style = Paint.Style.FILL
         fill.color = Color.argb((strength * 220).toInt(), 255, 255, 255)
@@ -230,17 +243,24 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         return -1
     }
 
+    /** The topmost cell under the point. A tile inside the folder only counts on its badge, elsewhere the folder does. */
     private fun cellAt(x: Float, y: Float): Cell? {
         for (index in cells.indices.reversed()) {
-            if (cells[index].rect.contains(x, y)) return cells[index]
+            val cell = cells[index]
+            if (cell.child) {
+                if (onBadge(cell, x, y)) return cell
+            } else if (cell.rect.contains(x, y)) {
+                return cell
+            }
         }
         return null
     }
 
     private fun onBadge(cell: Cell, x: Float, y: Float): Boolean {
-        val dx = x - (cell.rect.left + BADGE_INSET)
-        val dy = y - (cell.rect.top + BADGE_INSET)
-        return dx * dx + dy * dy <= BADGE_HIT * BADGE_HIT
+        val dx = x - badgeX(cell)
+        val dy = y - badgeY(cell)
+        val hit = if (cell.child) CHILD_HIT else BADGE_HIT
+        return dx * dx + dy * dy <= hit * hit
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -391,6 +411,9 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         const val BADGE_INSET = 20f
         const val BADGE_RADIUS = 32f
         const val BADGE_HIT = 56f
+        const val CHILD_INSET = 6f
+        const val CHILD_RADIUS = 20f
+        const val CHILD_HIT = 40f
         val LABELS = arrayOf("Reset", "Tiles", "Done")
         val SHAPES = listOf(Pair(1, 1), Pair(1, 2), Pair(2, 1), Pair(2, 2))
     }

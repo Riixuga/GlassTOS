@@ -594,3 +594,31 @@ shortcut tint, then the icon. While there is no backdrop frame yet the stock col
 - The AGSL source compiles in Skia (checked outside the device) and the changed files parse. Not built with Gradle and
   not run on a device. Check on the lockscreen: the date shows above the digits, the shadow sits under the digits and
   not under the date, and it does not end in a hard line at the bottom of the clock view.
+
+## iOS tiles v6: touch response, aligned swipe, folder members, still icons
+
+- The expanded folder no longer draws the liquid bridges between its cards (the smooth-union `NECK_SHADER` and
+  everything that fed it are gone). The cards still grow out of their folder buttons one after the other with the
+  same bounce and squash, as solid glass shapes.
+- Folder buttons and dialog cards no longer draw the stock icon drawable. The stock glyph is an animated vector; drawn
+  by a view other than its own tile it appeared in the folder's top-left corner (or as a bare dot, or not at all) after
+  a toggle. `IosTileRef` now paints a private copy of the drawable, white and run to its end state, into a 96 px
+  bitmap whenever the tile's state signature changes, and the folder and dialog only draw that bitmap inside their own
+  circle. The circle's colour fades between off and on over 200 ms.
+- The folder's small cell is filled in order by mobile data, Bluetooth, hotspot, NFC (VPN only takes a free cell), so
+  NFC sits next to hotspot. A tile switched off in the iOS editor leaves the folder and its dialog, and the small
+  buttons close up. While the editor is open every folder button carries its own small on/off badge (top-right
+  corner of the button; `IosTilesEditor.Cell.child`), and hidden members stay in place, dimmed.
+- Touch response (`IosTilesPress.kt`): a held tile grows by 7 % (16 % for the small folder buttons) with a small
+  overshoot, follows the finger with growing resistance (`IosPress.rubber`), springs back with a bounce and glows
+  softly while held (radial light under the finger plus a thin brighter edge). Used by resized tiles (whole shape,
+  `ResizedTouch`), the folder card and its buttons, and the dialog cards. Round stock tiles keep the stock grow and
+  bounce; their icon frame's touch listener is wrapped (`GlowTouch`) only to add the glow, which
+  `TranssionGlassOverlay` paints over the frame's circle.
+- Swipe alignment: the stock code offsets every tile it knows by an amount that follows the tile's stock grid
+  position, and does not know the folder at all, so tiles of one row drifted apart and the folder stayed behind. A
+  pre-draw listener on the control center's window (`IosTiles.alignBlocks`) puts the `translationY` of every block back
+  to zero while the panel is settled, so all blocks travel together with the panel. Blocks that are being touched or
+  growing into a new shape keep their own motion.
+- Not run on a device here; the iostiles sources were compiled against android.jar with stubs for the hook layer.
+  Check the log line `IosTiles v6` and that a toggled folder button keeps its glyph inside the circle.

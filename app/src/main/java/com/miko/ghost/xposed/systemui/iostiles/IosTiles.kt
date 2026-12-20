@@ -14,6 +14,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.animation.PathInterpolator
 import android.widget.ImageView
 import android.widget.TextView
@@ -119,6 +120,10 @@ object IosTiles {
     private val stockAnimated = WeakHashMap<View, Boolean>()
     /** True for the touch that started on our overlay or on the media card: the panel must not close on it. */
     private var touchShield = false
+    /** The window observers our per-frame alignment is registered on, one per control center content view. */
+    private val aligned = WeakHashMap<View, ViewTreeObserver>()
+    /** Until when the grow animation of a resized block owns its translation and scale. */
+    private val growing = WeakHashMap<View, Long>()
 
     /** Where the small icon circle and the two text lines sit inside a resized tile. */
     internal class ResizedLook(
@@ -148,7 +153,7 @@ object IosTiles {
     private var dialog: IosFolderDialog? = null
 
     fun install(): Int {
-        HookEnv.log("IosTiles v5: shared tile glass, single dim, vertical panel motion, resize shapes")
+        HookEnv.log("IosTiles v6: touch response on every tile, aligned swipe, folder members, NFC in the folder")
         var count = 0
         val header = HookEnv.findClass(HEADER)
         if (header != null) {
@@ -320,7 +325,10 @@ object IosTiles {
     private fun onHeaderLayout(target: Any?) {
         val header = target as? ViewGroup ?: return
         val body = IosLayout.bodyOf(header) ?: return
-        if (GlassConfig.iosTilesActive) wrapPencil(body)
+        if (GlassConfig.iosTilesActive) {
+            wrapPencil(body)
+            ensureAligner(body)
+        }
         val plan = activePlan(body) ?: return
         val group = body.group
         if (group != null) group.layout(plan.inset, 0, plan.inset + group.measuredWidth, plan.bodyHeight)
@@ -393,8 +401,104 @@ object IosTiles {
     /** After every layout pass of a tile the stock LinearLayout puts its children back: style resized tiles again. */
     private fun onTileLaidOut(target: Any?) {
         val view = target as? View ?: return
-        if (!GlassConfig.iosTilesActive || !isResized(view)) return
+        if (!GlassConfig.iosTilesActive) return
+        if (!isResized(view)) {
+            ensureGlow(view)
+            return
+        }
         applyResized(view)
+    }
+
+    /**
+     * A round tile grows, bounces and follows the finger through the stock touch listener of its icon frame. That
+     * listener is kept and wrapped, only to light the tile up while it is held (the glow is painted by
+     * [com.miko.ghost.xposed.systemui.TranssionGlassOverlay]); nothing it does changes.
+     */
+    private fun ensureGlow(view: View) {
+        if (hiddenViews.containsKey(view)) return
+        val frame = view.field("mIconFrame") as? View ?: return
+        val current = runCatching {
+            frame.field("mListenerInfo")?.field("mOnTouchListener") as? View.OnTouchListener
+        }.getOrNull()
+        if (current is GlowTouch) return
+        frame.setOnTouchListener(GlowTouch(current))
+    }
+
+    private class GlowTouch(val original: View.OnTouchListener?) : View.OnTouchListener {
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
+            if (GlassConfig.iosTilesActive) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> IosPress.glowOnly(v).down(event.x, event.y)
+                    MotionEvent.ACTION_MOVE -> IosPress.glowOnly(v).move(0f, 0f, event.x, event.y)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> IosPress.glowOnly(v).up()
+                }
+            }
+            return original?.onTouch(v, event) ?: false
+        }
+    }
+
+    // Alignment ----------------------------------------------------------------------------------------------
+
+    /** Every block of the arrangement: media card, sliders, the resident tiles and the tile layout's children. */
+    private fun blocksOf(body: IosBody): List<View> {
+        val views = ArrayList<View>()
+        body.media?.let { views.add(it) }
+        body.seek?.let { views.add(it) }
+        val group = body.group
+        if (group != null) {
+            for (index in 0 until group.childCount) {
+                val child = group.getChildAt(index)
+                if (IosLayout.isTile(child)) views.add(child)
+            }
+        }
+        val folder = folders[body.tiles]
+        for (index in 0 until body.tiles.childCount) {
+            val child = body.tiles.getChildAt(index)
+            if (child === folder || IosLayout.isTile(child)) views.add(child)
+        }
+        return views
+    }
+
+    /** Runs before every frame of the window the control center is in, once per content view. */
+    private fun ensureAligner(body: IosBody) {
+        val content = body.content
+        val observer = content.viewTreeObserver
+        if (!observer.isAlive || aligned[content] === observer) return
+        aligned[content] = observer
+        val header = WeakReference(body.header)
+        observer.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                val target = header.get()
+                if (target == null || !target.isAttachedToWindow) {
+                    runCatching { observer.removeOnPreDrawListener(this) }
+                    return true
+                }
+                Guard.run("IosTiles.align", Unit) { alignBlocks(target) }
+                return true
+            }
+        })
+    }
+
+    /**
+     * While the panel is swiped, the stock code moves every tile it knows by its own amount, worked out from where
+     * the tile was in the stock grid, not from where it is in this one. Tiles of one row then drift apart and the
+     * folder, which the stock code does not know at all, stays behind. Every block is put back on its own place, so
+     * all of them travel together with the panel. A block that is being touched, or that is growing into a new shape,
+     * keeps its own motion.
+     */
+    private fun alignBlocks(header: ViewGroup) {
+        if (!GlassConfig.iosTilesActive || panelFraction < SETTLED) return
+        val body = IosLayout.bodyOf(header) ?: return
+        val now = SystemClock.uptimeMillis()
+        for (view in blocksOf(body)) {
+            if (view.translationY == 0f) continue
+            if (IosPress.busy(view)) continue
+            val until = growing[view]
+            if (until != null && now < until) continue
+            val frame = view.field("mIconFrame") as? View
+            if (frame != null && IosPress.glowOf(frame) > 0f) continue
+            view.translationY = 0f
+        }
     }
 
     /** The control center's own item animator reports its frames here; they drive [applyMotion] from the stock timing. */
@@ -467,9 +571,13 @@ object IosTiles {
         if (folder != null) {
             val refs = ArrayList<IosTileRef>()
             for (item in items) {
-                if (item.conn != CONN_NONE) refs.add(IosTileRef.of(item.view, item.conn))
+                if (item.conn == CONN_NONE) continue
+                val ref = IosTileRef.of(item.view, item.conn)
+                // A tile switched off in the editor leaves the folder too (dimmed there while the editor is open).
+                ref.hidden = IosTilesStore.isHidden(item.id)
+                refs.add(ref)
             }
-            folder.setMembers(refs)
+            folder.setMembers(refs, editing)
         }
         return IosLayout.plan(metrics, items, editing, folder != null)
     }
@@ -772,9 +880,16 @@ object IosTiles {
 
     // Touch on the whole shape of a resized tile ---------------------------------------------------------------
 
+    /**
+     * The touch of a resized tile, over its whole shape. It answers like a round tile: the tile grows a little with a
+     * small bounce, follows the finger when it is swiped, springs back when let go and glows while held. A tap or a
+     * hold inside the rounded shape goes to the tile's own click and long click.
+     */
     private class ResizedTouch : View.OnTouchListener {
         private var downX = 0f
         private var downY = 0f
+        private var downRawX = 0f
+        private var downRawY = 0f
         private var downTime = 0L
         private var moved = false
 
@@ -783,19 +898,26 @@ object IosTiles {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.x
                     downY = event.y
+                    downRawX = event.rawX
+                    downRawY = event.rawY
                     downTime = SystemClock.uptimeMillis()
                     moved = false
                     v.parent?.requestDisallowInterceptTouchEvent(true)
+                    IosPress.of(v).down(event.x, event.y)
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    val offsetX = event.rawX - downRawX
+                    val offsetY = event.rawY - downRawY
                     if (!moved) {
                         val slop = ViewConfiguration.get(v.context).scaledTouchSlop
-                        if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) moved = true
+                        if (abs(offsetX) > slop || abs(offsetY) > slop) moved = true
                     }
+                    IosPress.of(v).move(offsetX, offsetY, event.x, event.y)
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
+                    IosPress.of(v).up()
                     if (!moved) {
                         val radius = radii[v] ?: 0f
                         if (insideRounded(v, radius, downX, downY)) {
@@ -809,7 +931,10 @@ object IosTiles {
                     }
                     return true
                 }
-                MotionEvent.ACTION_CANCEL -> return true
+                MotionEvent.ACTION_CANCEL -> {
+                    IosPress.of(v).up()
+                    return true
+                }
             }
             return false
         }
@@ -875,6 +1000,7 @@ object IosTiles {
         view.translationY = from.top - y
         view.scaleX = from.width() / width
         view.scaleY = from.height() / height
+        growing[view] = SystemClock.uptimeMillis() + RESIZE_MS + 60L
         view.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(RESIZE_MS)
             .setInterpolator(SLIDE).start()
     }
@@ -946,7 +1072,7 @@ object IosTiles {
         val open = dialog
         if (open != null && open.parent == null) dialog = null
         if (dialog == null && folder.visibility != View.VISIBLE) folder.visibility = View.VISIBLE
-        if (panelFraction >= SETTLED) {
+        if (panelFraction >= SETTLED && !IosPress.busy(folder)) {
             folder.alpha = 1f
             folder.scaleX = 1f
             folder.scaleY = 1f
@@ -972,7 +1098,9 @@ object IosTiles {
         val root = controlRoot(body) ?: return
         closeDialog()
         val refs = ArrayList<IosTileRef>()
-        for (member in folder.currentMembers()) refs.add(IosTileRef(member.view, member.conn))
+        for (member in folder.currentMembers()) {
+            if (!member.hidden) refs.add(IosTileRef(member.view, member.conn))
+        }
         val folderRect = RectF()
         val folderLoc = IntArray(2)
         val rootLoc = IntArray(2)
@@ -1185,6 +1313,27 @@ object IosTiles {
                         slot.item.rows
                     )
                 )
+            }
+            // Every tile inside the folder gets its own on/off badge on its button.
+            val folder = IosTiles.folders[body.tiles]
+            if (folder != null && folder.visibility == View.VISIBLE && folder.width > 0) {
+                val location = IntArray(2)
+                folder.getLocationInWindow(location)
+                for (member in folder.currentMembers()) {
+                    val button = folder.buttonRect(member.conn) ?: continue
+                    var memberId: String? = null
+                    for (slot in plan.slots) {
+                        if (slot.item.view === member.view) memberId = slot.item.id
+                    }
+                    val id = memberId ?: continue
+                    val rect = RectF(
+                        location[0] + button.left,
+                        location[1] + button.top,
+                        location[0] + button.right,
+                        location[1] + button.bottom
+                    )
+                    result.add(IosTilesEditor.Cell(id, rect, IosTilesStore.isHidden(id), 1, 1, true))
+                }
             }
             return result
         }

@@ -25,6 +25,7 @@ import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.intercept
 import com.miko.ghost.xposed.hook.setField
+import com.miko.ghost.xposed.systemui.iostiles.IosPress
 import com.miko.ghost.xposed.systemui.iostiles.IosTiles
 import io.github.libxposed.api.XposedInterface.Chain
 
@@ -106,6 +107,8 @@ object TranssionGlassOverlay {
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
             // A tile the iOS layout made bigger is drawn by its own tile view (see resized_tile below).
             if (resizedRadius(view) > 0f) return@hookAllAfter
+            // A round tile lights up softly while it is held; its grow, bounce and follow are the stock ones.
+            drawPressGlow(canvas, view)
             if (bigTile(view)) {
                 // The round button inside the wide Wi-Fi / mobile data tiles is a glass button of the Footer buttons
                 // page, in both states; the tint of the active one comes from there too.
@@ -144,6 +147,11 @@ object TranssionGlassOverlay {
                         }
                     }
                     Guard.run("TranssionGlassOverlay.resized_content", Unit) { drawResizedContent(canvas, view) }
+                    // The whole shape lights up softly while it is held (it grows and follows the finger itself).
+                    Guard.run("TranssionGlassOverlay.resized_glow", Unit) {
+                        scratch.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
+                        IosPress.drawGlow(canvas, view, scratch, radius)
+                    }
                 }
                 null
             } else {
@@ -346,6 +354,18 @@ object TranssionGlassOverlay {
             depth++
         }
         return 0f
+    }
+
+    /**
+     * The soft glow of a round tile that is held, over the circle of its icon frame. The frame is the whole round tile,
+     * or the round button inside a wide tile.
+     */
+    private fun drawPressGlow(canvas: Canvas, frame: View) {
+        if (IosPress.glowOf(frame) <= 0.01f || frame.width < MIN_SIZE || frame.height < MIN_SIZE) return
+        Guard.run("TranssionGlassOverlay.press_glow", Unit) {
+            scratch.set(0f, 0f, frame.width.toFloat(), frame.height.toFloat())
+            IosPress.drawGlow(canvas, frame, scratch, minOf(scratch.width(), scratch.height()) / 2f)
+        }
     }
 
     /** Small flat icon circle and the title / state text of a tile that takes more than one cell. */
