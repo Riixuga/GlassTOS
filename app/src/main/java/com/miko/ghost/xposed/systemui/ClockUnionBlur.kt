@@ -1,5 +1,7 @@
 package com.miko.ghost.xposed.systemui
 
+import android.graphics.Canvas
+import android.view.View
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.call
@@ -7,6 +9,7 @@ import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.proceedWithArgs
+import com.miko.ghost.xposed.hook.setField
 import io.github.libxposed.api.XposedInterface.Chain
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -32,9 +35,14 @@ import java.util.WeakHashMap
  * guessed class name would silently miss it. The setters run once per render-effect init, not per frame.
  *
  * The date and the weekday above the clock are `TimeTextView`s too (`viewType` 1 and 2, the digits are 0) and draw
- * their text only through the same union effect. They are far too small for glass and are drawn stock, so their
- * proxies must keep the XOS blur: dropping it left the date invisible. `TimeTextView.initRenderEffect` runs once in
- * the constructor, before `setViewType`, so [onViewType] rebuilds the effect when a view turns out to be the date.
+ * their text only through the same union effect. They are far too small for glass, so their proxies keep the XOS
+ * blur: dropping it left the date invisible. `TimeTextView.initRenderEffect` runs once in the constructor, before
+ * `setViewType`, so [onViewType] rebuilds the effect when a view turns out to be the date.
+ *
+ * That stock effect is still not enough while the glass is drawn: it reads the window backdrop, and the render effect
+ * of the clock glass makes the clock root render into an offscreen layer where there is no backdrop, so the date and
+ * the weekday were drawn as nothing. [onDraw] therefore draws them as plain text for as long as the glass is on, see
+ * [drawsDatePlain].
  */
 object ClockUnionBlur {
 
@@ -42,6 +50,17 @@ object ClockUnionBlur {
     private const val UNION_PROXY = "com.transsion.hubsdk.api.view.TranUnionRenderEffectProxy"
     private const val CLOCK_CALLER = "TimeTextView"
     private const val VIEW_TYPE_DIGITS = 0
+    private const val VIEW_TYPE = "viewType"
+    private const val COLOR_META = "colorMeta"
+    private const val ALPHA_PROGRESS = "alphaProgress"
+    private const val UNION_SUPPORT = "isUnionRenderEffectSupport"
+    private const val HIGH_CONTRAST = "isHighContrastTextEnabled"
+
+    // `TimeTextView.onDraw` goes through the union effect only for colorMeta >= 2; below that XOS draws a normal
+    // TextView. 200 is the alpha of the blend colour XOS gives the date and the weekday (argb(200, 255, 255, 255)).
+    private const val UNION_COLOR_META = 2
+    private const val PLAIN_COLOR_META = 1
+    private const val DATE_ALPHA = 200
     private const val GLOBAL = 1
     private const val LOCAL = 2
     private const val CROSS = 4
@@ -51,11 +70,17 @@ object ClockUnionBlur {
     /** Clock proxies still alive, with the kinds they use and the XOS values they were created with. */
     private val proxies = WeakHashMap<Any, ProxyState>()
 
+    /** The `TimeTextView`s that turned out to be the date or the weekday (`viewType` 1 and 2). */
+    private val dates = WeakHashMap<Any, Boolean>()
+
     /** The `TimeTextView` whose `initRenderEffect()` is running on this thread, so its proxy can be traced to it. */
     private val creating = ThreadLocal<Any?>()
 
     @Volatile
     private var loggedDate = false
+
+    @Volatile
+    private var loggedPlainDate = false
 
     @Volatile
     private var loggedGlobal = false
@@ -96,6 +121,8 @@ object ClockUnionBlur {
         hooks += text.hookAllAfter("setViewType") { chain, _ ->
             onViewType(chain.thisObject, chain.args.firstOrNull() as? Int)
         }
+        // The date and the weekday are invisible under the clock glass when XOS draws them through the union effect.
+        hooks += text.hookAll("onDraw") { chain -> onDraw(chain) }
         hooks += proxy.hookAll("enableGlobalBlurRadius") { chain -> onRadius(chain, GLOBAL) }
         hooks += proxy.hookAll("enableLocalBlurRadius") { chain -> onRadius(chain, LOCAL) }
         // Drop XOS's own union blur on clock proxies when our glass is active; the radius hook alone leaves a
@@ -111,6 +138,9 @@ object ClockUnionBlur {
      * SystemUI restart.
      */
     fun refresh() {
+        // The date and the weekday are drawn differently with the glass on and off, and a view that is not dirty
+        // keeps its recorded drawing.
+        invalidateDates()
         if (proxies.isEmpty()) return
         // When our glass is active the XOS union blur is disabled; otherwise the stock blur is restored (including
         // after a glass failure).
@@ -173,13 +203,63 @@ object ClockUnionBlur {
      * again, now recognised as not a clock, so XOS draws the date as it does on a stock lockscreen.
      */
     private fun onViewType(view: Any?, type: Int?) {
-        if (view == null || type == null || type == VIEW_TYPE_DIGITS || !active) return
+        if (view == null || type == null || type == VIEW_TYPE_DIGITS) return
+        dates[view] = true
+        if (!active) return
         proxies.entries.removeAll { it.value.owner?.get() === view }
         view.call("initRenderEffect")
         if (!loggedDate) {
             loggedDate = true
             HookEnv.log("ClockUnionBlur: TimeTextView viewType=$type is the date/weekday, kept the stock XOS blur")
         }
+    }
+
+    /**
+     * Draws the date and the weekday as plain text while the clock glass is on. `TimeTextView.onDraw` takes its
+     * `super.onDraw` branch (a normal TextView, in the colour XOS gave the whole clock) when `colorMeta < 2`, so that
+     * value is lowered for the length of this one draw and put back afterwards. The text gets the alpha of the stock
+     * blend colour, which keeps the stock look of a soft, slightly transparent white.
+     */
+    private fun onDraw(chain: Chain): Any? {
+        val view = chain.thisObject as? View ?: return chain.proceed()
+        val canvas = chain.args.firstOrNull() as? Canvas ?: return chain.proceed()
+        if (!drawsDatePlain(view)) return chain.proceed()
+        val colorMeta = view.field(COLOR_META) as? Int ?: return chain.proceed()
+        if (!loggedPlainDate) {
+            loggedPlainDate = true
+            HookEnv.log("ClockUnionBlur: date/weekday drawn as plain text, the union effect cannot draw under the clock glass")
+        }
+        view.setField(COLOR_META, PLAIN_COLOR_META)
+        val pad = view.height / 2f
+        val saved = canvas.saveLayerAlpha(-pad, -pad, view.width + pad, view.height + pad, DATE_ALPHA)
+        try {
+            return chain.proceed()
+        } finally {
+            canvas.restoreToCount(saved)
+            view.setField(COLOR_META, colorMeta)
+        }
+    }
+
+    /**
+     * True for a date or weekday view that XOS is about to draw through the union effect while our glass is on the
+     * clock. Same condition as `LockscreenClockGlass.apply`, so with the glass off, failed or dozing the date keeps its
+     * stock drawing. Cases where XOS already draws plain text (`colorMeta < 2`, an alpha animation, high contrast
+     * text, no union support) are left alone.
+     */
+    private fun drawsDatePlain(view: View): Boolean {
+        if (view.javaClass.name != TIME_TEXT_VIEW) return false
+        val type = view.field(VIEW_TYPE) as? Int ?: return false
+        if (type == VIEW_TYPE_DIGITS) return false
+        if (!GlassConfig.lockscreenClockActive || LockscreenClockGlass.glassFailed) return false
+        if (view.field(UNION_SUPPORT) != true || view.field(HIGH_CONTRAST) == true) return false
+        val colorMeta = view.field(COLOR_META) as? Int ?: return false
+        val progress = view.field(ALPHA_PROGRESS) as? Float ?: return false
+        return colorMeta >= UNION_COLOR_META && progress == 0f
+    }
+
+    /** Redraws the date and the weekday, for when the glass on the clock root turned on or off. */
+    internal fun invalidateDates() {
+        dates.keys.toList().forEach { (it as? View)?.invalidate() }
     }
 
     private fun isClockProxy(proxy: Any?): Boolean {

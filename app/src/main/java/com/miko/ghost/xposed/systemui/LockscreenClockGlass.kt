@@ -340,6 +340,7 @@ object LockscreenClockGlass {
             return
         }
         face.failures = 0
+        val firstApply = face.shader == null
         val shader = face.shader ?: RuntimeShader(ClockGlassShader.SOURCE)
         view.setRenderEffect(
             ClockGlassShader.effect(
@@ -348,6 +349,8 @@ object LockscreenClockGlass {
                 current.shadow, view.width.toFloat(), view.height.toFloat()
             )
         )
+        // The date and the weekday above the clock are drawn plain from now on (ClockUnionBlur.onDraw).
+        if (firstApply) ClockUnionBlur.invalidateDates()
         if (!loggedApplied) {
             loggedApplied = true
             HookEnv.log("LockscreenClockGlass: glass applied on ${view.javaClass.name} (${if (fromCapture) "screen capture" else "wallpaper bitmap"})")

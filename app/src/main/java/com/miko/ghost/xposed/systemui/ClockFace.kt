@@ -119,6 +119,8 @@ internal class ClockFace(view: View) : View.OnAttachStateChangeListener, ViewTre
         appliedHeight = 0
         if (image == null && shader == null) return
         view.setRenderEffect(null)
+        // The date and the weekday are drawn plain only while our effect is on the clock root.
+        ClockUnionBlur.invalidateDates()
         image = null
         backdrop = null
         shader = null
