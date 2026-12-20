@@ -610,15 +610,17 @@ shortcut tint, then the icon. While there is no backdrop frame yet the stock col
   buttons close up. While the editor is open every folder button carries its own small on/off badge (top-right
   corner of the button; `IosTilesEditor.Cell.child`), and hidden members stay in place, dimmed.
 - Touch response (`IosTilesPress.kt`): a held tile grows by 7 % (16 % for the small folder buttons) with a small
-  overshoot, follows the finger with growing resistance (`IosPress.rubber`), springs back with a bounce and glows
-  softly while held (radial light under the finger plus a thin brighter edge). Used by resized tiles (whole shape,
-  `ResizedTouch`), the folder card and its buttons, and the dialog cards. Round stock tiles keep the stock grow and
-  bounce; their icon frame's touch listener is wrapped (`GlowTouch`) only to add the glow, which
-  `TranssionGlassOverlay` paints over the frame's circle.
+  overshoot, springs back with a bounce and glows softly while held (radial light under the finger plus a thin brighter
+  edge). Used by resized tiles (whole shape, `ResizedTouch`), the folder card and its buttons, and the dialog cards.
+  A swipe is never taken by a single tile: resized tiles and the folder no longer ask the panel to stop intercepting,
+  so a swipe that starts on them moves the whole control center up or down (the tile gets a cancel and settles back).
+  In the expanded dialog a vertical swipe moves all cards together (`IosPress.rubber`, growing resistance) and they
+  spring back with a bounce. Round stock tiles keep the stock grow and bounce; their icon frame's touch listener is
+  wrapped (`GlowTouch`) only to add the glow, which `TranssionGlassOverlay` paints over the frame's circle.
 - Swipe alignment: the stock code offsets every tile it knows by an amount that follows the tile's stock grid
   position, and does not know the folder at all, so tiles of one row drifted apart and the folder stayed behind. A
   pre-draw listener on the control center's window (`IosTiles.alignBlocks`) puts the `translationY` of every block back
-  to zero while the panel is settled, so all blocks travel together with the panel. Blocks that are being touched or
-  growing into a new shape keep their own motion.
+  to zero while the panel is settled, so all blocks travel together with the panel. Blocks that are growing into a
+  new shape keep their own motion.
 - Not run on a device here; the iostiles sources were compiled against android.jar with stubs for the hook layer.
   Check the log line `IosTiles v6` and that a toggled folder button keeps its glyph inside the circle.

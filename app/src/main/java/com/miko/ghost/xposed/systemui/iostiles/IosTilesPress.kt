@@ -16,10 +16,11 @@ import kotlin.math.min
 import kotlin.math.tanh
 
 /**
- * The touch response of a tile: it grows a little with a small bounce while it is held, follows the finger when it is
- * swiped (with growing resistance), springs back with a bounce when it is let go, and glows softly while it is held.
- * It is driven by time, not by an animator, so a view that paints its own buttons (the folder and its dialog) can use
- * it the same way as a real view.
+ * The touch response of a tile: it grows a little with a small bounce while it is held, springs back with a bounce
+ * when it is let go, and glows softly while it is held. A swipe never moves the tile on its own (the panel, or in the
+ * dialog the whole group of cards, takes the swipe); [dx] and [dy] only carry the offset of such a group, which
+ * springs back the same way. It is driven by time, not by an animator, so a view that paints its own buttons (the
+ * folder and its dialog) can use it the same way as a real view.
  */
 internal class PressState(private val peak: Float = IosPress.PRESS_SCALE) {
 
@@ -59,7 +60,7 @@ internal class PressState(private val peak: Float = IosPress.PRESS_SCALE) {
         phaseAt = now
     }
 
-    /** [offsetX] and [offsetY] are the distance the tile follows the finger, already limited by the caller. */
+    /** [offsetX] and [offsetY] are the distance a group follows the finger, already limited by the caller. */
     fun move(offsetX: Float, offsetY: Float, x: Float, y: Float) {
         if (!held) return
         dx = offsetX
@@ -130,7 +131,7 @@ internal class PressState(private val peak: Float = IosPress.PRESS_SCALE) {
     }
 }
 
-/** [PressState] applied to a real view: scale and translation of the view itself, glow drawn by whoever paints it. */
+/** [PressState] applied to a real view: scale of the view itself, glow drawn by whoever paints it. */
 internal class ViewPress(private val view: View, val motion: Boolean) {
 
     val state = PressState(if (motion) IosPress.PRESS_SCALE else 1f)
@@ -153,13 +154,9 @@ internal class ViewPress(private val view: View, val motion: Boolean) {
         frame.run()
     }
 
-    /** [rawDx] and [rawDy] are the finger's distance from where it went down, in screen pixels. */
-    fun move(rawDx: Float, rawDy: Float, x: Float, y: Float) {
-        if (motion) {
-            state.move(IosPress.rubber(rawDx, view.width.toFloat()), IosPress.rubber(rawDy, view.height.toFloat()), x, y)
-        } else {
-            state.move(0f, 0f, x, y)
-        }
+    /** The finger moved to [x], [y] in the view's own coordinates: only the glow follows it. */
+    fun move(x: Float, y: Float) {
+        state.move(0f, 0f, x, y)
         apply()
     }
 
@@ -173,8 +170,6 @@ internal class ViewPress(private val view: View, val motion: Boolean) {
         if (motion) {
             view.scaleX = state.scale
             view.scaleY = state.scale
-            view.translationX = state.dx
-            view.translationY = state.dy
         }
         view.invalidate()
     }
@@ -223,7 +218,7 @@ internal object IosPress {
         return press.motion && press.state.active
     }
 
-    /** How far a tile follows the finger: one to one at first, then more and more resisted. */
+    /** How far a group follows the finger: one to one at first, then more and more resisted. */
     fun rubber(delta: Float, size: Float): Float {
         val limit = max(1f, size * 0.30f)
         return limit * tanh(delta / limit)

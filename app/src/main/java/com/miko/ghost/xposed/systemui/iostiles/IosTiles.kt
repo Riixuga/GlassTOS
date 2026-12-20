@@ -429,7 +429,7 @@ object IosTiles {
             if (GlassConfig.iosTilesActive) {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> IosPress.glowOnly(v).down(event.x, event.y)
-                    MotionEvent.ACTION_MOVE -> IosPress.glowOnly(v).move(0f, 0f, event.x, event.y)
+                    MotionEvent.ACTION_MOVE -> IosPress.glowOnly(v).move(event.x, event.y)
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> IosPress.glowOnly(v).up()
                 }
             }
@@ -483,8 +483,7 @@ object IosTiles {
      * While the panel is swiped, the stock code moves every tile it knows by its own amount, worked out from where
      * the tile was in the stock grid, not from where it is in this one. Tiles of one row then drift apart and the
      * folder, which the stock code does not know at all, stays behind. Every block is put back on its own place, so
-     * all of them travel together with the panel. A block that is being touched, or that is growing into a new shape,
-     * keeps its own motion.
+     * all of them travel together with the panel. A block that is growing into a new shape keeps its own motion.
      */
     private fun alignBlocks(header: ViewGroup) {
         if (!GlassConfig.iosTilesActive || panelFraction < SETTLED) return
@@ -492,11 +491,8 @@ object IosTiles {
         val now = SystemClock.uptimeMillis()
         for (view in blocksOf(body)) {
             if (view.translationY == 0f) continue
-            if (IosPress.busy(view)) continue
             val until = growing[view]
             if (until != null && now < until) continue
-            val frame = view.field("mIconFrame") as? View
-            if (frame != null && IosPress.glowOf(frame) > 0f) continue
             view.translationY = 0f
         }
     }
@@ -882,8 +878,10 @@ object IosTiles {
 
     /**
      * The touch of a resized tile, over its whole shape. It answers like a round tile: the tile grows a little with a
-     * small bounce, follows the finger when it is swiped, springs back when let go and glows while held. A tap or a
-     * hold inside the rounded shape goes to the tile's own click and long click.
+     * small bounce, springs back when let go and glows while held. A swipe is not taken by the tile: the panel above it
+     * is free to intercept the gesture, so the whole control center moves up or down with the finger (the tile then
+     * gets a cancel and settles back). A tap or a hold inside the rounded shape goes to the tile's own click and long
+     * click.
      */
     private class ResizedTouch : View.OnTouchListener {
         private var downX = 0f
@@ -902,7 +900,6 @@ object IosTiles {
                     downRawY = event.rawY
                     downTime = SystemClock.uptimeMillis()
                     moved = false
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
                     IosPress.of(v).down(event.x, event.y)
                     return true
                 }
@@ -913,7 +910,7 @@ object IosTiles {
                         val slop = ViewConfiguration.get(v.context).scaledTouchSlop
                         if (abs(offsetX) > slop || abs(offsetY) > slop) moved = true
                     }
-                    IosPress.of(v).move(offsetX, offsetY, event.x, event.y)
+                    IosPress.of(v).move(event.x, event.y)
                     return true
                 }
                 MotionEvent.ACTION_UP -> {

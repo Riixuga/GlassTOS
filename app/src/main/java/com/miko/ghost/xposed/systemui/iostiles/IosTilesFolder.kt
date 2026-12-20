@@ -193,9 +193,9 @@ internal class IosTileRef(val view: View, val conn: Int) {
  * left out and the small buttons close up. Tap a button to toggle it; tap the card or hold it to expand it into
  * [IosFolderDialog].
  *
- * Every button answers a touch like a round tile: it grows a little with a small bounce, follows the finger when it
- * is swiped, springs back when let go and glows while held. The card itself does the same when it is touched between
- * the buttons.
+ * Every button answers a touch like a round tile: it grows a little with a small bounce, springs back when let go and
+ * glows while held. The card itself does the same when it is touched between the buttons. A swipe is left to the
+ * panel: it moves the whole control center, and the folder with it.
  */
 internal class IosFolderView(context: Context, private val onOpen: () -> Unit) : View(context) {
 
@@ -264,7 +264,6 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
                     longFired = false
                     moved = false
                     pressedSlot = slotAt(event.x, event.y)
-                    parent?.requestDisallowInterceptTouchEvent(true)
                     if (pressedSlot >= 0) {
                         presses[pressedSlot].down(event.x, event.y, SystemClock.uptimeMillis())
                     } else {
@@ -284,10 +283,9 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
                         ui.removeCallbacks(longPress)
                     }
                     if (pressedSlot >= 0) {
-                        val size = rects[pressedSlot].width()
-                        presses[pressedSlot].move(IosPress.rubber(offsetX, size), IosPress.rubber(offsetY, size), event.x, event.y)
+                        presses[pressedSlot].move(0f, 0f, event.x, event.y)
                     } else if (cardPressed) {
-                        IosPress.of(this).move(offsetX, offsetY, event.x, event.y)
+                        IosPress.of(this).move(event.x, event.y)
                     }
                     invalidate()
                     true
@@ -552,8 +550,9 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
  * fully there from the first frame), one after the other with a small bounce, as solid glass shapes. Closing plays
  * the same motion backwards into the folder buttons.
  *
- * Every card answers a touch like a round tile: it grows a little with a small bounce, follows the finger when it is
- * swiped, springs back when let go and glows while held.
+ * Every card answers a touch like a round tile: it grows a little with a small bounce, springs back when let go and
+ * glows while held. Swiping up or down moves all the cards together with the finger (with growing resistance) and
+ * they spring back with a bounce when it is let go.
  */
 internal class IosFolderDialog(
     context: Context,
@@ -600,6 +599,8 @@ internal class IosFolderDialog(
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var lastDraw = 0L
     private var pressCard: Card? = null
+    /** The group offset of every card while the finger swipes (no scale, so it only carries the offset). */
+    private val drag = PressState(1f)
     private var moved = false
     private var downX = 0f
     private var downY = 0f
@@ -824,7 +825,7 @@ internal class IosFolderDialog(
                 .coerceAtMost(minOf(halfW, halfH)).coerceAtLeast(0f)
             liveMove[index] = eased
         }
-        var animating = false
+        var animating = drag.tick(now)
         for (index in 0 until count) {
             if (drawCard(canvas, cards[index], live[index], liveRadius[index], liveMove[index], index, now, elapsed)) animating = true
         }
@@ -862,14 +863,15 @@ internal class IosFolderDialog(
         // shape, so what it blurs and refracts is what is really behind it.
         val grow = press.scale
         shown.set(rect)
-        if (grow != 1f || press.dx != 0f || press.dy != 0f) {
+        val lift = drag.dy
+        if (grow != 1f || lift != 0f) {
             val halfW = rect.width() * grow / 2f
             val halfH = rect.height() * grow / 2f
             shown.set(
-                rect.centerX() - halfW + press.dx,
-                rect.centerY() - halfH + press.dy,
-                rect.centerX() + halfW + press.dx,
-                rect.centerY() + halfH + press.dy
+                rect.centerX() - halfW,
+                rect.centerY() - halfH + lift,
+                rect.centerX() + halfW,
+                rect.centerY() + halfH + lift
             )
         }
         val shownRadius = radius * grow
@@ -886,7 +888,7 @@ internal class IosFolderDialog(
         IosPress.drawGlow(canvas, shown, shownRadius, press.glow, press.touchX, press.touchY)
 
         val outer = canvas.save()
-        canvas.translate(press.dx, press.dy)
+        canvas.translate(0f, lift)
         canvas.scale(grow, grow, rect.centerX(), rect.centerY())
 
         // The icon circle travels from the folder button to its place in the card.
@@ -965,18 +967,19 @@ internal class IosFolderDialog(
                 val card = cardAt(event.x, event.y)
                 pressCard = card
                 card?.press?.down(event.x, event.y, downTime)
+                drag.down(event.x, event.y, downTime)
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
-                val card = pressCard
-                if (card != null) {
-                    val offsetX = event.rawX - downRawX
-                    val offsetY = event.rawY - downRawY
-                    if (!moved && (abs(offsetX) > slop || abs(offsetY) > slop)) moved = true
-                    val size = minOf(card.rect.width(), card.rect.height())
-                    card.press.move(IosPress.rubber(offsetX, size), IosPress.rubber(offsetY, size), event.x, event.y)
-                    invalidate()
+                val offsetX = event.rawX - downRawX
+                val offsetY = event.rawY - downRawY
+                if (!moved && (abs(offsetX) > slop || abs(offsetY) > slop)) moved = true
+                pressCard?.press?.move(0f, 0f, event.x, event.y)
+                if (moved) {
+                    // Every card follows the finger up or down together.
+                    drag.move(0f, IosPress.rubber(offsetY, minOf(width, height) * 0.6f), event.x, event.y)
                 }
+                invalidate()
             }
             MotionEvent.ACTION_UP -> {
                 val now = SystemClock.uptimeMillis()
@@ -984,10 +987,11 @@ internal class IosFolderDialog(
                 val pressed = pressCard
                 pressCard = null
                 pressed?.press?.up(now)
+                drag.up(now)
                 invalidate()
                 val card = cardAt(event.x, event.y)
                 if (pressed == null) {
-                    if (card == null) dismiss()
+                    if (card == null && !moved) dismiss()
                 } else if (!moved && card === pressed) {
                     if (held > LONG_PRESS_MS) {
                         // Holding a tile opens its own stock dialog. Remove this overlay first so the stock
@@ -1004,7 +1008,9 @@ internal class IosFolderDialog(
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
-                pressCard?.press?.up(SystemClock.uptimeMillis())
+                val now = SystemClock.uptimeMillis()
+                pressCard?.press?.up(now)
+                drag.up(now)
                 pressCard = null
                 invalidate()
             }
