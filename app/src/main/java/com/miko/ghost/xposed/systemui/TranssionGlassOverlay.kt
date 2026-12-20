@@ -29,7 +29,6 @@ import com.miko.ghost.xposed.systemui.iostiles.IosLayout
 import com.miko.ghost.xposed.systemui.iostiles.IosPress
 import com.miko.ghost.xposed.systemui.iostiles.IosTiles
 import io.github.libxposed.api.XposedInterface.Chain
-import kotlin.math.max
 
 /**
  * Draws glass on Transsion's own QS tiles, media card and volume slider. Those views paint their background with
