@@ -42,6 +42,7 @@ internal class ClockFace(view: View) : View.OnAttachStateChangeListener, ViewTre
     private var maskHeight = 0
     private var maskBlurRadius = -1
     private var maskContent: String? = null
+    private var maskShadowSigma = 0f
     var failures = 0
     var unsupported = false
 
@@ -54,19 +55,21 @@ internal class ClockFace(view: View) : View.OnAttachStateChangeListener, ViewTre
         return true
     }
 
-    fun needsMask(width: Int, height: Int, edge: Float, content: String): Boolean =
+    fun needsMask(width: Int, height: Int, edge: Float, content: String, shadowSigma: Float): Boolean =
         mask == null || maskWidth != width || maskHeight != height ||
-            maskBlurRadius != ClockMasks.blurRadius(edge, ClockMasks.scale(width)) || maskContent != content
+            maskBlurRadius != ClockMasks.blurRadius(edge, ClockMasks.scale(width)) || maskContent != content ||
+            maskShadowSigma != shadowSigma
 
-    fun ensureMask(view: View, edge: Float, content: String): ClockMask? {
+    fun ensureMask(view: View, edge: Float, content: String, shadowSigma: Float): ClockMask? {
         val existing = mask
-        if (existing != null && !needsMask(view.width, view.height, edge, content)) return existing
-        val entry = ClockMasks.build(view.width, view.height, edge) { drawGlyphs(view, it) } ?: return null
+        if (existing != null && !needsMask(view.width, view.height, edge, content, shadowSigma)) return existing
+        val entry = ClockMasks.build(view.width, view.height, edge, shadowSigma) { drawGlyphs(view, it) } ?: return null
         mask = entry
         maskWidth = view.width
         maskHeight = view.height
         maskBlurRadius = ClockMasks.blurRadius(edge, ClockMasks.scale(view.width))
         maskContent = content
+        maskShadowSigma = shadowSigma
         return entry
     }
 

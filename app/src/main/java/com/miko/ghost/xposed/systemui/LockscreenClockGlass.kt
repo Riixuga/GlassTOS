@@ -313,7 +313,8 @@ object LockscreenClockGlass {
         }
         val short = minOf(view.width, view.height).toFloat()
         val edge = ClockGlassShader.edge(short, density)
-        val maskChanged = face.needsMask(view.width, view.height, edge, content)
+        val shadowSigma = ClockGlassShader.shadowSigma(current.shadow, density)
+        val maskChanged = face.needsMask(view.width, view.height, edge, content, shadowSigma)
         if (!maskChanged && face.image === image && face.applied == current && face.sameMapping(face.wallpaperToView) &&
             face.appliedDensity == density && face.appliedWidth == view.width && face.appliedHeight == view.height
         ) {
@@ -324,7 +325,7 @@ object LockscreenClockGlass {
             ?: BitmapShader(image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR }
         backdrop.setLocalMatrix(face.wallpaperToView)
         val mask = try {
-            face.ensureMask(view, edge, content)
+            face.ensureMask(view, edge, content, shadowSigma)
         } catch (_: RuntimeException) {
             null
         }
@@ -341,7 +342,11 @@ object LockscreenClockGlass {
         face.failures = 0
         val shader = face.shader ?: RuntimeShader(ClockGlassShader.SOURCE)
         view.setRenderEffect(
-            ClockGlassShader.effect(shader, backdrop, mask, short, density, current.refraction, current.reflection, current.rim, current.tint, current.saturation)
+            ClockGlassShader.effect(
+                shader, backdrop, mask, short, density,
+                current.refraction, current.reflection, current.rim, current.tint, current.saturation,
+                current.shadow, view.width.toFloat(), view.height.toFloat()
+            )
         )
         if (!loggedApplied) {
             loggedApplied = true
@@ -438,7 +443,8 @@ object LockscreenClockGlass {
             refraction = surface.style.refraction,
             reflection = surface.style.reflection,
             rim = surface.style.rim,
-            saturation = GlassConfig.lockscreenClockSaturation
+            saturation = GlassConfig.lockscreenClockSaturation,
+            shadow = surface.style.shadow
         )
     }
 }

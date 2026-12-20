@@ -6,5 +6,7 @@ internal data class ClockGlassSettings(
     val refraction: Float,
     val reflection: Float,
     val rim: Float,
-    val saturation: Float
+    val saturation: Float,
+    // Opacity of the drop shadow under the digits, 1 = the default Shadow slider (100%), 0 = no shadow.
+    val shadow: Float
 )

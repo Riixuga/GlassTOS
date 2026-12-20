@@ -2,9 +2,13 @@ package com.miko.ghost.xposed.systemui
 
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
+import com.miko.ghost.xposed.hook.call
+import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.hookAll
+import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.proceedWithArgs
 import io.github.libxposed.api.XposedInterface.Chain
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /**
@@ -26,11 +30,18 @@ import java.util.WeakHashMap
  *
  * The proxy is recognised by the `TimeTextView` frame on the stack. Its package differs between builds and hooking a
  * guessed class name would silently miss it. The setters run once per render-effect init, not per frame.
+ *
+ * The date and the weekday above the clock are `TimeTextView`s too (`viewType` 1 and 2, the digits are 0) and draw
+ * their text only through the same union effect. They are far too small for glass and are drawn stock, so their
+ * proxies must keep the XOS blur: dropping it left the date invisible. `TimeTextView.initRenderEffect` runs once in
+ * the constructor, before `setViewType`, so [onViewType] rebuilds the effect when a view turns out to be the date.
  */
 object ClockUnionBlur {
 
+    private const val TIME_TEXT_VIEW = "com.transsion.keyguard.clock.widget.TimeTextView"
     private const val UNION_PROXY = "com.transsion.hubsdk.api.view.TranUnionRenderEffectProxy"
     private const val CLOCK_CALLER = "TimeTextView"
+    private const val VIEW_TYPE_DIGITS = 0
     private const val GLOBAL = 1
     private const val LOCAL = 2
     private const val CROSS = 4
@@ -39,6 +50,12 @@ object ClockUnionBlur {
 
     /** Clock proxies still alive, with the kinds they use and the XOS values they were created with. */
     private val proxies = WeakHashMap<Any, ProxyState>()
+
+    /** The `TimeTextView` whose `initRenderEffect()` is running on this thread, so its proxy can be traced to it. */
+    private val creating = ThreadLocal<Any?>()
+
+    @Volatile
+    private var loggedDate = false
 
     @Volatile
     private var loggedGlobal = false
@@ -64,7 +81,22 @@ object ClockUnionBlur {
 
     fun install(): Int {
         val proxy = HookEnv.findClass(UNION_PROXY) ?: return 0
-        var hooks = proxy.hookAll("enableGlobalBlurRadius") { chain -> onRadius(chain, GLOBAL) }
+        val text = HookEnv.findClass(TIME_TEXT_VIEW)
+        // Remember which view is building its effect, so the proxy is classified by the view's type and not only by
+        // the stack, and re-run the effect once a view is known to be the date or the weekday.
+        var hooks = text.hookAll("initRenderEffect") { chain ->
+            val previous = creating.get()
+            creating.set(chain.thisObject)
+            try {
+                chain.proceed()
+            } finally {
+                creating.set(previous)
+            }
+        }
+        hooks += text.hookAllAfter("setViewType") { chain, _ ->
+            onViewType(chain.thisObject, chain.args.firstOrNull() as? Int)
+        }
+        hooks += proxy.hookAll("enableGlobalBlurRadius") { chain -> onRadius(chain, GLOBAL) }
         hooks += proxy.hookAll("enableLocalBlurRadius") { chain -> onRadius(chain, LOCAL) }
         // Drop XOS's own union blur on clock proxies when our glass is active; the radius hook alone leaves a
         // second blur behind the glass.
@@ -135,10 +167,33 @@ object ClockUnionBlur {
         proxy.javaClass.getMethod(method, Float::class.javaPrimitiveType).invoke(proxy, radius)
     }
 
+    /**
+     * `TimeTextView.setViewType` runs after the constructor already built the effect with the default type 0. A date
+     * or weekday view (type 1 or 2) therefore got a proxy that was treated as a clock one and lost its blur; build it
+     * again, now recognised as not a clock, so XOS draws the date as it does on a stock lockscreen.
+     */
+    private fun onViewType(view: Any?, type: Int?) {
+        if (view == null || type == null || type == VIEW_TYPE_DIGITS || !active) return
+        proxies.entries.removeAll { it.value.owner?.get() === view }
+        view.call("initRenderEffect")
+        if (!loggedDate) {
+            loggedDate = true
+            HookEnv.log("ClockUnionBlur: TimeTextView viewType=$type is the date/weekday, kept the stock XOS blur")
+        }
+    }
+
     private fun isClockProxy(proxy: Any?): Boolean {
         if (proxy == null) return false
         val state = proxies.getOrPut(proxy) { ProxyState() }
         state.isClock?.let { return it }
+        val owner = creating.get()
+        if (owner != null) {
+            // Digits (hour, minute, colon) are type 0; the date and the weekday share the proxy class but not the look.
+            val digits = (owner.field("viewType") as? Int ?: VIEW_TYPE_DIGITS) == VIEW_TYPE_DIGITS
+            state.isClock = digits
+            state.owner = WeakReference(owner)
+            return digits
+        }
         // The proxy class is shared by every XOS view that uses a union render effect, so the caller has to be
         // identified from the stack. Do this only once per proxy instance.
         val stack = Throwable().stackTrace
@@ -197,6 +252,7 @@ object ClockUnionBlur {
 
     private class ProxyState {
         var isClock: Boolean? = null
+        var owner: WeakReference<Any>? = null
         var kinds = 0
         var globalStock = 0f
         var localStock = 0f

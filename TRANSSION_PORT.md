@@ -568,3 +568,29 @@ shortcut tint, then the icon. While there is no backdrop frame yet the stock col
   phone attached and no `/dev/kvm` for an emulator. Check the log for `IosTiles.folder_glass` / `folder_dialog_glass`
   draws and that the folder cards blur the wallpaper, the dialog opens/closes smoothly and tiles do not shake when
   the page is opened or rearranged.
+
+## Lockscreen clock: drop shadow and the date above the clock
+
+- The date ("Sun, Dec 20") was missing with the clock glass on. Cause (read from `KeyguardClockView` / `TimeTextView`
+  in the SystemUI dex): the date and the weekday are `TimeTextView`s too (`viewType` 1 and 2, the digits are 0) and
+  `TimeTextView.onDraw` draws their text only through the `TranUnionRenderEffectProxy`. `ClockUnionBlur` recognised
+  every proxy built under a `TimeTextView` frame as a clock proxy and dropped its cross-window/backdrop blur (radius
+  0), which left the date's content layer transparent.
+- `ClockUnionBlur` now hooks `TimeTextView.initRenderEffect` to know which view builds a proxy, and treats only
+  `viewType == 0` (hour, minute, colon) as the clock. `initRenderEffect` first runs in the constructor, before
+  `setViewType`, so a `setViewType` hook (type != 0) drops the stale proxy state and runs `initRenderEffect()` once
+  more: the date and weekday keep the stock XOS blur and are drawn as on a stock lockscreen. Log (once):
+  `ClockUnionBlur: TimeTextView viewType=.. is the date/weekday, kept the stock XOS blur`. If the stack has no
+  `initRenderEffect` frame the old stack check is still used.
+- New soft drop shadow under the glass digits. `ClockMasks.build` takes the glyph shapes it already draws (the date is
+  clipped out of them) and blurs them a second time, much wider (`SHADOW_BLUR_DP` = 14 dp sigma), into
+  `ClockMask.shadow`. `ClockGlassShader` samples it moved down (`SHADOW_OFFSET_DP` = 7 dp), in black at
+  `SHADOW_OPACITY` (0.34) times the Shadow slider, and puts it under the glass and under the passed-through date
+  pixels. A render effect cannot draw outside the view, so the shadow fades out over the last 1.5 blur radii before
+  each view edge instead of being cut by it.
+- The Shadow slider (global style, per-surface override) is now on the "Lockscreen clock" page and in its preview;
+  0 builds no shadow layer at all. `ClockGlassSettings.shadow` carries it, so a change re-applies the effect without
+  a new mask unless the shadow is switched on or off.
+- The AGSL source compiles in Skia (checked outside the device) and the changed files parse. Not built with Gradle and
+  not run on a device. Check on the lockscreen: the date shows above the digits, the shadow sits under the digits and
+  not under the date, and it does not end in a hard line at the bottom of the clock view.

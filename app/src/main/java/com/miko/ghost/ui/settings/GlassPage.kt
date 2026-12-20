@@ -131,7 +131,7 @@ enum class GlassPage(
         GlassSurface.LOCKSCREEN_CLOCK,
         true,
         listOf(GlassLevel.LOCKSCREEN_CLOCK_TINT, GlassLevel.LOCKSCREEN_CLOCK_SATURATION),
-        listOf(StyleParam.BLUR_RADIUS, StyleParam.REFRACTION, StyleParam.REFLECTION, StyleParam.RIM)
+        listOf(StyleParam.BLUR_RADIUS, StyleParam.REFRACTION, StyleParam.REFLECTION, StyleParam.RIM, StyleParam.SHADOW)
     ),
     FINGERPRINT(
         R.string.mod_fingerprint,

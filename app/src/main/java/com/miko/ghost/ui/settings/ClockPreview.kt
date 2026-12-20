@@ -59,7 +59,8 @@ internal fun ClockPreview(
     rim: Float,
     tint: Float,
     saturation: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    shadow: Float = 0f
 ) {
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
@@ -74,11 +75,12 @@ internal fun ClockPreview(
     val shader = remember { RuntimeShader(ClockGlassShader.SOURCE) }
     val scene = remember(size) { sceneBitmap(size, density, direction) }
     val shortSide = size.height * TEXT_RATIO
-    val mask = remember(size) {
+    val shadowSigma = ClockGlassShader.shadowSigma(shadow, density.density)
+    val mask = remember(size, shadowSigma) {
         if (size.width <= 0 || size.height <= 0) {
             null
         } else {
-            ClockMasks.build(size.width, size.height, ClockGlassShader.edge(shortSide, density.density)) {
+            ClockMasks.build(size.width, size.height, ClockGlassShader.edge(shortSide, density.density), shadowSigma) {
                 drawClock(it, paint, size.width, size.height)
             }
         }
@@ -117,7 +119,10 @@ internal fun ClockPreview(
                                 reflection,
                                 rim,
                                 tint,
-                                saturation
+                                saturation,
+                                shadow,
+                                size.width.toFloat(),
+                                size.height.toFloat()
                             ).asComposeRenderEffect()
                         }
                     }
