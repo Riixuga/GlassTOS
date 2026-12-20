@@ -986,10 +986,24 @@ object IosTiles {
                 (folderLoc[1] - rootLoc[1] + folder.height).toFloat()
             )
         }
-        val view = IosFolderDialog(root.context, refs, folderRect) { removeDialog(it) }
+        // Every card of the dialog grows out of the round button of its own tile in the folder.
+        val icons = HashMap<Int, RectF>()
+        if (folder.width > 0 && folder.height > 0) {
+            for (ref in refs) {
+                val button = folder.buttonRect(ref.conn) ?: continue
+                icons[ref.conn] = RectF(
+                    folderRect.left + button.left,
+                    folderRect.top + button.top,
+                    folderRect.left + button.right,
+                    folderRect.top + button.bottom
+                )
+            }
+        }
+        val view = IosFolderDialog(root.context, refs, folderRect, icons) { removeDialog(it) }
         root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         dialog = view
-        folder.visibility = View.INVISIBLE
+        // The folder stays where it is: the cards grow out of its buttons and the control center (with the folder)
+        // fades away behind them, so there is no jump when the dialog opens or closes.
         fadedContent = WeakReference(body.content)
         fadeContent(body.content, true, true)
     }
