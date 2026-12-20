@@ -15,6 +15,7 @@ internal object IosTilesStore {
     private const val KEY_PINS = "pins"
     private const val KEY_HIDDEN = "hidden"
     private const val KEY_SIZES = "sizes"
+    private const val KEY_FOCUS = "focus_mode"
     private const val MAX_SPAN = 4
 
     class Cell(val col: Int, val row: Int)
@@ -25,6 +26,7 @@ internal object IosTilesStore {
     private val pins = LinkedHashMap<String, Cell>()
     private val hidden = HashSet<String>()
     private val sizes = LinkedHashMap<String, Size>()
+    private var focus: String = "Focus"
     private var loaded = false
 
     @Synchronized
@@ -74,11 +76,25 @@ internal object IosTilesStore {
     }
 
     @Synchronized
+    fun focusMode(): String {
+        load()
+        return focus
+    }
+
+    @Synchronized
+    fun setFocusMode(value: String) {
+        load()
+        focus = value
+        save()
+    }
+
+    @Synchronized
     fun reset() {
         load()
         pins.clear()
         hidden.clear()
         sizes.clear()
+        focus = "Focus"
         save()
     }
 
@@ -107,6 +123,8 @@ internal object IosTilesStore {
             val rows = fields[2].toIntOrNull() ?: continue
             sizes[Uri.decode(fields[0])] = Size(cols, rows)
         }
+        val savedFocus = prefs.getString(KEY_FOCUS, "") ?: ""
+        if (savedFocus.isNotEmpty()) focus = savedFocus
     }
 
     private fun save() {
@@ -130,6 +148,7 @@ internal object IosTilesStore {
             .putString(KEY_PINS, pinText.toString())
             .putString(KEY_HIDDEN, hiddenText.toString())
             .putString(KEY_SIZES, sizeText.toString())
+            .putString(KEY_FOCUS, focus)
             .apply()
     }
 }

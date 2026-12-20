@@ -8,8 +8,11 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.animation.OvershootInterpolator
+import com.miko.ghost.xposed.systemui.GlassConfig
+import com.miko.ghost.xposed.hook.field
 import java.util.WeakHashMap
 import kotlin.math.max
 import kotlin.math.min
@@ -184,6 +187,7 @@ internal object IosPress {
     const val BUTTON_SCALE = 1.16f
 
     private val presses = WeakHashMap<View, ViewPress>()
+    private val glowTouches = WeakHashMap<View, GlowTouch>()
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val clip = Path()
@@ -191,6 +195,54 @@ internal object IosPress {
 
     init {
         rimPaint.style = Paint.Style.STROKE
+    }
+
+    /**
+     * Adds the glow response to a stock view (round tile, media card, brightness, volume) without changing what the
+     * view's own touch listener does: the listener is wrapped and its result is passed through.
+     */
+    fun ensureGlow(view: View, host: View = view) {
+        val current = runCatching {
+            view.field("mListenerInfo")?.field("mOnTouchListener") as? View.OnTouchListener
+        }.getOrNull()
+        if (current is GlowTouch && current.host === host) return
+        val wrapper = GlowTouch(view, host, current)
+        synchronized(glowTouches) { glowTouches[view] = wrapper }
+        view.setOnTouchListener(wrapper)
+    }
+
+    private class GlowTouch(
+        private val touchView: View,
+        val host: View,
+        private val original: View.OnTouchListener?
+    ) : View.OnTouchListener {
+        private val touchLoc = IntArray(2)
+        private val hostLoc = IntArray(2)
+
+        private fun hostX(event: MotionEvent): Float {
+            if (touchView === host) return event.x
+            touchView.getLocationInWindow(touchLoc)
+            host.getLocationInWindow(hostLoc)
+            return event.x + (touchLoc[0] - hostLoc[0])
+        }
+
+        private fun hostY(event: MotionEvent): Float {
+            if (touchView === host) return event.y
+            touchView.getLocationInWindow(touchLoc)
+            host.getLocationInWindow(hostLoc)
+            return event.y + (touchLoc[1] - hostLoc[1])
+        }
+
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
+            if (GlassConfig.iosTilesActive) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> glowOnly(host).down(hostX(event), hostY(event))
+                    MotionEvent.ACTION_MOVE -> glowOnly(host).move(hostX(event), hostY(event))
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> glowOnly(host).up()
+                }
+            }
+            return original?.onTouch(v, event) ?: false
+        }
     }
 
     /** Full response (grow, follow the finger, bounce, glow) for [view]. */

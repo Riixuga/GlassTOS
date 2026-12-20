@@ -201,6 +201,26 @@ internal object IosLayout {
 
     private fun specOf(view: View): String = (view.call("getTileSpec") as? String).orEmpty()
 
+    fun tileKey(view: View): String = keyOf(view, specOf(view))
+
+    /** True for the ringer / vibrate tile, which keeps the normal glass tint even when it is on. */
+    fun isRinger(view: View): Boolean {
+        val key = tileKey(view)
+        return key.contains("ringer") || key.contains("vibrate") || key.contains("silent")
+    }
+
+    /** True for the scanner tile, which shows only its title (no Aktif / Mati line). */
+    fun isScanner(view: View): Boolean {
+        val key = tileKey(view)
+        return key.contains("scanner") || key.contains("qrcode")
+    }
+
+    /** True for the Do Not Disturb tile, which is shown as the Focus tile with its own dialog. */
+    fun isFocus(view: View): Boolean {
+        val key = tileKey(view)
+        return key.contains("dnd") || key.contains("donotdisturb") || key.contains("focus") || key.contains("modes")
+    }
+
     fun connOf(key: String): Int = when {
         key.contains("airplane") || key.contains("flight") || key.contains("aeroplane") -> CONN_AIRPLANE
         key.contains("hotspot") || key.contains("tether") -> CONN_HOTSPOT
@@ -257,6 +277,10 @@ internal object IosLayout {
             if (chosen != null) {
                 cols = chosen.cols
                 rows = chosen.rows
+            } else if (key.contains("dnd") || key.contains("donotdisturb") || key.contains("focus")) {
+                // The Focus tile is a wide tile by default so its title and chevrons fit.
+                cols = 2
+                rows = 1
             }
         }
         return IosItem(id, view, owner, cols, rows, conn, priorityOf(key, order), order)
@@ -291,7 +315,10 @@ internal object IosLayout {
             order++
         }
         if (folder != null) {
-            items.add(IosItem(ID_FOLDER, folder, OWNER_TILES, 2, 2, CONN_NONE, 0, order))
+            val size = IosTilesStore.sizeOf(ID_FOLDER)
+            val cols = 2
+            val rows = if (size != null && size.rows >= 3) 4 else 2
+            items.add(IosItem(ID_FOLDER, folder, OWNER_TILES, cols, rows, CONN_NONE, 0, order))
             order++
         }
         for (index in 0 until body.tiles.childCount) {
@@ -305,8 +332,15 @@ internal object IosLayout {
     }
 
     private fun blockItem(id: String, view: View, m: IosMetrics, order: Int): IosItem {
-        val cols = spanOf(view.measuredWidth, m.gapX, m.pitchX)
-        val rows = spanOf(view.measuredHeight, m.gapY, m.pitchY)
+        var cols = spanOf(view.measuredWidth, m.gapX, m.pitchX)
+        var rows = spanOf(view.measuredHeight, m.gapY, m.pitchY)
+        if (id == ID_MEDIA) {
+            val chosen = IosTilesStore.sizeOf(id)
+            if (chosen != null) {
+                cols = 2
+                rows = if (chosen.rows >= 3) 4 else 2
+            }
+        }
         return IosItem(id, view, OWNER_HEADER, cols, rows, CONN_NONE, 0, order)
     }
 
