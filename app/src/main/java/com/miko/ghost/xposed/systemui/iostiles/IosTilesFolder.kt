@@ -141,10 +141,9 @@ internal class IosTileRef(val view: View, val conn: Int) {
     }
 
     /** The stock anchor object of the tile view, so a tile dialog opens from the same place as in stock. */
-    private fun expandable(anchor: View? = null): Any? {
-        val target = anchor ?: view
-        target.field("mExpandable")?.let { return it }
-        val frame = if (anchor != null) anchor else view.field("mIconFrame") as? View ?: view
+    private fun expandable(): Any? {
+        view.field("mExpandable")?.let { return it }
+        val frame = view.field("mIconFrame") ?: return null
         return runCatching {
             val type = Class.forName("com.android.systemui.animation.Expandable\$Companion\$fromView\$1", false, HookEnv.classLoader)
             val ctor = type.getDeclaredConstructor(Any::class.java, Int::class.javaPrimitiveType)
@@ -157,11 +156,8 @@ internal class IosTileRef(val view: View, val conn: Int) {
         tile().call("click", expandable())
     }
 
-    /** [anchor] is a visible view to open the stock dialog from (the dialog itself when it is already open). */
-    fun longClick(anchor: View? = null) {
-        Guard.run("IosTiles.tileLongClick", Unit) {
-            tile()?.call("longClick", expandable(anchor))
-        }
+    fun longClick() {
+        tile().call("longClick", expandable())
     }
 
     fun secondaryClick() {
@@ -408,12 +404,6 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
     }
 
     private fun handleTap(slot: Int) {
-        // The big buttons still toggle their tile. The content area of the folder (the small-button cell and the
-        // gaps) opens the expanded dialog at once.
-        if (slot >= BIG_ORDER.size) {
-            onOpen()
-            return
-        }
         val ref = refFor(slotConn[slot])
         if (ref != null) {
             ref.click()
@@ -442,17 +432,15 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
         super.onSizeChanged(w, h, oldw, oldh)
         val width = w.toFloat()
         val height = h.toFloat()
-        // A 2x2 folder is centered in its card; an expanded 2x4 folder keeps the same buttons centered vertically.
-        val top = (height - width).coerceAtLeast(0f) / 2f
         val pad = width * 0.072f
         val big = width * 0.362f
-        rects[0].set(pad, top + pad, pad + big, top + pad + big)
-        rects[1].set(width - pad - big, top + pad, width - pad, top + pad + big)
-        rects[2].set(pad, top + width - pad - big, pad + big, top + width - pad)
+        rects[0].set(pad, pad, pad + big, pad + big)
+        rects[1].set(width - pad - big, pad, width - pad, pad + big)
+        rects[2].set(pad, height - pad - big, pad + big, height - pad)
         val gap = big * 0.14f
         val small = (big - gap) / 2f
         val x0 = width - pad - big
-        val y0 = top + width - pad - big
+        val y0 = height - pad - big
         rects[3].set(x0, y0, x0 + small, y0 + small)
         rects[4].set(x0 + small + gap, y0, x0 + big, y0 + small)
         rects[5].set(x0, y0 + small + gap, x0 + small, y0 + big)
@@ -462,7 +450,7 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
     override fun onDraw(canvas: Canvas) {
         val width = this.width.toFloat()
         val height = this.height.toFloat()
-        val radius = min(width, height) * 0.22f
+        val radius = width * 0.16f
         area.set(0f, 0f, width, height)
         if (!drawGlass(canvas, area, radius)) {
             card.style = Paint.Style.FILL
@@ -657,19 +645,11 @@ internal class IosFolderDialog(
 
     private fun animateTo(target: Float, duration: Long, end: (() -> Unit)? = null) {
         animator?.cancel()
-        val start = progress.coerceIn(0f, 1f)
-        val opening = target > start
-        val animation = ValueAnimator.ofFloat(0f, 1f)
+        val animation = ValueAnimator.ofFloat(progress, target)
         animation.duration = duration
         animation.interpolator = LINEAR
         animation.addUpdateListener {
-            val u = it.animatedValue as Float
-            progress = if (opening) {
-                start + (target - start) * u
-            } else {
-                // Closing is an ease-out curve: it moves at once, then settles into the folder.
-                start + (target - start) * CLOSE.getInterpolation(u)
-            }
+            progress = it.animatedValue as Float
             invalidate()
         }
         animation.addListener(object : AnimatorListenerAdapter() {
@@ -771,7 +751,7 @@ internal class IosFolderDialog(
         val left = rect.left + card.edge
         val top = if (card.square) rect.top + card.edge else rect.centerY() - card.unit / 2f
         card.icon.set(left, top, left + card.unit, top + card.unit)
-        card.radius = if (card.square) minOf(width, height) * 0.22f else height / 2f
+        card.radius = if (card.square) minOf(width, height) * 0.16f else height / 2f
     }
 
     /** Every card starts as the round button of its own tile; without that button it is a slice of the folder card. */
@@ -826,7 +806,7 @@ internal class IosFolderDialog(
             val piece = pieces[index]
             val delay = STAGGER * index / maxOf(count - 1, 1)
             val local = ((t - delay) / (1f - delay)).coerceIn(0f, 1f)
-            val eased = (if (closing) local else LIQUID.getInterpolation(local)).coerceIn(0f, 1.1f)
+            val eased = LIQUID.getInterpolation(local).coerceIn(0f, 1.1f)
             val rect = live[index]
             rect.left = piece.left + (card.rect.left - piece.left) * eased
             rect.top = piece.top + (card.rect.top - piece.top) * eased
@@ -1014,14 +994,11 @@ internal class IosFolderDialog(
                     if (card == null && !moved) dismiss()
                 } else if (!moved && card === pressed) {
                     if (held > LONG_PRESS_MS) {
-                        // Holding a tile opens its own stock dialog. Remove this overlay first, then open the
-                        // stock dialog on the next frame with this dialog as the visible anchor.
+                        // Holding a tile opens its own stock dialog. Remove this overlay first so the stock
+                        // dialog (Wi-Fi list, mobile data, ...) is what the user sees, not this folder.
                         val ref = pressed.ref
-                        val anchor: View = (parent as? View) ?: this
                         onClose(this)
-                        ui.postDelayed({
-                            Guard.run("IosTiles.folderLongClick", Unit) { ref.longClick(anchor) }
-                        }, LONG_CLICK_DELAY_MS)
+                        ref.longClick()
                     } else {
                         pressed.ref.click()
                         followUntil = now + FOLLOW_FOR_MS
@@ -1054,16 +1031,13 @@ internal class IosFolderDialog(
         const val FOLLOW_FOR_MS = 500L
         const val MIX_MS = 200f
         const val LONG_PRESS_MS = 450L
-        const val LONG_CLICK_DELAY_MS = 70L
         // Slower than before so the split can be seen. The timing of the whole motion is these two numbers.
         const val OPEN_MS = 560L
-        const val CLOSE_MS = 360L
+        const val CLOSE_MS = 400L
         // Share of the motion by which the last card starts later than the first one.
         const val STAGGER = 0.22f
         val LINEAR = android.view.animation.LinearInterpolator()
         val LIQUID = PathInterpolator(0.22f, 1.28f, 0.36f, 1f)
-        // Ease-out for closing: no slow start, fast movement at first and a soft landing.
-        val CLOSE = PathInterpolator(0.16f, 1f, 0.3f, 1f)
         val SQUARE_ORDER = intArrayOf(CONN_WIFI, CONN_SHARE, CONN_CELL, CONN_BLUETOOTH)
         val PILL_ORDER = intArrayOf(CONN_HOTSPOT, CONN_VPN, CONN_NFC)
         val OFF_COLOR = Color.argb(64, 255, 255, 255)

@@ -25,7 +25,6 @@ import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.intercept
 import com.miko.ghost.xposed.hook.setField
-import com.miko.ghost.xposed.systemui.iostiles.IosLayout
 import com.miko.ghost.xposed.systemui.iostiles.IosPress
 import com.miko.ghost.xposed.systemui.iostiles.IosTiles
 import io.github.libxposed.api.XposedInterface.Chain
@@ -71,7 +70,6 @@ object TranssionGlassOverlay {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
-    private val focusPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val scratch = RectF()
     private val volumeRect = RectF()
@@ -171,7 +169,6 @@ object TranssionGlassOverlay {
                 if (GlassConfig.volumeActive && volumeDrawn.get() != true) {
                     drawVolumeFallback(chain, chain.args.firstOrNull() as? Canvas)
                 }
-                drawStockGlow(chain.args.firstOrNull() as? Canvas, view)
                 result
             } finally {
                 inVolume.set(false)
@@ -200,19 +197,7 @@ object TranssionGlassOverlay {
         }
         // Brightness tile slider uses its own seek bar with a LiquidGlassShadow.
         hooks += HookEnv.findClass(QC_TOGGLE_SEEKBAR).hookAll("onDraw") { chain ->
-            val view = chain.thisObject as? View
-            val previous = liveView.get()
-            inTile.set(true)
-            liveView.set(view)
-            view?.let { ComposeLiquidGlass.keepAlive(it, true) }
-            try {
-                val result = chain.proceed()
-                drawStockGlow(chain.args.firstOrNull() as? Canvas, view)
-                result
-            } finally {
-                inTile.set(false)
-                liveView.set(previous)
-            }
+            around(inTile, chain.thisObject as? View) { chain.proceed() }
         }
         // Volume panel containers that paint a LiquidGlassShadow.
         hooks += HookEnv.findClass(TR_EXTENSION_VOLUME_VIEW).hookAll("onDraw") { chain ->
@@ -222,9 +207,7 @@ object TranssionGlassOverlay {
             liveView.set(view)
             view?.let { ComposeLiquidGlass.keepAlive(it, true) }
             try {
-                val result = chain.proceed()
-                drawStockGlow(chain.args.firstOrNull() as? Canvas, view)
-                result
+                chain.proceed()
             } finally {
                 inVolume.set(false)
                 volumeDrawn.set(false)
@@ -238,9 +221,7 @@ object TranssionGlassOverlay {
             liveView.set(view)
             view?.let { ComposeLiquidGlass.keepAlive(it, true) }
             try {
-                val result = chain.proceed()
-                drawStockGlow(chain.args.firstOrNull() as? Canvas, view)
-                result
+                chain.proceed()
             } finally {
                 inVolume.set(false)
                 volumeDrawn.set(false)
@@ -387,42 +368,6 @@ object TranssionGlassOverlay {
         }
     }
 
-    /** Glow-only touch response for the stock media card, brightness slider and volume slider. */
-    private fun drawStockGlow(canvas: Canvas?, view: View?) {
-        if (canvas == null || view == null) return
-        IosPress.ensureGlow(view)
-        if (IosPress.glowOf(view) <= 0.01f || view.width < MIN_SIZE || view.height < MIN_SIZE) return
-        Guard.run("TranssionGlassOverlay.stock_glow", Unit) {
-            scratch.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
-            IosPress.drawGlow(canvas, view, scratch, minOf(scratch.width(), scratch.height()) / 2f)
-        }
-    }
-
-    /** Two small stacked chevrons after the Focus title, like the iOS Focus control. */
-    private fun drawFocusChevrons(canvas: Canvas, look: IosTiles.ResizedLook, title: String) {
-        if (title.isEmpty()) return
-        titlePaint.textAlign = Paint.Align.LEFT
-        val fitted = TextUtils.ellipsize(title, titlePaint, look.textWidth, TextUtils.TruncateAt.END).toString()
-        val textWidth = minOf(titlePaint.measureText(fitted), look.textWidth)
-        val size = look.titleSize
-        val startX = look.textLeft + textWidth + size * 0.22f
-        if (startX + size * 0.5f > look.textLeft + look.textWidth) return
-        val cx = startX + size * 0.22f
-        val cy = look.titleTop + look.titleHeight / 2f
-        val half = size * 0.20f
-        val rise = size * 0.16f
-        val gap = size * 0.09f
-        focusPaint.style = Paint.Style.STROKE
-        focusPaint.strokeWidth = max(2f, size * 0.09f)
-        focusPaint.strokeCap = Paint.Cap.ROUND
-        focusPaint.strokeJoin = Paint.Join.ROUND
-        focusPaint.color = Color.WHITE
-        canvas.drawLine(cx - half, cy - gap, cx, cy - gap - rise, focusPaint)
-        canvas.drawLine(cx, cy - gap - rise, cx + half, cy - gap, focusPaint)
-        canvas.drawLine(cx - half, cy + gap, cx, cy + gap + rise, focusPaint)
-        canvas.drawLine(cx, cy + gap + rise, cx + half, cy + gap, focusPaint)
-    }
-
     /** Small flat icon circle and the title / state text of a tile that takes more than one cell. */
     private fun drawResizedContent(canvas: Canvas, view: View) {
         val look = IosTiles.lookOf(view) ?: return
@@ -433,7 +378,6 @@ object TranssionGlassOverlay {
         canvas.drawCircle(look.cx, look.cy, look.radius, paint)
         val lines = IosTiles.resizedLines(view)
         drawResizedLine(canvas, lines.first, look.textLeft, look.titleTop, look.textWidth, look.titleHeight, look.titleSize, 0xFFFFFFFF.toInt(), true, titlePaint)
-        if (IosTiles.isFocus(view)) drawFocusChevrons(canvas, look, lines.first)
         drawResizedLine(canvas, lines.second, look.textLeft, look.subTop, look.textWidth, look.subHeight, look.subSize, 0xB3FFFFFF.toInt(), false, subPaint)
     }
 
@@ -595,7 +539,6 @@ object TranssionGlassOverlay {
                 // Only the real backdrop glass is drawn here. The flat fallback (body/rim) read as the thick fake
                 // rim on the media card, so it is skipped; the card stays plain until the first capture frame.
                 drawLive(canvas, scratch, radius, PrefKeys.TILES)
-                drawStockGlow(canvas, view)
                 drawMediaCastButton(canvas, view)
             }
         }
@@ -654,8 +597,6 @@ object TranssionGlassOverlay {
                 // The wide Wi-Fi / mobile data tiles carry no tint at all; only the round button inside them does
                 // (Footer buttons page).
                 bigTile(view) -> 0f
-                // The ringer tile keeps the normal inactive tint when it is on: no blue tint on its body.
-                isRinger(view) -> GlassConfig.tileTint
                 // Resized tiles never take the white active tint: they stay dark glass in both states.
                 resizedRadius(view) > 0f || IosTiles.isResized(view) -> GlassConfig.tileTint
                 active -> GlassConfig.activeTileTint
@@ -666,18 +607,6 @@ object TranssionGlassOverlay {
         // once by the shader through the surface style, so it cannot stack with this tint.
         val alpha = (fraction * 255f).toInt().coerceIn(0, 255)
         return Color.argb(alpha, 255, 255, 255)
-    }
-
-    /** True when [view] is the ringer tile or sits inside it. */
-    private fun isRinger(view: View?): Boolean {
-        var current: View? = view
-        var depth = 0
-        while (current != null && depth < 5) {
-            if (IosLayout.isRinger(current)) return true
-            current = current.parent as? View
-            depth++
-        }
-        return false
     }
 
     private fun drawShadow(shadow: Any?, canvas: Canvas, key: String) {
