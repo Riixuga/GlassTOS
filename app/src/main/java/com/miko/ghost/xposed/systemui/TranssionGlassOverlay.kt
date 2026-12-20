@@ -10,6 +10,9 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
+import android.text.TextPaint
+import android.text.TextUtils
+import android.graphics.Typeface
 import android.view.View
 import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.glass.ComposeLiquidGlass
@@ -64,6 +67,8 @@ object TranssionGlassOverlay {
     private val liveView = ThreadLocal<View?>()
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val scratch = RectF()
     private val volumeRect = RectF()
@@ -127,15 +132,18 @@ object TranssionGlassOverlay {
         hooks += HookEnv.findClass(TR_TILE_VIEW).hookAll("onDraw") { chain ->
             val view = chain.thisObject as? View
             val radius = if (view != null) resizedRadius(view) else 0f
-            if (view != null && radius > 0f && GlassConfig.tilesActive) {
-                // A tile that takes more than one cell is drawn as one glass body of its full size before its own
-                // icon and labels, so they stay sharp on top and no white stock body shows under it.
+            if (view != null && radius > 0f) {
+                // A tile that takes more than one cell is drawn as one glass body of its full size, then its icon
+                // circle and its two text lines, before its own icon child. No stock white body is ever drawn.
                 val canvas = chain.args.firstOrNull() as? Canvas
                 if (canvas != null && view.width >= MIN_SIZE && view.height >= MIN_SIZE) {
-                    Guard.run("TranssionGlassOverlay.resized_tile", Unit) {
-                        scratch.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
-                        withView(view) { drawSurface(canvas, scratch, radius, PrefKeys.TILES) }
+                    if (GlassConfig.tilesActive) {
+                        Guard.run("TranssionGlassOverlay.resized_tile", Unit) {
+                            scratch.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
+                            withView(view) { drawSurface(canvas, scratch, radius, PrefKeys.TILES) }
+                        }
                     }
+                    Guard.run("TranssionGlassOverlay.resized_content", Unit) { drawResizedContent(canvas, view) }
                 }
                 null
             } else {
@@ -333,10 +341,47 @@ object TranssionGlassOverlay {
         while (current != null && depth < 5) {
             val radius = IosTiles.cornerRadius(current)
             if (radius > 0f) return radius
+            if (IosTiles.isResized(current)) return 1f
             current = current.parent as? View
             depth++
         }
         return 0f
+    }
+
+    /** Small flat icon circle and the title / state text of a tile that takes more than one cell. */
+    private fun drawResizedContent(canvas: Canvas, view: View) {
+        val look = IosTiles.lookOf(view) ?: return
+        val on = (view.field("mState") as? Int) == STATE_ACTIVE
+        paint.shader = null
+        paint.style = Paint.Style.FILL
+        paint.color = if (on) 0xFF0A84FF.toInt() else 0x4DFFFFFF
+        canvas.drawCircle(look.cx, look.cy, look.radius, paint)
+        val lines = IosTiles.resizedLines(view)
+        drawResizedLine(canvas, lines.first, look.textLeft, look.titleTop, look.textWidth, look.titleHeight, look.titleSize, 0xFFFFFFFF.toInt(), true, titlePaint)
+        drawResizedLine(canvas, lines.second, look.textLeft, look.subTop, look.textWidth, look.subHeight, look.subSize, 0xB3FFFFFF.toInt(), false, subPaint)
+    }
+
+    private fun drawResizedLine(
+        canvas: Canvas,
+        text: String,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        size: Float,
+        color: Int,
+        bold: Boolean,
+        textPaint: TextPaint
+    ) {
+        if (text.isEmpty() || width <= 1f) return
+        textPaint.color = color
+        textPaint.textSize = size
+        textPaint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        textPaint.textAlign = Paint.Align.LEFT
+        val fitted = TextUtils.ellipsize(text, textPaint, width, TextUtils.TruncateAt.END).toString()
+        val metrics = textPaint.fontMetrics
+        val baseline = top + height / 2f - (metrics.ascent + metrics.descent) / 2f
+        canvas.drawText(fitted, left, baseline, textPaint)
     }
 
     private inline fun withView(view: View, block: () -> Unit) {
@@ -533,7 +578,7 @@ object TranssionGlassOverlay {
                 // (Footer buttons page).
                 bigTile(view) -> 0f
                 // Resized tiles never take the white active tint: they stay dark glass in both states.
-                resizedRadius(view) > 0f -> GlassConfig.tileTint
+                resizedRadius(view) > 0f || IosTiles.isResized(view) -> GlassConfig.tileTint
                 active -> GlassConfig.activeTileTint
                 else -> GlassConfig.tileTint
             }

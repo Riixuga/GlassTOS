@@ -22,6 +22,7 @@ import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.field
+import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -62,6 +63,8 @@ object IosTiles {
     private const val ANIM_HELPER = "com.transsion.systemui.controlcenter.ControlCenterAnimHelper"
     private const val ANIM_UPDATE = "com.transsion.systemui.controlcenter.ControlCenterAnimHelper\$handleItemAnimator\$1"
     private const val TILE_VIEW = "com.transsion.systemui.qs.tileimpl.TrQSTileView"
+    private const val PANEL_VIEW = "com.transsion.systemui.controlcenter.QCPanelView"
+    private const val CENTER_CONTROLLER = "com.transsion.systemui.controlcenter.ControlCenterController"
     private val TILE_LAYOUTS = listOf(
         "com.android.systemui.qs.TrTileLayout",
         "com.android.systemui.qs.TrSideLabelTileLayout",
@@ -76,6 +79,7 @@ object IosTiles {
     private const val FADE_OUT_MS = 180L
     private const val FADE_IN_MS = 220L
     private const val SETTLED = 0.999f
+    private const val SQUARE_RADIUS = 0.16f
     private const val ACCENT_ON = 0xFF0A84FF.toInt()
     private const val CIRCLE_OFF = 0x4DFFFFFF
     private const val TEXT_ON = 0xFFFFFFFF.toInt()
@@ -101,11 +105,36 @@ object IosTiles {
     private val shapes = WeakHashMap<View, IntArray>()
     /** What a resized tile looked like before it was restyled, so it can be put back. */
     private val styles = WeakHashMap<View, ResizedStyle>()
+    /** Geometry and text boxes of every resized tile, used by the glass overlay to draw its circle and text. */
+    private val looks = WeakHashMap<View, ResizedLook>()
     /** Touch forwarders on resized tiles and the listeners they replaced. */
     private val touchViews = WeakHashMap<View, Boolean>()
     private val touchOrig = WeakHashMap<View, View.OnTouchListener?>()
     /** Glass-button touch listeners of resized tiles, taken off so their press animation cannot change the icon scale. */
     private val frameTouch = WeakHashMap<View, View.OnTouchListener?>()
+    private val frameClickable = WeakHashMap<View, Boolean>()
+    private val frameLongClickable = WeakHashMap<View, Boolean>()
+    /** Views the stock panel animator already moves itself, so our motion must leave them alone. */
+    private val stockAnimated = WeakHashMap<View, Boolean>()
+    /** True for the touch that started on our overlay or on the media card: the panel must not close on it. */
+    private var touchShield = false
+
+    /** Where the small icon circle and the two text lines sit inside a resized tile. */
+    internal class ResizedLook(
+        val cols: Int,
+        val rows: Int,
+        val cx: Float,
+        val cy: Float,
+        val radius: Float,
+        val textLeft: Float,
+        val textWidth: Float,
+        val titleSize: Float,
+        val subSize: Float,
+        val titleTop: Float,
+        val titleHeight: Float,
+        val subTop: Float,
+        val subHeight: Float
+    )
 
     private var fadedContent: WeakReference<View>? = null
     private var panelFraction = 1f
@@ -149,7 +178,7 @@ object IosTiles {
             count += helper.hookAllAfter("updateItemFraction") { chain, _ ->
                 Guard.run("IosTiles.panelMotion", Unit) {
                     val fraction = chain.args.firstOrNull() as? Float ?: 1f
-                    if (GlassConfig.iosTilesActive) applyMotion(fraction.coerceIn(0f, 1f))
+                    if (GlassConfig.iosTilesActive) applyMotion(fraction.coerceIn(0f, 1f), chain.thisObject)
                 }
             }
         }
@@ -160,6 +189,25 @@ object IosTiles {
             }
             count += tileView.hookAllAfter("handleStateChanged") { chain, _ ->
                 Guard.run("IosTiles.tileHandleState", Unit) { onTileStateChanged(chain.thisObject) }
+            }
+            count += tileView.hookAllAfter("onLayout") { chain, _ ->
+                Guard.run("IosTiles.tileLayout", Unit) { onTileLaidOut(chain.thisObject) }
+            }
+        }
+        // While our editor or folder dialog is up, or for a touch that starts on the media card, the control
+        // center must not intercept the gesture: its swipe would close quick settings and cut the interaction.
+        val panel = HookEnv.findClass(PANEL_VIEW)
+        if (panel != null) {
+            count += panel.hookAll("onInterceptTouchEvent") { chain ->
+                val event = chain.args.firstOrNull() as? MotionEvent
+                if (event != null && GlassConfig.iosTilesActive && shieldTouch(event)) false else chain.proceed()
+            }
+        }
+        val controller = HookEnv.findClass(CENTER_CONTROLLER)
+        if (controller != null) {
+            count += controller.hookAll("handleEmptySpaceClick") { chain ->
+                val event = chain.args.firstOrNull() as? MotionEvent
+                if (event != null && GlassConfig.iosTilesActive && emptyClickBlocked(event)) false else chain.proceed()
             }
         }
         val update = HookEnv.findClass(ANIM_UPDATE)
@@ -188,6 +236,64 @@ object IosTiles {
 
     /** Corner radius of a tile that takes more than one cell, 0 for every other view. */
     fun cornerRadius(view: View): Float = radii[view] ?: 0f
+
+    /** True for a tile that was resized to more than one cell. */
+    fun isResized(view: View?): Boolean = view != null && shapes.containsKey(view)
+
+    /** Layout of the icon circle and text inside a resized tile; null for every other view. */
+    internal fun lookOf(view: View?): ResizedLook? = if (view == null) null else looks[view]
+
+    /** Title and state line of a resized tile, read from the live tile state. */
+    fun resizedLines(view: View): Pair<String, String> {
+        val tile = view.field("mTile")
+        val state = tile?.call("getState")
+        var title = ((state?.field("label") as? CharSequence) ?: (view.field("mLabel") as? TextView)?.text)?.toString().orEmpty()
+        if (title.isBlank()) title = (tile?.call("getTileLabel") as? CharSequence)?.toString().orEmpty()
+        var sub = (state?.field("secondaryLabel") as? CharSequence)?.toString().orEmpty()
+        val on = (view.field("mState") as? Int) == 2
+        if (sub.isBlank()) sub = if (on) "Aktif" else "Mati"
+        return Pair(title, sub)
+    }
+
+    /** True while the iOS tile editor is open. */
+    fun isEditing(): Boolean = editing
+
+    /** True while the folder dialog is open. */
+    fun isDialogOpen(): Boolean = dialog != null
+
+    private fun shieldTouch(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touchShield = editing || dialog != null || overMedia(event.rawX, event.rawY)
+                if (touchShield) return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val blocked = editing || dialog != null || touchShield
+                touchShield = false
+                return blocked
+            }
+            else -> if (editing || dialog != null || touchShield) return true
+        }
+        return false
+    }
+
+    private fun emptyClickBlocked(event: MotionEvent): Boolean {
+        if (editing || dialog != null || touchShield) return true
+        return event.actionMasked == MotionEvent.ACTION_UP && overMedia(event.rawX, event.rawY)
+    }
+
+    private fun overMedia(x: Float, y: Float): Boolean {
+        val location = IntArray(2)
+        for (header in synchronized(headers) { headers.keys.toList() }) {
+            val media = IosLayout.bodyOf(header)?.media ?: continue
+            if (media.visibility != View.VISIBLE || media.width <= 0 || media.height <= 0) continue
+            media.getLocationOnScreen(location)
+            if (x >= location[0] && x <= location[0] + media.width &&
+                y >= location[1] && y <= location[1] + media.height
+            ) return true
+        }
+        return false
+    }
 
     // Hooks --------------------------------------------------------------------------------------------------
 
@@ -269,12 +375,25 @@ object IosTiles {
     private fun onTileStateChanged(target: Any?) {
         val view = target as? View ?: return
         if (!GlassConfig.iosTilesActive) return
+        // A connectivity tile held inside the folder stays invisible: its stock press animation must never
+        // appear on top of the folder card.
+        if (hiddenViews.containsKey(view)) {
+            view.visibility = View.INVISIBLE
+            return
+        }
         if (shapes.containsKey(view)) {
             applyResized(view)
             return
         }
         val labels = view.field("mLabelContainer") as? View
-        if (labels != null && cornerRadius(view) <= 0f) labels.visibility = View.GONE
+        if (labels != null && !isResized(view)) labels.visibility = View.GONE
+    }
+
+    /** After every layout pass of a tile the stock LinearLayout puts its children back: style resized tiles again. */
+    private fun onTileLaidOut(target: Any?) {
+        val view = target as? View ?: return
+        if (!GlassConfig.iosTilesActive || !isResized(view)) return
+        applyResized(view)
     }
 
     /** The control center's own item animator reports its frames here; they drive [applyMotion] from the stock timing. */
@@ -293,7 +412,7 @@ object IosTiles {
         motionLast = now
         var fraction = ((now - motionStart).toFloat() / duration).coerceIn(0f, 1f)
         if (!expanded) fraction = 1f - fraction
-        applyMotion(fraction)
+        applyMotion(fraction, owner)
     }
 
     // Motion -------------------------------------------------------------------------------------------------
@@ -302,31 +421,56 @@ object IosTiles {
      * One vertical motion for the whole panel: every block fades in while it slides down from above its own top
      * edge, and slides back up the same way when the control center closes.
      */
-    private fun applyMotion(fraction: Float) {
+    private fun applyMotion(fraction: Float, helper: Any? = null) {
         panelFraction = fraction.coerceIn(0f, 1f)
         val eased = ENTER.getInterpolation(panelFraction)
+        val covered = HashSet<View>()
+        val items = helper?.field("mAnimatorItems") as? List<*>
+        if (items != null) {
+            for (item in items) {
+                val views = item?.field("views") as? List<*> ?: continue
+                for (entry in views) {
+                    val view = entry as? View ?: continue
+                    covered.add(view)
+                    stockAnimated[view] = true
+                }
+            }
+        }
+        // Only the views the stock animator does not move (our folder and any tile it missed) are placed here.
+        // They copy the exact alpha, scale and offset the stock animator gave the block at the same position, so
+        // every tile, the folder and the media player keep one rhythm while the panel opens or closes.
         val targets = synchronized(headers) { headers.keys.toList() }
+        val location = IntArray(2)
         for (header in targets) {
             val body = IosLayout.bodyOf(header) ?: continue
             val folder = folders[body.tiles]
             val views = ArrayList<View>()
-            body.media?.let { views.add(it) }
-            body.seek?.let { views.add(it) }
+            if (folder != null) views.add(folder)
             val group = body.group
             if (group != null) {
                 for (index in 0 until group.childCount) {
                     val child = group.getChildAt(index)
-                    if (IosLayout.isTile(child)) views.add(child)
+                    if (IosLayout.isTile(child) && !covered.contains(child)) views.add(child)
                 }
             }
             for (index in 0 until body.tiles.childCount) {
                 val child = body.tiles.getChildAt(index)
-                if (child === folder || IosLayout.isTile(child)) views.add(child)
+                if (child === folder) continue
+                if (IosLayout.isTile(child) && !covered.contains(child)) views.add(child)
             }
-            if (folder != null && folder.visibility == View.VISIBLE && !views.contains(folder)) views.add(folder)
             for (view in views) {
                 if (view.visibility != View.VISIBLE || view.width <= 0 || view.height <= 0) continue
                 val base = if (dimmed.containsKey(view)) DIM_ALPHA else 1f
+                val reference = motionReference(view, body, covered, location)
+                if (reference != null) {
+                    view.animate().cancel()
+                    view.alpha = reference.alpha * base
+                    view.scaleX = reference.scaleX
+                    view.scaleY = reference.scaleY
+                    view.translationX = reference.translationX
+                    view.translationY = reference.translationY
+                    continue
+                }
                 if (eased < SETTLED) view.animate().cancel()
                 view.alpha = base * eased
                 view.scaleX = 1f
@@ -335,6 +479,33 @@ object IosTiles {
                 view.translationY = (1f - eased) * -(view.height + view.top).toFloat()
             }
         }
+    }
+
+    /** A stock-animated block at the same row as [view], or the media card when there is none. */
+    private fun motionReference(view: View, body: IosBody, covered: Set<View>, location: IntArray): View? {
+        val ownTop = windowTop(view, location)
+        var best: View? = null
+        var bestDistance = Float.MAX_VALUE
+        val row = IosLayout.metrics(body)?.pitchY?.toFloat() ?: 1f
+        for (candidate in covered) {
+            if (candidate === view || candidate.visibility != View.VISIBLE || candidate.width <= 0) continue
+            val top = windowTop(candidate, location)
+            val distance = abs(top - ownTop).toFloat()
+            if (distance < bestDistance && distance <= row * 0.75f) {
+                bestDistance = distance
+                best = candidate
+            }
+        }
+        if (best == null) {
+            val media = body.media
+            if (media != null && covered.contains(media)) best = media
+        }
+        return best
+    }
+
+    private fun windowTop(view: View, location: IntArray): Int {
+        view.getLocationInWindow(location)
+        return location[1]
     }
 
     // Arrangement --------------------------------------------------------------------------------------------
@@ -387,7 +558,7 @@ object IosTiles {
                     )
                 }
                 if (item.cols > 1 || item.rows > 1) {
-                    radii[view] = if (item.cols == 2 && item.rows == 2) cellWidth * 0.28f else min(cellWidth, cellHeight) / 2f
+                    radii[view] = if (item.cols == 2 && item.rows == 2) min(cellWidth, cellHeight) * SQUARE_RADIUS else min(cellWidth, cellHeight) / 2f
                 } else {
                     radii.remove(view)
                 }
@@ -415,6 +586,7 @@ object IosTiles {
             applyResized(view)
         } else {
             shapes.remove(view)
+            looks.remove(view)
             restoreResized(view)
             (view.field("mLabelContainer") as? View)?.visibility = View.GONE
         }
@@ -442,8 +614,10 @@ object IosTiles {
     }
 
     /**
-     * Styles a resized tile like the reference: no stock white body, a small flat icon circle (accent when on,
-     * translucent when off) and the title with its state text next to it (wide) or under it (big, tall).
+     * Styles a resized tile like the reference: no stock white body and a small flat icon circle (accent when on,
+     * translucent when off) with the title and state text next to it (wide) or under it (big, tall). The circle and
+     * text are painted by [TranssionGlassOverlay] from the [ResizedLook] stored here, so a later stock layout pass
+     * can never hide them again. Only the icon itself is moved: its stock frame is put at the circle and scaled.
      */
     private fun applyResized(view: View) {
         val span = shapes[view] ?: return
@@ -453,12 +627,10 @@ object IosTiles {
         val height = view.height
         if (width <= 0 || height <= 0) return
         val frame = view.field("mIconFrame") as? View ?: return
-        val labels = view.field("mLabelContainer") as? View ?: return
+        val labels = view.field("mLabelContainer") as? View
         val label = view.field("mLabel") as? TextView
         val second = view.field("mSecondLabel") as? TextView
-        val state = view.field("mState") as? Int ?: 1
-        val on = state == 2
-        val style = styles[view] ?: ResizedStyle(
+        styles[view] ?: ResizedStyle(
             label?.textSize ?: 0f,
             second?.textSize ?: 0f,
             label?.currentTextColor ?: 0,
@@ -475,35 +647,32 @@ object IosTiles {
             second?.includeFontPadding ?: true,
             second?.text?.toString().orEmpty()
         ).also { styles[view] = it }
+        val style = styles[view]!!
         val current = view.background
         if (current != null) {
             style.background = current
             view.background = null
         }
-        labels.visibility = View.VISIBLE
-        labels.alpha = 1f
-        if (label != null) {
-            label.visibility = View.VISIBLE
-            label.maxLines = 1
-            label.ellipsize = TextUtils.TruncateAt.END
+        // The stock label box is hidden; the overlay draws its own text.
+        if (labels != null) {
+            labels.visibility = View.GONE
+            labels.alpha = 0f
         }
-        if (second != null) {
-            second.visibility = View.VISIBLE
-            second.maxLines = 1
-            second.ellipsize = TextUtils.TruncateAt.END
-            if (second.text.isNullOrBlank()) second.text = if (on) "Aktif" else "Mati"
-        }
+        if (label != null) label.visibility = View.GONE
+        if (second != null) second.visibility = View.GONE
         frame.visibility = View.VISIBLE
         if (!frameTouch.containsKey(frame)) {
             frameTouch[frame] = runCatching {
                 frame.field("mListenerInfo")?.field("mOnTouchListener") as? View.OnTouchListener
             }.getOrNull()
+            frameClickable[frame] = frame.isClickable
+            frameLongClickable[frame] = frame.isLongClickable
             frame.setOnTouchListener(null)
+            frame.isClickable = false
+            frame.isLongClickable = false
         }
-        frame.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(if (on) ACCENT_ON else CIRCLE_OFF)
-        }
+        // No stock white background on the icon frame: the overlay paints the circle.
+        if (frame.background != null) frame.background = null
 
         val pad: Float
         val target: Float
@@ -559,6 +728,10 @@ object IosTiles {
             subTop = bottom - subHeight
             titleTop = subTop - lineGap - titleHeight
         }
+        looks[view] = ResizedLook(
+            cols, rows, cx, cy, target / 2f, textLeft, textWidth, titleSize, subSize,
+            titleTop, titleHeight, subTop, subHeight
+        )
 
         val fw = (frame.measuredWidth.takeIf { it > 0 } ?: frame.width).coerceAtLeast(1)
         val fh = (frame.measuredHeight.takeIf { it > 0 } ?: frame.height).coerceAtLeast(1)
@@ -573,13 +746,7 @@ object IosTiles {
         frame.scaleX = (target / fw).coerceIn(0.1f, 1f)
         frame.scaleY = (target / fh).coerceIn(0.1f, 1f)
         frame.invalidate()
-
-        val left = textLeft.roundToInt()
-        val boxWidth = textWidth.roundToInt().coerceAtLeast(1)
-        labels.layout(left, 0, left + boxWidth, height)
-        layoutLine(label, 0, titleTop.roundToInt(), boxWidth, titleHeight.roundToInt().coerceAtLeast(1), titleSize, TEXT_ON, Typeface.DEFAULT_BOLD)
-        layoutLine(second, 0, subTop.roundToInt(), boxWidth, subHeight.roundToInt().coerceAtLeast(1), subSize, TEXT_SUB, Typeface.DEFAULT)
-        labels.invalidate()
+        view.invalidate()
     }
 
     private fun layoutLine(tv: TextView?, left: Int, top: Int, width: Int, height: Int, size: Float, color: Int, face: Typeface) {
@@ -598,6 +765,7 @@ object IosTiles {
 
     /** Puts a tile that went back to one cell into its stock look and gives it its own touch handling back. */
     private fun restoreResized(view: View) {
+        looks.remove(view)
         val style = styles.remove(view) ?: run {
             removeTouch(view)
             return
@@ -606,6 +774,8 @@ object IosTiles {
         val frame = view.field("mIconFrame") as? View
         if (frame != null) {
             if (frameTouch.containsKey(frame)) frame.setOnTouchListener(frameTouch.remove(frame))
+            frameClickable.remove(frame)?.let { frame.isClickable = it }
+            frameLongClickable.remove(frame)?.let { frame.isLongClickable = it }
             frame.scaleX = 1f
             frame.scaleY = 1f
             frame.background = null
@@ -613,6 +783,7 @@ object IosTiles {
         }
         val label = view.field("mLabel") as? TextView
         if (label != null) {
+            label.visibility = View.VISIBLE
             label.includeFontPadding = style.labelPadding
             label.setTextSize(TypedValue.COMPLEX_UNIT_PX, style.labelSize)
             label.setTextColor(style.labelColor)
@@ -623,6 +794,7 @@ object IosTiles {
         }
         val second = view.field("mSecondLabel") as? TextView
         if (second != null) {
+            second.visibility = View.VISIBLE
             second.includeFontPadding = style.secondPadding
             second.setTextSize(TypedValue.COMPLEX_UNIT_PX, style.secondSize)
             second.setTextColor(style.secondColor)
@@ -660,6 +832,7 @@ object IosTiles {
                     downY = event.y
                     downTime = SystemClock.uptimeMillis()
                     moved = false
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -734,14 +907,9 @@ object IosTiles {
     private fun settle(view: View, dim: Boolean, x: Int, y: Int, width: Int, height: Int) {
         val base = if (dim) DIM_ALPHA else 1f
         if (panelFraction < SETTLED) {
+            // The panel motion owns every transform until it settles: stock animator for its views, syncMotion
+            // for the folder and any block the stock animator does not cover.
             movedFrom.remove(view)
-            val eased = ENTER.getInterpolation(panelFraction.coerceIn(0f, 1f))
-            view.animate().cancel()
-            view.alpha = base * eased
-            view.scaleX = 1f
-            view.scaleY = 1f
-            view.translationX = 0f
-            view.translationY = (1f - eased) * -(view.height + view.top).toFloat()
             return
         }
         view.alpha = base
@@ -785,7 +953,10 @@ object IosTiles {
         hiddenViews.clear()
         for (view in shapes.keys.toList()) restoreResized(view)
         shapes.clear()
+        looks.clear()
         radii.clear()
+        stockAnimated.clear()
+        touchShield = false
         val body = IosLayout.bodyOf(header) ?: return
         fadeContent(body.content, false, false)
         val folder = folders[body.tiles]
@@ -849,7 +1020,20 @@ object IosTiles {
         closeDialog()
         val refs = ArrayList<IosTileRef>()
         for (member in folder.currentMembers()) refs.add(IosTileRef(member.view, member.conn))
-        val view = IosFolderDialog(root.context, refs) { removeDialog(it) }
+        val folderRect = RectF()
+        val folderLoc = IntArray(2)
+        val rootLoc = IntArray(2)
+        folder.getLocationInWindow(folderLoc)
+        root.getLocationInWindow(rootLoc)
+        if (folder.width > 0 && folder.height > 0) {
+            folderRect.set(
+                (folderLoc[0] - rootLoc[0]).toFloat(),
+                (folderLoc[1] - rootLoc[1]).toFloat(),
+                (folderLoc[0] - rootLoc[0] + folder.width).toFloat(),
+                (folderLoc[1] - rootLoc[1] + folder.height).toFloat()
+            )
+        }
+        val view = IosFolderDialog(root.context, refs, folderRect) { removeDialog(it) }
         root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         dialog = view
         folder.visibility = View.INVISIBLE
@@ -1094,6 +1278,21 @@ object IosTiles {
         override fun reset() {
             IosTilesStore.reset()
             IosLayout.bodyOf(header)?.let { IosTiles.relayout(it) }
+        }
+
+        override fun scrollBy(dy: Int) {
+            val body = IosLayout.bodyOf(header) ?: return
+            var current: View? = body.content
+            var depth = 0
+            while (current != null && depth < 8) {
+                val simple = current.javaClass.simpleName
+                if (current is android.widget.ScrollView || simple.contains("ScrollView")) {
+                    current.call("scrollBy", 0, dy)
+                    return
+                }
+                current = current.parent as? View
+                depth++
+            }
         }
 
         override fun tiles() {

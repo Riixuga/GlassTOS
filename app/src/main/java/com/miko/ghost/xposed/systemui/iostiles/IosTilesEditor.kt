@@ -34,6 +34,7 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         fun toggle(id: String)
         fun resizable(id: String): Boolean
         fun resize(id: String, cols: Int, rows: Int)
+        fun scrollBy(dy: Int)
         fun reset()
         fun tiles()
         fun done()
@@ -58,6 +59,9 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
     private var start = RectF()
     private val ghost = RectF()
     private var target: RectF? = null
+    // Scrolling the tile list in edit mode: a drag that starts on empty space moves the page, never the panel.
+    private var scrolling = false
+    private var lastScrollY = 0f
 
     // Resizing: the cell's rectangle at the start, the shape it would get now and the cell pitch it snaps to.
     private var resizing = false
@@ -154,12 +158,12 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         canvas.restore()
     }
 
-    /** Wide and tall shapes and small ones are fully rounded, a big square keeps a softer corner. */
+    /** Wide and tall shapes and small ones are fully rounded, a big square keeps the stock softer corner. */
     private fun radiusOf(rect: RectF): Float {
         val width = rect.width()
         val height = rect.height()
         val shortSide = min(width, height)
-        return if (height > width * 1.3f || width > height * 1.3f || shortSide <= 260f) shortSide / 2f else shortSide * 0.28f
+        return if (height > width * 1.3f || width > height * 1.3f || shortSide <= 260f) shortSide / 2f else shortSide * 0.16f
     }
 
     private fun handleRect(rect: RectF): RectF =
@@ -249,9 +253,13 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
                 pending = NONE
                 dragging = false
                 resizing = false
+                scrolling = false
                 resizeRect = null
                 downX = wx
                 downY = wy
+                lastScrollY = wy
+                // The editor owns the whole gesture: the control center must not swipe or close under it.
+                parent?.requestDisallowInterceptTouchEvent(true)
                 val button = chromeAt(event.x, event.y)
                 if (button >= 0) {
                     pending = CHROME
@@ -279,10 +287,21 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
                             pending = DRAG
                             start = RectF(cell.rect)
                         }
+                    } else {
+                        // Empty space: swiping moves the tile list, nothing else.
+                        pending = SCROLL
                     }
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                if (pending == SCROLL) {
+                    val dy = wy - lastScrollY
+                    if (abs(dy) > 0f) {
+                        scrolling = true
+                        host.scrollBy(-dy.toInt())
+                        lastScrollY = wy
+                    }
+                }
                 if (pending == RESIZE) {
                     val dx = wx - downX
                     val dy = wy - downY
@@ -352,6 +371,7 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         pending = NONE
         dragging = false
         resizing = false
+        scrolling = false
         resizeRect = null
         target = null
         if (isAttachedToWindow) reload()
@@ -364,6 +384,7 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         const val TOGGLE = 2
         const val CHROME = 3
         const val RESIZE = 4
+        const val SCROLL = 5
         const val MAX_RESIZE = 2
         const val HANDLE_SIZE = 64f
         const val HANDLE_SLOP = 16f

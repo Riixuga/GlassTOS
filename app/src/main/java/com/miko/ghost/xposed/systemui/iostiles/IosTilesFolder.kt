@@ -18,6 +18,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewTreeObserver
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -27,6 +28,7 @@ import com.miko.ghost.data.source.PrefKeys
 import com.miko.ghost.xposed.systemui.GlassConfig
 import com.miko.ghost.xposed.systemui.TranssionGlassOverlay
 import com.miko.ghost.xposed.hook.Guard
+import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.field
 import java.util.WeakHashMap
@@ -90,12 +92,28 @@ internal class IosTileRef(val view: View, val conn: Int) {
         return null
     }
 
+    /** The stock anchor object of the tile view, so a tile dialog opens from the same place as in stock. */
+    private fun expandable(): Any? {
+        view.field("mExpandable")?.let { return it }
+        val frame = view.field("mIconFrame") ?: return null
+        return runCatching {
+            val type = Class.forName("com.android.systemui.animation.Expandable\$Companion\$fromView\$1", false, HookEnv.classLoader)
+            val ctor = type.getDeclaredConstructor(Any::class.java, Int::class.javaPrimitiveType)
+            ctor.isAccessible = true
+            ctor.newInstance(frame, 0)
+        }.getOrNull()
+    }
+
     fun click() {
-        tile().call("click", null as Any?)
+        tile().call("click", expandable())
     }
 
     fun longClick() {
-        tile().call("longClick", null as Any?)
+        tile().call("longClick", expandable())
+    }
+
+    fun secondaryClick() {
+        tile().call("secondaryClick", expandable())
     }
 
     fun accent(): Int = when (conn) {
@@ -137,6 +155,17 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
     private var downX = 0f
     private var downY = 0f
     private var animateUntil = 0L
+    private var pressedSlot = -1
+    private var longFired = false
+    private var moved = false
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val longPress = Runnable {
+        if (!longFired && !moved && isAttachedToWindow) {
+            longFired = true
+            val ref = if (pressedSlot >= 0) refFor(SLOT_CONN[pressedSlot]) else null
+            if (ref != null) ref.longClick() else onOpen()
+        }
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -158,16 +187,41 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
         isClickable = true
         isLongClickable = true
         setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                downX = event.x
-                downY = event.y
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    longFired = false
+                    moved = false
+                    pressedSlot = slotAt(event.x, event.y)
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    ui.removeCallbacks(longPress)
+                    ui.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!moved && (kotlin.math.abs(event.x - downX) > slop || kotlin.math.abs(event.y - downY) > slop)) {
+                        moved = true
+                        ui.removeCallbacks(longPress)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    ui.removeCallbacks(longPress)
+                    if (moved || longFired) return@setOnTouchListener true
+                    if (pressedSlot >= 0) {
+                        handleTap(pressedSlot)
+                    } else {
+                        onOpen()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    ui.removeCallbacks(longPress)
+                    true
+                }
+                else -> true
             }
-            false
-        }
-        setOnClickListener { handleTap() }
-        setOnLongClickListener {
-            onOpen()
-            true
         }
     }
 
@@ -201,21 +255,26 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
         return null
     }
 
-    private fun handleTap() {
+    private fun slotAt(x: Float, y: Float): Int {
         for (slot in 0 until SLOTS) {
-            if (!rects[slot].contains(downX, downY)) continue
-            val ref = refFor(SLOT_CONN[slot])
-            if (ref != null) {
-                ref.click()
-                val now = SystemClock.uptimeMillis()
-                pulseStart[slot] = now
-                animateUntil = now + FOLLOW_FOR_MS
-                ui.removeCallbacks(follow)
-                ui.post(follow)
-                return
-            }
+            if (rects[slot].contains(x, y)) return slot
         }
-        onOpen()
+        return -1
+    }
+
+    private fun handleTap(slot: Int) {
+        val ref = refFor(SLOT_CONN[slot])
+        if (ref != null) {
+            ref.click()
+            val now = SystemClock.uptimeMillis()
+            pulseStart[slot] = now
+            animateUntil = now + FOLLOW_FOR_MS
+            ui.removeCallbacks(follow)
+            ui.post(follow)
+            invalidate()
+        } else {
+            onOpen()
+        }
     }
 
     override fun onAttachedToWindow() {
@@ -226,6 +285,7 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
     override fun onDetachedFromWindow() {
         ui.removeCallbacks(ticker)
         ui.removeCallbacks(follow)
+        ui.removeCallbacks(longPress)
         super.onDetachedFromWindow()
     }
 
@@ -251,7 +311,7 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
     override fun onDraw(canvas: Canvas) {
         val width = this.width.toFloat()
         val height = this.height.toFloat()
-        val radius = width * 0.24f
+        val radius = width * 0.16f
         area.set(0f, 0f, width, height)
         if (!drawGlass(canvas, area, radius)) {
             card.style = Paint.Style.FILL
@@ -316,12 +376,16 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
 internal class IosFolderDialog(
     context: Context,
     private val refs: List<IosTileRef>,
+    startRect: RectF,
     private val onClose: (View) -> Unit
 ) : View(context) {
 
     private class Card(val ref: IosTileRef, val rect: RectF, val square: Boolean)
 
     private val cards = ArrayList<Card>()
+    /** One piece of the folder card per content card: the folder breaks into these on open and closes back into them. */
+    private val pieces = ArrayList<RectF>()
+    private val startArea = RectF(startRect)
     private val ui = Handler(Looper.getMainLooper())
     private val pulseStart = WeakHashMap<IosTileRef, Long>()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -459,6 +523,29 @@ internal class IosFolderDialog(
             cards.add(Card(ref, RectF(margin, y, margin + cardWidth, y + pill), false))
             y += pill + gap
         }
+        buildPieces()
+    }
+
+    /** Splits the folder rectangle into as many slices as there are cards, laid out in reading order. */
+    private fun buildPieces() {
+        pieces.clear()
+        if (cards.isEmpty()) return
+        if (startArea.width() < 8f || startArea.height() < 8f) {
+            for (card in cards) pieces.add(RectF(card.rect))
+            return
+        }
+        val cols = 2
+        val rows = (cards.size + cols - 1) / cols
+        val cellW = startArea.width() / cols
+        val cellH = startArea.height() / rows
+        val inset = minOf(cellW, cellH) * 0.06f
+        for (index in cards.indices) {
+            val col = index % cols
+            val row = (index / cols).coerceAtMost(rows - 1)
+            val left = startArea.left + col * cellW + inset
+            val top = startArea.top + row * cellH + inset
+            pieces.add(RectF(left, top, left + cellW - 2f * inset, top + cellH - 2f * inset))
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -467,14 +554,28 @@ internal class IosFolderDialog(
         // the dim cannot stack with the glass body of the cards.
         if (t <= 0.001f) return
         val now = SystemClock.uptimeMillis()
-        // Cards are offset by their own rect instead of a canvas translate: ComposeLiquidGlass.drawView takes the
-        // glass box in view coordinates and ignores canvas transforms, so a translated canvas made the glass sample
-        // a backdrop region shifted by the rise during the open animation.
-        val rise = (1f - t) * RISE_PX * scale
-        for (card in cards) {
-            movingRect.set(card.rect)
-            movingRect.offset(0f, rise)
-            drawCard(canvas, card, movingRect, t, now)
+        // Liquid morph: every card starts as one slice of the folder card, then stretches and settles into its
+        // final card. Closing plays the same motion backwards until the slices form the folder again. The box is
+        // passed to the glass in view coordinates (ComposeLiquidGlass ignores canvas transforms).
+        val eased = LIQUID.getInterpolation(t).coerceIn(0f, 1.1f)
+        val reveal = (t / 0.5f).coerceIn(0f, 1f)
+        val wobble = kotlin.math.sin(Math.PI.toFloat() * t)
+        for (index in cards.indices) {
+            val card = cards[index]
+            val piece = pieces.getOrNull(index) ?: card.rect
+            val rect = movingRect
+            rect.left = piece.left + (card.rect.left - piece.left) * eased
+            rect.top = piece.top + (card.rect.top - piece.top) * eased
+            rect.right = piece.right + (card.rect.right - piece.right) * eased
+            rect.bottom = piece.bottom + (card.rect.bottom - piece.bottom) * eased
+            // A small squash while it travels: the card bulges along its path and settles flat.
+            val bulge = wobble * (1f - t)
+            val cx = rect.centerX()
+            val cy = rect.centerY()
+            val halfW = rect.width() * (1f + 0.05f * bulge) / 2f
+            val halfH = rect.height() * (1f - 0.035f * bulge) / 2f
+            rect.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+            drawCard(canvas, card, rect, reveal, now)
         }
     }
 
@@ -489,7 +590,7 @@ internal class IosFolderDialog(
 
     private fun drawCard(canvas: Canvas, card: Card, rect: RectF, t: Float, now: Long) {
         val ref = card.ref
-        val radius = if (card.square) 110f * scale else rect.height() / 2f
+        val radius = if (card.square) minOf(rect.width(), rect.height()) * 0.16f else rect.height() / 2f
         if (!drawGlass(canvas, rect, radius, t)) {
             fill.style = Paint.Style.FILL
             fill.color = Color.argb(((if (ref.on) 70 else 44) * t).toInt().coerceIn(0, 255), 255, 255, 255)
@@ -500,11 +601,16 @@ internal class IosFolderDialog(
             canvas.drawRoundRect(rect, radius, radius, fill)
         }
 
+        // Keep the icon and label inside the card while the piece is still small, so nothing spills over the folder.
+        val width = rect.width()
+        val height = rect.height()
+        val unit = minOf(112f * scale, if (card.square) minOf(width, height) * 0.42f else height * 0.58f)
+        val edge = minOf(28f * scale, if (card.square) minOf(width, height) * 0.07f else height * 0.14f)
         val pulse = pulseOf(now, pulseStart[ref] ?: -PULSE_MS)
-        val diameter = 112f * scale * pulse
-        val box = 112f * scale
-        val iconLeft = rect.left + 28f * scale + (box - diameter) / 2f
-        val iconTop = (if (card.square) rect.top + 28f * scale else rect.centerY() - box / 2f) + (box - diameter) / 2f
+        val diameter = unit * pulse
+        val box = unit
+        val iconLeft = rect.left + edge + (box - diameter) / 2f
+        val iconTop = (if (card.square) rect.top + edge else rect.centerY() - box / 2f) + (box - diameter) / 2f
         fill.style = Paint.Style.FILL
         fill.color = if (ref.on) ref.accent() else Color.argb(64, 255, 255, 255)
         fill.color = translucent(fill.color, t)
@@ -521,21 +627,21 @@ internal class IosFolderDialog(
 
         label.color = Color.argb((255 * t).toInt().coerceIn(0, 255), 255, 255, 255)
         sub.color = Color.argb((170 * t).toInt().coerceIn(0, 255), 255, 255, 255)
-        label.textSize = 46f * scale
-        sub.textSize = 40f * scale
+        label.textSize = minOf(46f * scale, height * 0.15f)
+        sub.textSize = minOf(40f * scale, height * 0.13f)
         val textLeft: Float
         val labelY: Float
         val subY: Float
         if (card.square) {
-            textLeft = rect.left + 36f * scale
-            labelY = rect.bottom - 100f * scale
-            subY = rect.bottom - 44f * scale
+            textLeft = rect.left + edge * 1.25f
+            labelY = rect.bottom - height * 0.12f - sub.textSize
+            subY = rect.bottom - height * 0.075f
         } else {
-            textLeft = rect.left + 28f * scale + box + 28f * scale
+            textLeft = rect.left + edge + box + edge
             labelY = rect.centerY() - 4f * scale
             subY = rect.centerY() + 46f * scale
         }
-        val room = rect.right - textLeft - 28f * scale
+        val room = (rect.right - textLeft - edge).coerceAtLeast(1f)
         canvas.drawText(TextUtils.ellipsize(ref.label, label, room, TextUtils.TruncateAt.END).toString(), textLeft, labelY, label)
         if (ref.secondary.isNotEmpty()) {
             canvas.drawText(TextUtils.ellipsize(ref.secondary, sub, room, TextUtils.TruncateAt.END).toString(), textLeft, subY, sub)
@@ -548,6 +654,7 @@ internal class IosFolderDialog(
                 downX = event.x
                 downY = event.y
                 downTime = SystemClock.uptimeMillis()
+                parent?.requestDisallowInterceptTouchEvent(true)
             }
             MotionEvent.ACTION_UP -> {
                 val held = SystemClock.uptimeMillis() - downTime
@@ -556,8 +663,11 @@ internal class IosFolderDialog(
                     dismiss()
                 } else if (cardAt(downX, downY) === card) {
                     if (held > LONG_PRESS_MS) {
-                        card.ref.longClick()
-                        dismiss()
+                        // Holding a tile opens its own stock dialog. Remove this overlay first so the stock
+                        // dialog (Wi-Fi list, mobile data, ...) is what the user sees, not this folder.
+                        val ref = card.ref
+                        onClose(this)
+                        ref.longClick()
                     } else {
                         val now = SystemClock.uptimeMillis()
                         card.ref.click()
@@ -595,10 +705,10 @@ internal class IosFolderDialog(
         const val FOLLOW_FOR_MS = 500L
         const val PULSE_MS = 260L
         const val LONG_PRESS_MS = 450L
-        const val RISE_PX = 46f
-        const val OPEN_MS = 260L
-        const val CLOSE_MS = 180L
+        const val OPEN_MS = 420L
+        const val CLOSE_MS = 320L
         val EASE = PathInterpolator(0.2f, 0f, 0f, 1f)
+        val LIQUID = PathInterpolator(0.22f, 1.28f, 0.36f, 1f)
         val SQUARE_ORDER = intArrayOf(CONN_WIFI, CONN_SHARE, CONN_CELL, CONN_BLUETOOTH)
         val PILL_ORDER = intArrayOf(CONN_HOTSPOT, CONN_VPN, CONN_NFC)
     }
