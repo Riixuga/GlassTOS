@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
+import android.widget.ImageView
 import android.widget.TextView
 import com.miko.ghost.xposed.systemui.GlassConfig
 import io.github.libxposed.api.XposedInterface.Chain
@@ -178,7 +179,7 @@ object IosTiles {
             count += helper.hookAllAfter("updateItemFraction") { chain, _ ->
                 Guard.run("IosTiles.panelMotion", Unit) {
                     val fraction = chain.args.firstOrNull() as? Float ?: 1f
-                    if (GlassConfig.iosTilesActive) applyMotion(fraction.coerceIn(0f, 1f), chain.thisObject)
+                    if (GlassConfig.iosTilesActive) applyMotion(fraction.coerceIn(0f, 1f))
                 }
             }
         }
@@ -412,7 +413,7 @@ object IosTiles {
         motionLast = now
         var fraction = ((now - motionStart).toFloat() / duration).coerceIn(0f, 1f)
         if (!expanded) fraction = 1f - fraction
-        applyMotion(fraction, owner)
+        applyMotion(fraction)
     }
 
     // Motion -------------------------------------------------------------------------------------------------
@@ -421,56 +422,31 @@ object IosTiles {
      * One vertical motion for the whole panel: every block fades in while it slides down from above its own top
      * edge, and slides back up the same way when the control center closes.
      */
-    private fun applyMotion(fraction: Float, helper: Any? = null) {
+    private fun applyMotion(fraction: Float) {
         panelFraction = fraction.coerceIn(0f, 1f)
         val eased = ENTER.getInterpolation(panelFraction)
-        val covered = HashSet<View>()
-        val items = helper?.field("mAnimatorItems") as? List<*>
-        if (items != null) {
-            for (item in items) {
-                val views = item?.field("views") as? List<*> ?: continue
-                for (entry in views) {
-                    val view = entry as? View ?: continue
-                    covered.add(view)
-                    stockAnimated[view] = true
-                }
-            }
-        }
-        // Only the views the stock animator does not move (our folder and any tile it missed) are placed here.
-        // They copy the exact alpha, scale and offset the stock animator gave the block at the same position, so
-        // every tile, the folder and the media player keep one rhythm while the panel opens or closes.
         val targets = synchronized(headers) { headers.keys.toList() }
-        val location = IntArray(2)
         for (header in targets) {
             val body = IosLayout.bodyOf(header) ?: continue
             val folder = folders[body.tiles]
             val views = ArrayList<View>()
-            if (folder != null) views.add(folder)
+            body.media?.let { views.add(it) }
+            body.seek?.let { views.add(it) }
             val group = body.group
             if (group != null) {
                 for (index in 0 until group.childCount) {
                     val child = group.getChildAt(index)
-                    if (IosLayout.isTile(child) && !covered.contains(child)) views.add(child)
+                    if (IosLayout.isTile(child)) views.add(child)
                 }
             }
             for (index in 0 until body.tiles.childCount) {
                 val child = body.tiles.getChildAt(index)
-                if (child === folder) continue
-                if (IosLayout.isTile(child) && !covered.contains(child)) views.add(child)
+                if (child === folder || IosLayout.isTile(child)) views.add(child)
             }
+            if (folder != null && folder.visibility == View.VISIBLE && !views.contains(folder)) views.add(folder)
             for (view in views) {
                 if (view.visibility != View.VISIBLE || view.width <= 0 || view.height <= 0) continue
                 val base = if (dimmed.containsKey(view)) DIM_ALPHA else 1f
-                val reference = motionReference(view, body, covered, location)
-                if (reference != null) {
-                    view.animate().cancel()
-                    view.alpha = reference.alpha * base
-                    view.scaleX = reference.scaleX
-                    view.scaleY = reference.scaleY
-                    view.translationX = reference.translationX
-                    view.translationY = reference.translationY
-                    continue
-                }
                 if (eased < SETTLED) view.animate().cancel()
                 view.alpha = base * eased
                 view.scaleX = 1f
@@ -479,33 +455,6 @@ object IosTiles {
                 view.translationY = (1f - eased) * -(view.height + view.top).toFloat()
             }
         }
-    }
-
-    /** A stock-animated block at the same row as [view], or the media card when there is none. */
-    private fun motionReference(view: View, body: IosBody, covered: Set<View>, location: IntArray): View? {
-        val ownTop = windowTop(view, location)
-        var best: View? = null
-        var bestDistance = Float.MAX_VALUE
-        val row = IosLayout.metrics(body)?.pitchY?.toFloat() ?: 1f
-        for (candidate in covered) {
-            if (candidate === view || candidate.visibility != View.VISIBLE || candidate.width <= 0) continue
-            val top = windowTop(candidate, location)
-            val distance = abs(top - ownTop).toFloat()
-            if (distance < bestDistance && distance <= row * 0.75f) {
-                bestDistance = distance
-                best = candidate
-            }
-        }
-        if (best == null) {
-            val media = body.media
-            if (media != null && covered.contains(media)) best = media
-        }
-        return best
-    }
-
-    private fun windowTop(view: View, location: IntArray): Int {
-        view.getLocationInWindow(location)
-        return location[1]
     }
 
     // Arrangement --------------------------------------------------------------------------------------------
@@ -673,6 +622,10 @@ object IosTiles {
         }
         // No stock white background on the icon frame: the overlay paints the circle.
         if (frame.background != null) frame.background = null
+        // Resized tiles keep their icon glyph without the stock active tint.
+        val icon = view.field("mIcon") as? ImageView
+        icon?.clearColorFilter()
+        icon?.imageTintList = null
 
         val pad: Float
         val target: Float
