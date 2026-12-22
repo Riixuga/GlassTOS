@@ -80,6 +80,10 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
             {
                 IosTilesPreview(enabled = settings.isOn(GlassToggle.IOS_TILES), modifier = dimmed)
             }
+        } else if (page == GlassPage.FONT_OPACITY && state.loaded) {
+            {
+                FontOpacityPreview(opacity = levelValue(GlassLevel.FONT_OPACITY) / PERCENT, modifier = dimmed)
+            }
         } else if (page == GlassPage.LOCKSCREEN_CLOCK && state.loaded) {
             {
                 ClockPreview(
@@ -187,7 +191,11 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
             }
         }
         if (page.levels.isNotEmpty()) {
-            val levelsTitle = if (page == GlassPage.WALLPAPER_DIM || page == GlassPage.STYLE) R.string.section_dim else R.string.section_tint
+            val levelsTitle = when (page) {
+                GlassPage.WALLPAPER_DIM, GlassPage.STYLE -> R.string.section_dim
+                GlassPage.FONT_OPACITY -> R.string.section_opacity
+                else -> R.string.section_tint
+            }
             item(key = "tint_label") { SectionLabel(stringResource(levelsTitle), Modifier.animateItem(), R.drawable.ic_section_tint) }
             item(key = "tints") {
                 GlassContainer(CardShape, dimmed.animateItem(), enabled = active) {

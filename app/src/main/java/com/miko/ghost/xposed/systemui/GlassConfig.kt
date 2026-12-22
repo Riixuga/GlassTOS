@@ -183,6 +183,10 @@ object GlassConfig {
     var iosTilesFolder = PrefKeys.DEFAULT_IOS_TILES_FOLDER
         private set
 
+    /** Opacity of quick tile titles and home screen app labels, 0..1. */
+    var fontOpacity = PrefKeys.DEFAULT_FONT_OPACITY / 100f
+        private set
+
     /** Vertical shift of the island window in dp. Positive moves it down. */
     var islandOffsetDp = PrefKeys.DEFAULT_ISLAND_OFFSET / 10f
         private set
@@ -330,6 +334,9 @@ object GlassConfig {
 
     val iosFolderActive: Boolean
         get() = iosTilesActive && iosTilesFolder
+
+    /** Opacity factor for text under the font opacity setting; 1 while the master switch is off. */
+    fun fontAlpha(base: Float = 1f): Float = if (masterEnabled) (base * fontOpacity).coerceIn(0f, 1f) else base
 
     val buttonsActive: Boolean
         get() = enabled && buttons
@@ -523,6 +530,7 @@ object GlassConfig {
         islandLandscape = ModulePrefs.boolean(PrefKeys.ISLAND_LANDSCAPE, PrefKeys.DEFAULT_ISLAND)
         iosTiles = ModulePrefs.boolean(PrefKeys.IOS_TILES, PrefKeys.DEFAULT_IOS_TILES)
         iosTilesFolder = ModulePrefs.boolean(PrefKeys.IOS_TILES_FOLDER, PrefKeys.DEFAULT_IOS_TILES_FOLDER)
+        fontOpacity = percent(PrefKeys.FONT_OPACITY, PrefKeys.DEFAULT_FONT_OPACITY).coerceIn(0f, 1f)
         islandOffsetDp = ModulePrefs.float(PrefKeys.ISLAND_OFFSET, PrefKeys.DEFAULT_ISLAND_OFFSET) / 10f
         sliderTint = percent(PrefKeys.SLIDER_TINT, PrefKeys.DEFAULT_SLIDER_TINT)
         activeSliderTint = percent(PrefKeys.ACTIVE_SLIDER_TINT, PrefKeys.DEFAULT_ACTIVE_SLIDER_TINT)

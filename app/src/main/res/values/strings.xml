@@ -399,6 +399,11 @@
     <string name="mod_ios_tiles">iOS tiles</string>
     <string name="page_ios_tiles_title">iOS tiles</string>
     <string name="mod_ios_tiles_summary">Arrange the quick settings tiles like the iOS Control Center. Only the positions change. The pencil button opens an editor where every block (tiles, Wi-Fi, mobile data, media, sliders) can be moved and hidden</string>
+    <string name="mod_font_opacity">Font opacity</string>
+    <string name="page_font_opacity_title">Font opacity</string>
+    <string name="mod_font_opacity_summary">Lower the opacity of the quick tile titles and the home screen app labels. 100 keeps the text fully bright</string>
+    <string name="level_font_opacity">Opacity</string>
+    <string name="section_opacity">Opacity</string>
     <string name="option_ios_tiles_folder">Connectivity folder</string>
     <string name="option_ios_tiles_folder_summary">Group Wi-Fi, mobile data, Bluetooth, airplane mode and the other connectivity tiles into one folder. Tap a button to toggle it, tap the folder or hold it to expand</string>
     <string name="section_position">Position</string>

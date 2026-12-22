@@ -27,6 +27,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.view.animation.PathInterpolator
 import android.widget.ImageView
+import com.miko.ghost.xposed.systemui.GlassConfig
 import com.miko.ghost.xposed.systemui.TranssionGlassOverlay
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
@@ -1019,8 +1020,9 @@ internal class IosFolderDialog(
         // The text sits at its final place and is only uncovered by the growing card (clipped to it).
         val final = card.rect
         val height = final.height()
-        label.color = Color.WHITE
-        sub.color = Color.argb(170, 255, 255, 255)
+        val titleAlpha = (255f * GlassConfig.fontAlpha()).toInt()
+        label.color = Color.argb(titleAlpha, 255, 255, 255)
+        sub.color = Color.argb((170f * GlassConfig.fontAlpha()).toInt(), 255, 255, 255)
         label.textSize = minOf(46f * scale, height * 0.15f)
         sub.textSize = minOf(40f * scale, height * 0.13f)
         val textLeft: Float

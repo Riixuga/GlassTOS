@@ -138,6 +138,7 @@ object GlassPrefMapper {
         GlassLevel.UNLOCK_RIPPLE_STRENGTH -> PrefKeys.UNLOCK_RIPPLE_STRENGTH
         GlassLevel.UNLOCK_RIPPLE_SPEED -> PrefKeys.UNLOCK_RIPPLE_SPEED
         GlassLevel.ISLAND_OFFSET -> PrefKeys.ISLAND_OFFSET
+        GlassLevel.FONT_OPACITY -> PrefKeys.FONT_OPACITY
     }
 
     fun default(level: GlassLevel): Float = when (level) {
@@ -211,6 +212,7 @@ object GlassPrefMapper {
         GlassLevel.UNLOCK_RIPPLE_STRENGTH -> PrefKeys.DEFAULT_UNLOCK_RIPPLE_STRENGTH
         GlassLevel.UNLOCK_RIPPLE_SPEED -> PrefKeys.DEFAULT_UNLOCK_RIPPLE_SPEED
         GlassLevel.ISLAND_OFFSET -> PrefKeys.DEFAULT_ISLAND_OFFSET
+        GlassLevel.FONT_OPACITY -> PrefKeys.DEFAULT_FONT_OPACITY
     }
 
     fun key(param: StyleParam): String = when (param) {

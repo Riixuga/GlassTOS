@@ -1,5 +1,6 @@
 package com.miko.ghost.xposed.systemui.iostiles
 
+import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -257,7 +258,8 @@ internal object IosPress {
         canvas.drawRect(rect, glowPaint)
         canvas.restoreToCount(saved)
         glowPaint.shader = null
-        val stroke = max(2f, min(rect.width(), rect.height()) * 0.018f)
+        // One fixed edge width for every tile size, so a 2x2 card matches the round 1x1 tiles.
+        val stroke = max(2f, 2f * Resources.getSystem().displayMetrics.density)
         rimPaint.strokeWidth = stroke
         rimPaint.color = Color.argb((95f * s).toInt(), 255, 255, 255)
         box.set(rect)

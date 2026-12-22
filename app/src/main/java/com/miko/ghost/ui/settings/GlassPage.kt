@@ -362,6 +362,15 @@ enum class GlassPage(
         true,
         listOf(GlassLevel.LAUNCHER_APP_LIBRARY_TINT)
     ),
+    FONT_OPACITY(
+        R.string.mod_font_opacity,
+        R.string.page_font_opacity_title,
+        R.string.mod_font_opacity_summary,
+        null,
+        null,
+        false,
+        listOf(GlassLevel.FONT_OPACITY)
+    ),
     IOS_TILES(
         R.string.mod_ios_tiles,
         R.string.page_ios_tiles_title,

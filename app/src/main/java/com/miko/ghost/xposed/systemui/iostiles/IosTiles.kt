@@ -335,6 +335,12 @@ object IosTiles {
     /** True while the folder dialog is open. */
     fun isDialogOpen(): Boolean = dialog != null
 
+    /** Redraws the folder and its dialog when a text setting (the font opacity) changes. */
+    fun refreshFont() {
+        dialog?.invalidate()
+        for (folder in folders.values.toList()) folder.invalidate()
+    }
+
     private fun shieldTouch(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1200,14 +1206,19 @@ object IosTiles {
         val folderRect = RectF()
         val folderLoc = IntArray(2)
         val rootLoc = IntArray(2)
-        folder.getLocationInWindow(folderLoc)
+        // Read the folder's layout box from its parent, not from the folder itself: when the folder card is pressed
+        // it is scaled around its centre, and the scaled location and size made the cards start a bit to the left.
+        // Pressing one of the small buttons never scales the folder, which is why that path was already right.
+        ((folder.parent as? View) ?: folder).getLocationInWindow(folderLoc)
         root.getLocationInWindow(rootLoc)
+        val folderLeft = folderLoc[0] + folder.left
+        val folderTop = folderLoc[1] + folder.top
         if (folder.width > 0 && folder.height > 0) {
             folderRect.set(
-                (folderLoc[0] - rootLoc[0]).toFloat(),
-                (folderLoc[1] - rootLoc[1]).toFloat(),
-                (folderLoc[0] - rootLoc[0] + folder.width).toFloat(),
-                (folderLoc[1] - rootLoc[1] + folder.height).toFloat()
+                (folderLeft - rootLoc[0]).toFloat(),
+                (folderTop - rootLoc[1]).toFloat(),
+                (folderLeft - rootLoc[0] + folder.width).toFloat(),
+                (folderTop - rootLoc[1] + folder.height).toFloat()
             )
         }
         // Every card of the dialog grows out of the round button of its own tile in the folder.

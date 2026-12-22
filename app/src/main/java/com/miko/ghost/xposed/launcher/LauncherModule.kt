@@ -37,6 +37,7 @@ object LauncherModule {
         "LauncherIcons" to LauncherIcons::install,
         "LauncherPanels" to LauncherPanels::install,
         "LauncherWidgets" to LauncherWidgets::install,
+        "LauncherFontOpacity" to LauncherFontOpacity::install,
         "SurfaceProbe" to SurfaceProbe::install,
         "InputActivity" to ::installInputActivity
     )
@@ -93,6 +94,7 @@ object LauncherModule {
             LauncherIcons.refresh()
             LauncherPanels.refresh()
             LauncherWidgets.refresh()
+            LauncherFontOpacity.refresh()
             ButtonGlass.refresh()
             SliderGlass.refresh()
             SwitchGlass.refresh()

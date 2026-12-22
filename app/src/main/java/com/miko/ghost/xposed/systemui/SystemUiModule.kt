@@ -51,6 +51,7 @@ object SystemUiModule {
         "ButtonGlass" to ButtonGlass::install,
         "IosLockGlass" to IosLockGlass::install,
         "DynamicIsland" to DynamicIsland::install,
+        "FontOpacity" to FontOpacity::install,
         "IosTiles" to IosTilesLayer::install
     )
 
@@ -78,6 +79,7 @@ object SystemUiModule {
         SliderGlass::refresh,
         ButtonGlass::refresh,
         DynamicIsland::refresh,
+        FontOpacity::refresh,
         IosTilesLayer::refresh
     )
 

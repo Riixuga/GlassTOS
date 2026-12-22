@@ -73,5 +73,8 @@ enum class GlassLevel(val min: Float = 0f, val max: Float = 100f, val unit: Leve
     UNLOCK_RIPPLE_SPEED(25f, 200f),
 
     /** Vertical shift of the Dynamic Island window, in tenths of a dp. Positive moves it down, negative up. */
-    ISLAND_OFFSET(-200f, 400f, LevelUnit.DECI_DP)
+    ISLAND_OFFSET(-200f, 400f, LevelUnit.DECI_DP),
+
+    /** Opacity of the quick tile titles and the home screen app labels. 100 keeps them fully bright. */
+    FONT_OPACITY
 }

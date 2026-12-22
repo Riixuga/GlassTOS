@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import com.miko.ghost.xposed.hook.Guard
 import java.util.WeakHashMap
+import kotlin.math.abs
 import kotlin.math.min
 
 /**
@@ -30,7 +31,9 @@ internal object IosGlow {
         /** 0 or 1 when only the half of the block is known (the left or the right slider), -1 otherwise. */
         val half: Int,
         val card: Boolean,
-        val content: ViewGroup
+        val content: ViewGroup,
+        /** A round 1x1 tile: it also gets the grow and bounce press animation. */
+        val bounce: Boolean = false
     ) {
         val press = PressState(1f)
     }
@@ -54,12 +57,20 @@ internal object IosGlow {
                 held = spot
                 spot.content.getLocationOnScreen(origin)
                 spot.press.down(event.rawX - origin[0], event.rawY - origin[1], SystemClock.uptimeMillis())
+                if (spot.bounce) {
+                    spot.view.getLocationOnScreen(screen)
+                    IosPress.of(spot.view).down(event.rawX - screen[0], event.rawY - screen[1])
+                }
                 spot.content.invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
                 val spot = held ?: return
                 spot.content.getLocationOnScreen(origin)
                 spot.press.move(0f, 0f, event.rawX - origin[0], event.rawY - origin[1])
+                if (spot.bounce) {
+                    spot.view.getLocationOnScreen(screen)
+                    IosPress.of(spot.view).move(0f, 0f, event.rawX - screen[0], event.rawY - screen[1])
+                }
                 spot.content.invalidate()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> release()
@@ -70,6 +81,7 @@ internal object IosGlow {
         val spot = held ?: return
         held = null
         spot.press.up(SystemClock.uptimeMillis())
+        if (spot.bounce) IosPress.of(spot.view).up()
         spot.content.invalidate()
     }
 
@@ -88,11 +100,16 @@ internal object IosGlow {
                     val half = if (x < screen[0] + view.width / 2f) 0 else 1
                     return Spot(view, null, half, false, body.content)
                 }
-                return Spot(view, null, -1, view === body.media, body.content)
+                val round = view !== body.media && !view.isWideShape()
+                return Spot(view, null, -1, view === body.media, body.content, bounce = round)
             }
         }
         return null
     }
+
+    /** True for a wide tile, false for the square 1x1 ones (the round tiles). */
+    private fun View.isWideShape(): Boolean =
+        width > 0 && height > 0 && abs(width - height) > 2
 
     private fun contains(view: View, x: Float, y: Float): Boolean {
         view.getLocationOnScreen(screen)

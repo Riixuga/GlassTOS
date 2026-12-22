@@ -239,6 +239,8 @@ object TranssionGlassOverlay {
             }
             val callerFull = callerFrame?.className
             val callerSimple = callerFull?.substringAfterLast('.')
+            val foundName = foundView?.javaClass?.name.orEmpty()
+            if (excluded(foundName) || excluded(callerFull.orEmpty())) return@hookAllAfter
             var key = surfaceKey(foundView)
             if (key == null && callerFull != null) {
                 val lowerCaller = callerFull.lowercase()
@@ -378,7 +380,7 @@ object TranssionGlassOverlay {
         val width = look.textWidth.toInt().coerceAtLeast(1)
         val layout = fitTitle(text, width, look.titleSize, look.titleLines, look.centerText)
         subPaint.textSize = look.subSize
-        subPaint.color = 0xB3FFFFFF.toInt()
+        subPaint.color = Color.argb((0xB3 * GlassConfig.fontAlpha()).toInt(), 255, 255, 255)
         subPaint.typeface = Typeface.DEFAULT
         subPaint.textAlign = if (look.centerText) Paint.Align.CENTER else Paint.Align.LEFT
         val gap = if (second.isEmpty()) 0f else look.titleSize * 0.1f
@@ -411,7 +413,7 @@ object TranssionGlassOverlay {
     }
 
     private fun buildTitle(text: String, width: Int, size: Float, maxLines: Int, center: Boolean): StaticLayout {
-        titlePaint.color = 0xFFFFFFFF.toInt()
+        titlePaint.color = Color.argb((255f * GlassConfig.fontAlpha()).toInt(), 255, 255, 255)
         titlePaint.textSize = size
         titlePaint.typeface = Typeface.DEFAULT_BOLD
         return StaticLayout.Builder.obtain(text, 0, text.length, titlePaint, width)
@@ -463,13 +465,21 @@ object TranssionGlassOverlay {
         inTile.get() == true -> PrefKeys.TILES
         else -> {
             val name = view?.javaClass?.name?.lowercase().orEmpty()
-            if (name.isEmpty() || !relevant(name)) null
+            if (name.isEmpty() || excluded(name) || !relevant(name)) null
             else if (name.contains("volume") || name.contains("seek")) PrefKeys.VOLUME
             else PrefKeys.TILES
         }
     }
 
+    /** The split QS status bar capsule and other fake status bar views: never glass, they show while pulling the panel. */
+    private fun excluded(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.contains("spliteqsstatusbar") || lower.contains("splitqsstatusbar") ||
+            lower.contains("fakestatusbar") || lower.contains("fakeview") || lower.contains("capsule")
+    }
+
     private fun relevant(name: String): Boolean {
+        if (excluded(name)) return false
         val lower = name.lowercase()
         return lower.contains("tile") || lower.contains("qs") || lower.contains("qc") ||
             lower.contains("volume") || lower.contains("media") || lower.contains("seek") ||
