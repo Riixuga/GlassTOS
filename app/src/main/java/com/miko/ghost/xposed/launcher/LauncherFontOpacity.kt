@@ -40,9 +40,10 @@ internal object LauncherFontOpacity {
 
     private fun onDraw(chain: Chain): Any? {
         val view = chain.thisObject as? TextView ?: return chain.proceed()
-        val opacity = GlassConfig.fontAlpha()
-        if (opacity >= 1f || !isLabel(view)) return chain.proceed()
+        if (!isLabel(view)) return chain.proceed()
         synchronized(labels) { labels[view] = true }
+        val opacity = GlassConfig.fontAlpha()
+        if (opacity >= 1f) return chain.proceed()
         val paint = view.paint
         val oldPaint = paint.alpha
         // TextView.onDraw resets the paint colour from mCurTextColor, so the paint alpha alone is ignored; dim that
