@@ -1,5 +1,9 @@
 package com.miko.ghost.xposed.systemui.iostiles
 
+import android.content.res.ColorStateList
+import android.content.res.Resources
+import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -15,6 +19,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.ImageView
 import android.widget.TextView
@@ -24,8 +29,10 @@ import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.field
+import com.miko.ghost.xposed.hook.findMethod
 import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
+import com.miko.ghost.xposed.hook.intercept
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -77,11 +84,10 @@ object IosTiles {
     private const val MAX_VISIT = 800
     private const val OFFSCREEN = 20000
     private const val DEFAULT_EXPAND_MS = 300L
-    private const val RESIZE_MS = 260L
+    private const val RESIZE_MS = 360L
     private const val FADE_OUT_MS = 180L
     private const val FADE_IN_MS = 220L
     private const val SETTLED = 0.999f
-    private const val SQUARE_RADIUS = 0.16f
     private const val ACCENT_ON = 0xFF0A84FF.toInt()
     private const val CIRCLE_OFF = 0x4DFFFFFF
     private const val TEXT_ON = 0xFFFFFFFF.toInt()
@@ -89,6 +95,15 @@ object IosTiles {
 
     private val ENTER = PathInterpolator(0.22f, 1f, 0.36f, 1f)
     private val SLIDE = PathInterpolator(0.2f, 0.9f, 0.1f, 1f)
+    /** A tile that was stretched grows into its new shape and settles with a small bounce. */
+    private val STRETCH = OvershootInterpolator(1.7f)
+    private val RINGER_WORDS = listOf("ringer", "silent", "sound", "vibrat")
+
+    /** Shapes (columns, rows) a tile can take in the editor, in the order a tap on the resize handle steps through them. */
+    internal val TILE_SHAPES = listOf(Pair(1, 1), Pair(1, 2), Pair(2, 1), Pair(2, 2))
+
+    /** The folder and the media card: 2x2 as in stock, or stretched over the whole width. */
+    internal val WIDE_SHAPES = listOf(Pair(2, 2), Pair(4, 2))
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -136,10 +151,13 @@ object IosTiles {
         val textWidth: Float,
         val titleSize: Float,
         val subSize: Float,
-        val titleTop: Float,
-        val titleHeight: Float,
-        val subTop: Float,
-        val subHeight: Float
+        /** How many lines the title may take before it is made smaller. */
+        val titleLines: Int,
+        /** Text centred in its box (tall tiles) instead of starting at [textLeft]. */
+        val centerText: Boolean,
+        /** Text sits at the bottom, [bottomMargin] above the edge, instead of in the middle (wide tiles). */
+        val anchorBottom: Boolean,
+        val bottomMargin: Float
     )
 
     private var fadedContent: WeakReference<View>? = null
@@ -150,10 +168,10 @@ object IosTiles {
 
     private var editing = false
     private var editor: IosTilesEditor? = null
-    private var dialog: IosFolderDialog? = null
+    private var dialog: View? = null
 
     fun install(): Int {
-        HookEnv.log("IosTiles v6: touch response on every tile, aligned swipe, folder members, NFC in the folder")
+        HookEnv.log("IosTiles v7: Focus tile, 4x2 folder and media, stock glow, stretched tile text, live stretch")
         var count = 0
         val header = HookEnv.findClass(HEADER)
         if (header != null) {
@@ -208,6 +226,17 @@ object IosTiles {
                 val event = chain.args.firstOrNull() as? MotionEvent
                 if (event != null && GlassConfig.iosTilesActive && shieldTouch(event)) false else chain.proceed()
             }
+            // Every touch that reaches the panel lights up the stock block under the finger (see IosGlow). This only
+            // looks at the events: nothing is consumed or changed.
+            val dispatch = panel.findMethod("dispatchTouchEvent") { it.parameterTypes.size == 1 }
+            val glowHook = dispatch?.intercept { chain ->
+                val event = chain.args.firstOrNull() as? MotionEvent
+                if (event != null && GlassConfig.iosTilesActive && panel.isInstance(chain.thisObject)) {
+                    Guard.run("IosTiles.glow", Unit) { IosGlow.touch(event) { glowBodies() } }
+                }
+                chain.proceed()
+            }
+            if (glowHook != null) count++
         }
         val controller = HookEnv.findClass(CENTER_CONTROLLER)
         if (controller != null) {
@@ -249,16 +278,51 @@ object IosTiles {
     /** Layout of the icon circle and text inside a resized tile; null for every other view. */
     internal fun lookOf(view: View?): ResizedLook? = if (view == null) null else looks[view]
 
-    /** Title and state line of a resized tile, read from the live tile state. */
+    /**
+     * Title and second line of a resized tile, read from the live tile state. The second line is only kept when it
+     * says something: the plain on / off words ("Aktif", "Mati") are left out, so the title takes their place.
+     */
     fun resizedLines(view: View): Pair<String, String> {
+        val on = (view.field("mState") as? Int) == 2
+        if (IosFocus.isFocusTile(view)) {
+            if (!on) IosFocus.clearSelection()
+            return Pair(IosFocus.titleFor(on), "")
+        }
         val tile = view.field("mTile")
         val state = tile?.call("getState")
         var title = ((state?.field("label") as? CharSequence) ?: (view.field("mLabel") as? TextView)?.text)?.toString().orEmpty()
         if (title.isBlank()) title = (tile?.call("getTileLabel") as? CharSequence)?.toString().orEmpty()
-        var sub = (state?.field("secondaryLabel") as? CharSequence)?.toString().orEmpty()
-        val on = (view.field("mState") as? Int) == 2
-        if (sub.isBlank()) sub = if (on) "Aktif" else "Mati"
+        var sub = (state?.field("secondaryLabel") as? CharSequence)?.toString().orEmpty().trim()
+        if (sub.lowercase() in PLAIN_STATES) sub = ""
         return Pair(title, sub)
+    }
+
+    private val PLAIN_STATES = setOf(
+        "aktif", "mati", "on", "off", "nonaktif", "non-aktif", "tidak aktif", "dimatikan", "dinyalakan", "menyala",
+        "enabled", "disabled", "hidup", "active", "inactive"
+    )
+
+    @Volatile
+    private var mediaCorner = 0f
+
+    /** The glass overlay reports the corner of the media card, so the folder and the 2x2 tiles can match it. */
+    fun noteMediaRadius(radius: Float) {
+        if (radius > 1f) mediaCorner = radius
+    }
+
+    /** Corner radius of a 2x2 card: the media card's own corner (28 dp in stock before it has been drawn). */
+    fun cardRadius(): Float = if (mediaCorner > 1f) mediaCorner else 28f * Resources.getSystem().displayMetrics.density
+
+    private val kinds = WeakHashMap<View, String>()
+
+    /** True for the ringer / sound mode tile: it is always "on", so its icon circle never turns blue. */
+    fun neutralCircle(view: View?): Boolean {
+        if (view == null) return false
+        val key = synchronized(kinds) { kinds.getOrPut(view) { IosLayout.keyFor(view) } }
+        for (word in RINGER_WORDS) {
+            if (key.contains(word)) return true
+        }
+        return false
     }
 
     /** True while the iOS tile editor is open. */
@@ -334,7 +398,8 @@ object IosTiles {
         if (group != null) group.layout(plan.inset, 0, plan.inset + group.measuredWidth, plan.bodyHeight)
         for (slot in plan.slots) {
             if (slot.item.owner != OWNER_HEADER) continue
-            place(slot, plan.inset + slot.col * plan.pitchX, slot.row * plan.pitchY, plan, false)
+            // The media card can be stretched to 4x2: it is measured to the exact size of its cells then.
+            place(slot, plan.inset + slot.col * plan.pitchX, slot.row * plan.pitchY, plan, slot.item.id == ID_MEDIA, true)
         }
     }
 
@@ -401,46 +466,23 @@ object IosTiles {
     /** After every layout pass of a tile the stock LinearLayout puts its children back: style resized tiles again. */
     private fun onTileLaidOut(target: Any?) {
         val view = target as? View ?: return
-        if (!GlassConfig.iosTilesActive) return
-        if (!isResized(view)) {
-            ensureGlow(view)
-            return
-        }
+        if (!GlassConfig.iosTilesActive || !isResized(view)) return
         applyResized(view)
-    }
-
-    /**
-     * A round tile grows, bounces and follows the finger through the stock touch listener of its icon frame. That
-     * listener is kept and wrapped, only to light the tile up while it is held (the glow is painted by
-     * [com.miko.ghost.xposed.systemui.TranssionGlassOverlay]); nothing it does changes.
-     */
-    private fun ensureGlow(view: View) {
-        if (hiddenViews.containsKey(view)) return
-        val frame = view.field("mIconFrame") as? View ?: return
-        val current = runCatching {
-            frame.field("mListenerInfo")?.field("mOnTouchListener") as? View.OnTouchListener
-        }.getOrNull()
-        if (current is GlowTouch) return
-        frame.setOnTouchListener(GlowTouch(current))
-    }
-
-    private class GlowTouch(val original: View.OnTouchListener?) : View.OnTouchListener {
-        override fun onTouch(v: View, event: MotionEvent): Boolean {
-            if (GlassConfig.iosTilesActive) {
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> IosPress.glowOnly(v).down(event.x, event.y)
-                    MotionEvent.ACTION_MOVE -> IosPress.glowOnly(v).move(event.x, event.y)
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> IosPress.glowOnly(v).up()
-                }
-            }
-            return original?.onTouch(v, event) ?: false
-        }
     }
 
     // Alignment ----------------------------------------------------------------------------------------------
 
+    private fun glowBodies(): List<IosBody> {
+        val result = ArrayList<IosBody>()
+        for (header in synchronized(headers) { headers.keys.toList() }) {
+            val body = IosLayout.bodyOf(header)
+            if (body != null) result.add(body)
+        }
+        return result
+    }
+
     /** Every block of the arrangement: media card, sliders, the resident tiles and the tile layout's children. */
-    private fun blocksOf(body: IosBody): List<View> {
+    internal fun blocksOf(body: IosBody): List<View> {
         val views = ArrayList<View>()
         body.media?.let { views.add(it) }
         body.seek?.let { views.add(it) }
@@ -583,7 +625,7 @@ object IosTiles {
      * to zero size still draws its icon and labels around its corner); whoever shows it again is overruled on the
      * next layout. [resize] measures the block to the exact size of its cells.
      */
-    private fun place(slot: IosSlot, x: Int, y: Int, plan: IosPlan, resize: Boolean) {
+    private fun place(slot: IosSlot, x: Int, y: Int, plan: IosPlan, resize: Boolean, block: Boolean = false) {
         val item = slot.item
         val view = item.view
         if (!slot.visible) {
@@ -610,8 +652,10 @@ object IosTiles {
                         View.MeasureSpec.makeMeasureSpec(cellHeight, View.MeasureSpec.EXACTLY)
                     )
                 }
-                if (item.cols > 1 || item.rows > 1) {
-                    radii[view] = if (item.cols == 2 && item.rows == 2) min(cellWidth, cellHeight) * SQUARE_RADIUS else min(cellWidth, cellHeight) / 2f
+                if (block) {
+                    radii.remove(view)
+                } else if (item.cols > 1 || item.rows > 1) {
+                    radii[view] = if (item.cols == 2 && item.rows == 2) min(cardRadius(), min(cellWidth, cellHeight) / 2f) else min(cellWidth, cellHeight) / 2f
                 } else {
                     radii.remove(view)
                 }
@@ -625,7 +669,7 @@ object IosTiles {
         view.layout(x, y, x + width, y + height)
         if (item.id == ID_FOLDER) {
             bringToFront(view)
-        } else if (resize) {
+        } else if (resize && !block) {
             layoutLabel(view, item)
         }
         settle(view, slot.dim, x, y, width, height)
@@ -726,11 +770,14 @@ object IosTiles {
         }
         // No stock white background on the icon frame: the overlay paints the circle.
         if (frame.background != null) frame.background = null
-        // Resized tiles keep their icon glyph without the stock active tint.
+        // The glyph is white in both states: when the tile is on only the circle behind it turns blue. The stock
+        // glyphs carry their own colours (a blue location arrow on a blue circle is not visible at all).
         val icon = view.field("mIcon") as? ImageView
         icon?.clearColorFilter()
-        icon?.imageTintList = null
+        icon?.imageTintList = ColorStateList.valueOf(Color.WHITE)
+        icon?.imageTintMode = PorterDuff.Mode.SRC_IN
 
+        val hasSub = resizedLines(view).second.isNotEmpty()
         val pad: Float
         val target: Float
         val cx: Float
@@ -739,8 +786,12 @@ object IosTiles {
         val textWidth: Float
         val titleSize: Float
         val subSize: Float
-        if (cols == 2 && rows == 1) {
-            // Wide: small icon on the left, title and state text on the right.
+        val titleLines: Int
+        val centerText: Boolean
+        val anchorBottom: Boolean
+        val bottomMargin: Float
+        if (cols >= 2 && rows == 1) {
+            // Wide: small icon on the left, the title (up to two lines, smaller when it does not fit) on the right.
             pad = height * 0.14f
             target = height * 0.64f
             cx = pad + target / 2f
@@ -748,46 +799,45 @@ object IosTiles {
             val gap = height * 0.12f
             textLeft = pad + target + gap
             textWidth = max(1f, width - textLeft - pad)
-            titleSize = height * 0.235f
-            subSize = height * 0.195f
-        } else if (cols == 2 && rows == 2) {
-            // Big: small icon top-left, title and state text bottom-left.
+            titleSize = height * (if (hasSub) 0.2f else 0.215f)
+            subSize = height * 0.165f
+            titleLines = if (hasSub) 1 else 2
+            centerText = false
+            anchorBottom = false
+            bottomMargin = 0f
+        } else if (cols >= 2) {
+            // Big: small icon top-left, text at the bottom-left.
             pad = width * 0.085f
             target = width * 0.25f
             cx = pad + target / 2f
             cy = pad + target / 2f
             textLeft = pad
             textWidth = max(1f, width - 2f * pad)
-            titleSize = width * 0.09f
-            subSize = width * 0.076f
+            titleSize = width * 0.085f
+            subSize = width * 0.07f
+            titleLines = 2
+            centerText = false
+            anchorBottom = true
+            bottomMargin = pad
         } else {
-            // Tall: small icon top-left, title and state text bottom-left.
-            pad = width * 0.10f
-            target = width * 0.44f
-            cx = pad + target / 2f
+            // Tall: the icon circle as big as the one of a wide tile, centred at the top; the text centred at the
+            // bottom, a little higher than the edge.
+            pad = width * 0.14f
+            target = width * 0.64f
+            cx = width / 2f
             cy = pad + target / 2f
-            textLeft = pad
-            textWidth = max(1f, width - 2f * pad)
-            titleSize = width * 0.13f
-            subSize = width * 0.11f
-        }
-        val titleHeight = titleSize * 1.32f
-        val subHeight = subSize * 1.38f
-        val lineGap = titleSize * 0.12f
-        val titleTop: Float
-        val subTop: Float
-        if (cols == 2 && rows == 1) {
-            val total = titleHeight + lineGap + subHeight
-            titleTop = (height - total) / 2f
-            subTop = titleTop + titleHeight + lineGap
-        } else {
-            val bottom = height - pad
-            subTop = bottom - subHeight
-            titleTop = subTop - lineGap - titleHeight
+            textLeft = width * 0.08f
+            textWidth = max(1f, width - 2f * textLeft)
+            titleSize = width * 0.125f
+            subSize = width * 0.105f
+            titleLines = 2
+            centerText = true
+            anchorBottom = true
+            bottomMargin = width * 0.22f
         }
         looks[view] = ResizedLook(
             cols, rows, cx, cy, target / 2f, textLeft, textWidth, titleSize, subSize,
-            titleTop, titleHeight, subTop, subHeight
+            titleLines, centerText, anchorBottom, bottomMargin
         )
 
         val fw = (frame.measuredWidth.takeIf { it > 0 } ?: frame.width).coerceAtLeast(1)
@@ -920,9 +970,12 @@ object IosTiles {
                         if (insideRounded(v, radius, downX, downY)) {
                             val frame = v.field("mIconFrame") as? View
                             val held = SystemClock.uptimeMillis() - downTime
-                            if (frame != null) {
-                                if (held >= ViewConfiguration.getLongPressTimeout().toLong()) frame.performLongClick()
-                                else frame.performClick()
+                            val long = held >= ViewConfiguration.getLongPressTimeout().toLong()
+                            if (!long && IosFocus.isFocusTile(v)) {
+                                // The Focus tile does not toggle: it turns its mode off, or offers the four modes.
+                                IosTiles.focusTap(v)
+                            } else if (frame != null) {
+                                if (long) frame.performLongClick() else frame.performClick()
                             }
                         }
                     }
@@ -999,7 +1052,7 @@ object IosTiles {
         view.scaleY = from.height() / height
         growing[view] = SystemClock.uptimeMillis() + RESIZE_MS + 60L
         view.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(RESIZE_MS)
-            .setInterpolator(SLIDE).start()
+            .setInterpolator(STRETCH).start()
     }
 
     private fun bringToFront(view: View) {
@@ -1082,11 +1135,53 @@ object IosTiles {
 
     private fun measureFolder(body: IosBody, plan: IosPlan) {
         val folder = folders[body.tiles] ?: return
+        var cols = 2
+        var rows = 2
+        for (slot in plan.slots) {
+            if (slot.item.id == ID_FOLDER) {
+                cols = slot.item.cols
+                rows = slot.item.rows
+            }
+        }
+        folder.setWide(cols >= 3)
         folder.measure(
-            View.MeasureSpec.makeMeasureSpec(2 * plan.pitchX - plan.gapX, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(2 * plan.pitchY - plan.gapY, View.MeasureSpec.EXACTLY)
+            View.MeasureSpec.makeMeasureSpec(cols * plan.pitchX - plan.gapX, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(rows * plan.pitchY - plan.gapY, View.MeasureSpec.EXACTLY)
         )
         folder.invalidate()
+    }
+
+    /** A tap on the Focus tile: switches the mode off when one is on, otherwise offers the four modes. */
+    fun focusTap(view: View) {
+        val on = (view.field("mState") as? Int) == 2
+        if (on) {
+            IosFocus.turnOff(view.context)
+            view.invalidate()
+        } else {
+            openFocusDialog(view)
+        }
+    }
+
+    private fun openFocusDialog(tile: View) {
+        val body = IosLayout.bodyOf(tile) ?: return
+        val root = controlRoot(body) ?: return
+        closeDialog()
+        val tileLoc = IntArray(2)
+        val rootLoc = IntArray(2)
+        tile.getLocationInWindow(tileLoc)
+        root.getLocationInWindow(rootLoc)
+        val anchor = RectF(
+            (tileLoc[0] - rootLoc[0]).toFloat(),
+            (tileLoc[1] - rootLoc[1]).toFloat(),
+            (tileLoc[0] - rootLoc[0] + tile.width).toFloat(),
+            (tileLoc[1] - rootLoc[1] + tile.height).toFloat()
+        )
+        val context = root.context
+        val view = IosFocusDialog(context, anchor, IosFocus.selected, { mode -> IosFocus.select(context, mode) }) { removeDialog(it) }
+        root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        dialog = view
+        fadedContent = WeakReference(body.content)
+        fadeContent(body.content, true, true)
     }
 
     private fun openDialog(header: ViewGroup) {
@@ -1124,7 +1219,7 @@ object IosTiles {
                 )
             }
         }
-        val view = IosFolderDialog(root.context, refs, folderRect, icons) { removeDialog(it) }
+        val view = IosFolderDialog(root.context, refs, folderRect, icons, folder) { removeDialog(it) }
         root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         dialog = view
         // The folder stays where it is: the cards grow out of its buttons and the control center (with the folder)
@@ -1371,7 +1466,11 @@ object IosTiles {
             IosLayout.bodyOf(header)?.let { IosTiles.relayout(it) }
         }
 
-        override fun resizable(id: String): Boolean = id != ID_FOLDER && id != ID_MEDIA && id != ID_SEEK
+        override fun resizable(id: String): Boolean = id != ID_SEEK
+
+        /** The folder and the media card are 2x2 or the whole width; every other tile is up to 2x2. */
+        override fun shapes(id: String): List<Pair<Int, Int>> =
+            if (id == ID_FOLDER || id == ID_MEDIA) IosTiles.WIDE_SHAPES else IosTiles.TILE_SHAPES
 
         override fun resize(id: String, cols: Int, rows: Int) {
             val body = IosLayout.bodyOf(header) ?: return

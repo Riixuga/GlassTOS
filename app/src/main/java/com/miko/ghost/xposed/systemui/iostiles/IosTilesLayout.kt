@@ -201,6 +201,12 @@ internal object IosLayout {
 
     private fun specOf(view: View): String = (view.call("getTileSpec") as? String).orEmpty()
 
+    /** The words that identify a tile (spec, tile class, description), lower case, for kind checks. */
+    fun keyFor(view: View): String = keyOf(view, specOf(view))
+
+    /** The columns a stretched folder or media card may have: two (stock) or the whole width. */
+    fun wideCols(cols: Int): Int = if (cols >= 3) IOS_COLUMNS else 2
+
     fun connOf(key: String): Int = when {
         key.contains("airplane") || key.contains("flight") || key.contains("aeroplane") -> CONN_AIRPLANE
         key.contains("hotspot") || key.contains("tether") -> CONN_HOTSPOT
@@ -291,7 +297,9 @@ internal object IosLayout {
             order++
         }
         if (folder != null) {
-            items.add(IosItem(ID_FOLDER, folder, OWNER_TILES, 2, 2, CONN_NONE, 0, order))
+            val chosen = IosTilesStore.sizeOf(ID_FOLDER)
+            val cols = if (chosen != null) wideCols(chosen.cols) else 2
+            items.add(IosItem(ID_FOLDER, folder, OWNER_TILES, cols, 2, CONN_NONE, 0, order))
             order++
         }
         for (index in 0 until body.tiles.childCount) {
@@ -305,8 +313,18 @@ internal object IosLayout {
     }
 
     private fun blockItem(id: String, view: View, m: IosMetrics, order: Int): IosItem {
-        val cols = spanOf(view.measuredWidth, m.gapX, m.pitchX)
-        val rows = spanOf(view.measuredHeight, m.gapY, m.pitchY)
+        // The media card may be measured to a stretched size by the layout, so its natural size is the first one seen.
+        val natural = if (id == ID_MEDIA) originalSize(view) else Pair(view.measuredWidth, view.measuredHeight)
+        var cols = spanOf(natural.first, m.gapX, m.pitchX)
+        var rows = spanOf(natural.second, m.gapY, m.pitchY)
+        if (id == ID_MEDIA) {
+            // Our own exact measure of a stretched media card must not be read back as its natural size.
+            val chosen = IosTilesStore.sizeOf(id)
+            if (chosen != null) {
+                cols = wideCols(chosen.cols)
+                rows = 2
+            }
+        }
         return IosItem(id, view, OWNER_HEADER, cols, rows, CONN_NONE, 0, order)
     }
 
@@ -352,6 +370,15 @@ internal object IosLayout {
         }
 
         val folder = byId[ID_FOLDER]
+        // A folder or media card stretched over the whole width takes the top rows, one under the other.
+        var wideRow = 0
+        for (wide in listOf(folder, byId[ID_MEDIA])) {
+            if (wide == null || done.contains(wide.id) || wide.cols < IOS_COLUMNS) continue
+            if (fits(0, wideRow, wide.cols, wide.rows)) {
+                take(wide, 0, wideRow)
+                wideRow += wide.rows
+            }
+        }
         if (folder != null && !done.contains(ID_FOLDER) && fits(0, 0, folder.cols, folder.rows)) take(folder, 0, 0)
 
         var pillRow = 0

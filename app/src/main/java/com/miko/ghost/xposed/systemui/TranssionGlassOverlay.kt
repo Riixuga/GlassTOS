@@ -10,6 +10,8 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
+import android.text.Layout
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.graphics.Typeface
@@ -25,6 +27,7 @@ import com.miko.ghost.xposed.hook.hookAll
 import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.intercept
 import com.miko.ghost.xposed.hook.setField
+import com.miko.ghost.xposed.systemui.iostiles.IosFocus
 import com.miko.ghost.xposed.systemui.iostiles.IosPress
 import com.miko.ghost.xposed.systemui.iostiles.IosTiles
 import io.github.libxposed.api.XposedInterface.Chain
@@ -107,8 +110,6 @@ object TranssionGlassOverlay {
             val canvas = chain.args.firstOrNull() as? Canvas ?: return@hookAllAfter
             // A tile the iOS layout made bigger is drawn by its own tile view (see resized_tile below).
             if (resizedRadius(view) > 0f) return@hookAllAfter
-            // A round tile lights up softly while it is held; its grow, bounce and follow are the stock ones.
-            drawPressGlow(canvas, view)
             if (bigTile(view)) {
                 // The round button inside the wide Wi-Fi / mobile data tiles is a glass button of the Footer buttons
                 // page, in both states; the tint of the active one comes from there too.
@@ -357,51 +358,92 @@ object TranssionGlassOverlay {
     }
 
     /**
-     * The soft glow of a round tile that is held, over the circle of its icon frame. The frame is the whole round tile,
-     * or the round button inside a wide tile.
+     * The small flat icon circle and the title (and second line, when the tile has one) of a tile that takes more than
+     * one cell. The circle turns blue when the tile is on, except for the ringer tile, which is always on. The title
+     * takes up to two lines and is made smaller until it fits, so it is never cut off. The Focus tile gets a pair of
+     * small chevrons after its title.
      */
-    private fun drawPressGlow(canvas: Canvas, frame: View) {
-        if (IosPress.glowOf(frame) <= 0.01f || frame.width < MIN_SIZE || frame.height < MIN_SIZE) return
-        Guard.run("TranssionGlassOverlay.press_glow", Unit) {
-            scratch.set(0f, 0f, frame.width.toFloat(), frame.height.toFloat())
-            IosPress.drawGlow(canvas, frame, scratch, minOf(scratch.width(), scratch.height()) / 2f)
-        }
-    }
-
-    /** Small flat icon circle and the title / state text of a tile that takes more than one cell. */
     private fun drawResizedContent(canvas: Canvas, view: View) {
         val look = IosTiles.lookOf(view) ?: return
         val on = (view.field("mState") as? Int) == STATE_ACTIVE
         paint.shader = null
         paint.style = Paint.Style.FILL
-        paint.color = if (on) 0xFF0A84FF.toInt() else 0x4DFFFFFF
+        paint.color = if (on && !IosTiles.neutralCircle(view)) 0xFF0A84FF.toInt() else 0x4DFFFFFF
         canvas.drawCircle(look.cx, look.cy, look.radius, paint)
         val lines = IosTiles.resizedLines(view)
-        drawResizedLine(canvas, lines.first, look.textLeft, look.titleTop, look.textWidth, look.titleHeight, look.titleSize, 0xFFFFFFFF.toInt(), true, titlePaint)
-        drawResizedLine(canvas, lines.second, look.textLeft, look.subTop, look.textWidth, look.subHeight, look.subSize, 0xB3FFFFFF.toInt(), false, subPaint)
+        val text = lines.first
+        val second = lines.second
+        if (text.isEmpty() || look.textWidth <= 1f) return
+
+        val width = look.textWidth.toInt().coerceAtLeast(1)
+        val layout = fitTitle(text, width, look.titleSize, look.titleLines, look.centerText)
+        subPaint.textSize = look.subSize
+        subPaint.color = 0xB3FFFFFF.toInt()
+        subPaint.typeface = Typeface.DEFAULT
+        subPaint.textAlign = if (look.centerText) Paint.Align.CENTER else Paint.Align.LEFT
+        val gap = if (second.isEmpty()) 0f else look.titleSize * 0.1f
+        val subHeight = if (second.isEmpty()) 0f else subPaint.fontSpacing
+        val total = layout.height + gap + subHeight
+        val top = if (look.anchorBottom) view.height - look.bottomMargin - total else (view.height - total) / 2f
+        val saved = canvas.save()
+        canvas.translate(look.textLeft, top)
+        layout.draw(canvas)
+        canvas.restoreToCount(saved)
+        if (second.isNotEmpty()) {
+            val fitted = TextUtils.ellipsize(second, subPaint, look.textWidth, TextUtils.TruncateAt.END).toString()
+            val x = if (look.centerText) look.textLeft + look.textWidth / 2f else look.textLeft
+            canvas.drawText(fitted, x, top + layout.height + gap - subPaint.ascent(), subPaint)
+        } else if (IosFocus.isFocusTile(view) && layout.lineCount == 1) {
+            drawChevrons(canvas, look.textLeft + layout.getLineWidth(0) + look.titleSize * 0.35f, top + layout.height / 2f, look.titleSize * 0.3f, look.textLeft + look.textWidth)
+        }
     }
 
-    private fun drawResizedLine(
-        canvas: Canvas,
-        text: String,
-        left: Float,
-        top: Float,
-        width: Float,
-        height: Float,
-        size: Float,
-        color: Int,
-        bold: Boolean,
-        textPaint: TextPaint
-    ) {
-        if (text.isEmpty() || width <= 1f) return
-        textPaint.color = color
-        textPaint.textSize = size
-        textPaint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        textPaint.textAlign = Paint.Align.LEFT
-        val fitted = TextUtils.ellipsize(text, textPaint, width, TextUtils.TruncateAt.END).toString()
-        val metrics = textPaint.fontMetrics
-        val baseline = top + height / 2f - (metrics.ascent + metrics.descent) / 2f
-        canvas.drawText(fitted, left, baseline, textPaint)
+    private fun fitTitle(text: String, width: Int, size: Float, maxLines: Int, center: Boolean): StaticLayout {
+        var current = size
+        var layout = buildTitle(text, width, current, maxLines, center)
+        var tries = 0
+        while (tries < 6 && layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0) {
+            current *= 0.9f
+            layout = buildTitle(text, width, current, maxLines, center)
+            tries++
+        }
+        return layout
+    }
+
+    private fun buildTitle(text: String, width: Int, size: Float, maxLines: Int, center: Boolean): StaticLayout {
+        titlePaint.color = 0xFFFFFFFF.toInt()
+        titlePaint.textSize = size
+        titlePaint.typeface = Typeface.DEFAULT_BOLD
+        return StaticLayout.Builder.obtain(text, 0, text.length, titlePaint, width)
+            .setAlignment(if (center) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
+            .setMaxLines(maxLines)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .setIncludePad(false)
+            .build()
+    }
+
+    /** Two small chevrons, one pointing up above one pointing down, like the Focus picker of iOS. */
+    private fun drawChevrons(canvas: Canvas, x: Float, centerY: Float, size: Float, limit: Float) {
+        if (x + size * 2f > limit) return
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = maxOf(2f, size * 0.32f)
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+        paint.color = 0xB3FFFFFF.toInt()
+        val half = size
+        val rise = size * 0.55f
+        val gap = size * 0.3f
+        path.reset()
+        path.moveTo(x, centerY - gap)
+        path.lineTo(x + half, centerY - gap - rise)
+        path.lineTo(x + 2f * half, centerY - gap)
+        path.moveTo(x, centerY + gap)
+        path.lineTo(x + half, centerY + gap + rise)
+        path.lineTo(x + 2f * half, centerY + gap)
+        canvas.drawPath(path, paint)
+        paint.style = Paint.Style.FILL
+        paint.strokeWidth = 0f
     }
 
     private inline fun withView(view: View, block: () -> Unit) {
@@ -527,6 +569,7 @@ object TranssionGlassOverlay {
             val corner = view.field("mLiquidGlassShadow")?.field("cornerRadius") as? Float ?: 0f
             val density = Resources.getSystem().displayMetrics.density
             val radius = if (corner > 1f) corner else 28f * density
+            IosTiles.noteMediaRadius(radius)
             if (mediaCardLogged.compareAndSet(false, true)) {
                 HookEnv.log(
                     "TranssionGlassOverlay: media card draw ${width}x${height} " +

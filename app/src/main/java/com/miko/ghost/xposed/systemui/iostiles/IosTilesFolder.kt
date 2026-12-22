@@ -32,6 +32,9 @@ import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.field
+import com.miko.ghost.xposed.hook.findMethod
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.max
@@ -140,28 +143,56 @@ internal class IosTileRef(val view: View, val conn: Int) {
         return null
     }
 
-    /** The stock anchor object of the tile view, so a tile dialog opens from the same place as in stock. */
-    private fun expandable(): Any? {
-        view.field("mExpandable")?.let { return it }
-        val frame = view.field("mIconFrame") ?: return null
+    /**
+     * The anchor a tile dialog opens from. The tile view of a folder member is hidden: collapsed to nothing and moved
+     * far off screen. The stock dialog and launch animations read the anchor's size and position, and starting them
+     * from such a view takes SystemUI down. So the dialog is anchored to [anchor], a view that is on screen and has a
+     * size (the folder), or to nothing at all, which the stock code accepts and answers by simply showing the dialog.
+     */
+    private fun expandableFor(anchor: View?): Any? {
+        if (anchor == null || !anchor.isAttachedToWindow || anchor.width <= 0 || anchor.height <= 0) return null
         return runCatching {
-            val type = Class.forName("com.android.systemui.animation.Expandable\$Companion\$fromView\$1", false, HookEnv.classLoader)
-            val ctor = type.getDeclaredConstructor(Any::class.java, Int::class.javaPrimitiveType)
-            ctor.isAccessible = true
-            ctor.newInstance(frame, 0)
+            val type = Class.forName("com.android.systemui.animation.Expandable", false, HookEnv.classLoader)
+            var owner: Any? = null
+            var method: Method? = type.methods.firstOrNull { it.name == "fromView" && Modifier.isStatic(it.modifiers) && takesView(it) }
+            if (method == null) {
+                owner = type.getField("Companion").get(null)
+                method = owner?.javaClass?.methods?.firstOrNull { it.name == "fromView" && takesView(it) }
+            }
+            val found = method ?: return@runCatching null
+            val args = arrayOfNulls<Any?>(found.parameterTypes.size)
+            args[0] = anchor
+            if (args.size > 1) args[1] = if (found.parameterTypes[1].isPrimitive) 0 else null
+            found.invoke(owner, *args)
         }.getOrNull()
     }
 
-    fun click() {
-        tile().call("click", expandable())
+    private fun takesView(method: Method): Boolean =
+        method.parameterTypes.isNotEmpty() && method.parameterTypes.size <= 2 && method.parameterTypes[0].isAssignableFrom(View::class.java)
+
+    private fun invoke(name: String, anchor: View?) {
+        val tile = tile() ?: return
+        val expandable = expandableFor(anchor)
+        val method = tile.javaClass.findMethod(name) {
+            it.parameterTypes.size == 1 && it.parameterTypes[0].name.endsWith("Expandable")
+        }
+        if (method == null) {
+            tile.call(name, expandable)
+            return
+        }
+        runCatching { method.invoke(tile, expandable) }
     }
 
-    fun longClick() {
-        tile().call("longClick", expandable())
+    fun click(anchor: View? = null) {
+        invoke("click", anchor)
     }
 
-    fun secondaryClick() {
-        tile().call("secondaryClick", expandable())
+    fun longClick(anchor: View? = null) {
+        invoke("longClick", anchor)
+    }
+
+    fun secondaryClick(anchor: View? = null) {
+        invoke("secondaryClick", anchor)
     }
 
     fun accent(): Int = when (conn) {
@@ -190,8 +221,9 @@ internal class IosTileRef(val view: View, val conn: Int) {
 /**
  * The connectivity folder: a 2x2 card with Airplane, Quick Share and Wi-Fi as big buttons and, in the last cell, the
  * small ones: mobile data, Bluetooth, hotspot and NFC (VPN takes a free cell). A tile the user hid in the editor is
- * left out and the small buttons close up. Tap a button to toggle it; tap the card or hold it to expand it into
- * [IosFolderDialog].
+ * left out and the small buttons close up. Tap a big button to toggle it; tap the small ones, the card between the
+ * buttons, or hold the card, to expand it into [IosFolderDialog]. Stretched to 4x2 in the editor, the folder shows
+ * every tile as an equal round button and each one toggles on a tap.
  *
  * Every button answers a touch like a round tile: it grows a little with a small bounce, springs back when let go and
  * glows while held. The card itself does the same when it is touched between the buttons. A swipe is left to the
@@ -201,6 +233,8 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
 
     private var members: List<IosTileRef> = emptyList()
     private var editing = false
+    /** True while the folder is stretched to 4x2: equal round buttons in two rows instead of the 2x2 arrangement. */
+    private var wide = false
     private var memberSignature = ""
     private val ui = Handler(Looper.getMainLooper())
     private val card = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -231,7 +265,7 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
             longFired = true
             releasePress()
             val ref = if (pressedSlot >= 0) refFor(slotConn[pressedSlot]) else null
-            if (ref != null) ref.longClick() else onOpen()
+            if (ref != null) ref.longClick(this) else onOpen()
         }
     }
 
@@ -349,6 +383,15 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
 
     fun currentMembers(): List<IosTileRef> = members
 
+    /** Switches between the 2x2 arrangement and the stretched 4x2 one. */
+    fun setWide(value: Boolean) {
+        if (wide == value) return
+        wide = value
+        layoutButtons(width.toFloat(), height.toFloat())
+        assignSlots()
+        invalidate()
+    }
+
     /** Round button of the tile [conn] in this view's own coordinates; null when the folder shows no such button. */
     fun buttonRect(conn: Int): RectF? {
         for (slot in 0 until SLOTS) {
@@ -359,12 +402,28 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
 
     /** The big buttons keep their cells; the small ones fill the last cell in order, skipping tiles that are not shown. */
     private fun assignSlots() {
+        if (wide) {
+            // Stretched: every shown tile in reading order, closing up over the ones that are not shown.
+            var next = 0
+            for (conn in WIDE_ORDER) {
+                if (next >= SLOTS) break
+                if (shownRef(conn) != null) {
+                    slotConn[next] = conn
+                    next++
+                }
+            }
+            while (next < SLOTS) {
+                slotConn[next] = CONN_NONE
+                next++
+            }
+            return
+        }
         for (slot in 0 until BIG_ORDER.size) {
             slotConn[slot] = if (shownRef(BIG_ORDER[slot]) != null) BIG_ORDER[slot] else CONN_NONE
         }
         var next = BIG_ORDER.size
         for (conn in SMALL_ORDER) {
-            if (next >= SLOTS) break
+            if (next >= BIG_ORDER.size + SMALL_CELLS) break
             if (shownRef(conn) != null) {
                 slotConn[next] = conn
                 next++
@@ -403,10 +462,17 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
         return -1
     }
 
+    /** The small buttons of the 2x2 arrangement: pressing them expands the folder instead of toggling a tile. */
+    private fun isSmall(slot: Int): Boolean = !wide && slot >= BIG_ORDER.size
+
     private fun handleTap(slot: Int) {
+        if (isSmall(slot)) {
+            onOpen()
+            return
+        }
         val ref = refFor(slotConn[slot])
         if (ref != null) {
-            ref.click()
+            ref.click(this)
             animateUntil = SystemClock.uptimeMillis() + FOLLOW_FOR_MS
             ui.removeCallbacks(follow)
             ui.post(follow)
@@ -430,8 +496,25 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val width = w.toFloat()
-        val height = h.toFloat()
+        layoutButtons(w.toFloat(), h.toFloat())
+    }
+
+    private fun layoutButtons(width: Float, height: Float) {
+        if (width <= 0f || height <= 0f) return
+        for (rect in rects) rect.setEmpty()
+        if (wide) {
+            val padX = height * 0.10f
+            val padY = height * 0.12f
+            val cellX = (width - 2f * padX) / WIDE_COLUMNS
+            val cellY = (height - 2f * padY) / 2f
+            val diameter = min(cellX, cellY) * 0.84f
+            for (slot in 0 until SLOTS) {
+                val cx = padX + (slot % WIDE_COLUMNS + 0.5f) * cellX
+                val cy = padY + (slot / WIDE_COLUMNS + 0.5f) * cellY
+                rects[slot].set(cx - diameter / 2f, cy - diameter / 2f, cx + diameter / 2f, cy + diameter / 2f)
+            }
+            return
+        }
         val pad = width * 0.072f
         val big = width * 0.362f
         rects[0].set(pad, pad, pad + big, pad + big)
@@ -450,7 +533,7 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
     override fun onDraw(canvas: Canvas) {
         val width = this.width.toFloat()
         val height = this.height.toFloat()
-        val radius = width * 0.16f
+        val radius = min(IosTiles.cardRadius(), min(width, height) / 2f)
         area.set(0f, 0f, width, height)
         if (!drawGlass(canvas, area, radius)) {
             card.style = Paint.Style.FILL
@@ -530,7 +613,9 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
     }
 
     private companion object {
-        const val SLOTS = 7
+        const val SLOTS = 8
+        const val SMALL_CELLS = 4
+        const val WIDE_COLUMNS = 4
         const val REFRESH_MS = 1000L
         const val FOLLOW_MS = 16L
         const val FOLLOW_FOR_MS = 1400L
@@ -538,6 +623,7 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
         val OFF_COLOR = Color.argb(64, 255, 255, 255)
         val BIG_ORDER = intArrayOf(CONN_AIRPLANE, CONN_SHARE, CONN_WIFI)
         val SMALL_ORDER = intArrayOf(CONN_CELL, CONN_BLUETOOTH, CONN_HOTSPOT, CONN_NFC, CONN_VPN)
+        val WIDE_ORDER = intArrayOf(CONN_AIRPLANE, CONN_SHARE, CONN_WIFI, CONN_CELL, CONN_BLUETOOTH, CONN_HOTSPOT, CONN_NFC, CONN_VPN)
     }
 }
 
@@ -560,6 +646,8 @@ internal class IosFolderDialog(
     startRect: RectF,
     /** Round button of every tile in the folder, in this view's coordinates, keyed by tile id (CONN_*). */
     private val startIcons: Map<Int, RectF>,
+    /** A visible view with a size (the folder) that a tile's own dialog opens from; the hidden tile views cannot be one. */
+    private val anchor: View?,
     private val onClose: (View) -> Unit
 ) : View(context) {
 
@@ -751,7 +839,7 @@ internal class IosFolderDialog(
         val left = rect.left + card.edge
         val top = if (card.square) rect.top + card.edge else rect.centerY() - card.unit / 2f
         card.icon.set(left, top, left + card.unit, top + card.unit)
-        card.radius = if (card.square) minOf(width, height) * 0.16f else height / 2f
+        card.radius = if (card.square) minOf(IosTiles.cardRadius(), minOf(width, height) / 2f) else height / 2f
     }
 
     /** Every card starts as the round button of its own tile; without that button it is a slice of the folder card. */
@@ -806,7 +894,10 @@ internal class IosFolderDialog(
             val piece = pieces[index]
             val delay = STAGGER * index / maxOf(count - 1, 1)
             val local = ((t - delay) / (1f - delay)).coerceIn(0f, 1f)
-            val eased = LIQUID.getInterpolation(local).coerceIn(0f, 1.1f)
+            // Opening overshoots and settles (the bounce). Closing must not play that overshoot backwards: it would
+            // first push every card away from the button it is going back to, and the close would start late. It is
+            // a plain ease from the first frame instead.
+            val eased = if (closing) 1f - CLOSE.getInterpolation(1f - local) else LIQUID.getInterpolation(local).coerceIn(0f, 1.1f)
             val rect = live[index]
             rect.left = piece.left + (card.rect.left - piece.left) * eased
             rect.top = piece.top + (card.rect.top - piece.top) * eased
@@ -998,9 +1089,9 @@ internal class IosFolderDialog(
                         // dialog (Wi-Fi list, mobile data, ...) is what the user sees, not this folder.
                         val ref = pressed.ref
                         onClose(this)
-                        ref.longClick()
+                        ref.longClick(anchor)
                     } else {
-                        pressed.ref.click()
+                        pressed.ref.click(anchor)
                         followUntil = now + FOLLOW_FOR_MS
                         ui.removeCallbacks(follow)
                         ui.post(follow)
@@ -1038,6 +1129,8 @@ internal class IosFolderDialog(
         const val STAGGER = 0.22f
         val LINEAR = android.view.animation.LinearInterpolator()
         val LIQUID = PathInterpolator(0.22f, 1.28f, 0.36f, 1f)
+        // Starts at full speed (no soft start) and settles into the button.
+        val CLOSE = PathInterpolator(0.15f, 0.45f, 0.2f, 1f)
         val SQUARE_ORDER = intArrayOf(CONN_WIFI, CONN_SHARE, CONN_CELL, CONN_BLUETOOTH)
         val PILL_ORDER = intArrayOf(CONN_HOTSPOT, CONN_VPN, CONN_NFC)
         val OFF_COLOR = Color.argb(64, 255, 255, 255)

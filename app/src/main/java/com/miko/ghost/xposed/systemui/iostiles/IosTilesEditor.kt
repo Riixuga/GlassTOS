@@ -37,6 +37,8 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         fun drop(id: String, left: Float, top: Float)
         fun toggle(id: String)
         fun resizable(id: String): Boolean
+        /** The shapes (columns, rows) the block can take, in the order a tap on its handle steps through them. */
+        fun shapes(id: String): List<Pair<Int, Int>>
         fun resize(id: String, cols: Int, rows: Int)
         fun scrollBy(dy: Int)
         fun reset()
@@ -167,7 +169,22 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         val width = rect.width()
         val height = rect.height()
         val shortSide = min(width, height)
-        return if (height > width * 1.3f || width > height * 1.3f || shortSide <= 260f) shortSide / 2f else shortSide * 0.16f
+        return if (shortSide <= 260f) shortSide / 2f else min(IosTiles.cardRadius(), shortSide / 2f)
+    }
+
+    /** The allowed shape of the block closest to what the handle is dragged to; the bigger one when it is a tie. */
+    private fun nearestShape(id: String, cols: Int, rows: Int): Pair<Int, Int> {
+        val shapes = host.shapes(id)
+        var best = shapes[0]
+        var bestDistance = Int.MAX_VALUE
+        for (shape in shapes) {
+            val distance = abs(shape.first - cols) + abs(shape.second - rows)
+            if (distance <= bestDistance) {
+                best = shape
+                bestDistance = distance
+            }
+        }
+        return best
     }
 
     private fun handleRect(rect: RectF): RectF =
@@ -327,8 +344,11 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
                     val dy = wy - downY
                     if (!resizing && (abs(dx) > slop || abs(dy) > slop)) resizing = true
                     if (resizing) {
-                        val cols = ((resizeStart.width() + dx + gapX) / pitchX).roundToInt().coerceIn(1, MAX_RESIZE)
-                        val rows = ((resizeStart.height() + dy + gapY) / pitchY).roundToInt().coerceIn(1, MAX_RESIZE)
+                        val rawCols = ((resizeStart.width() + dx + gapX) / pitchX).roundToInt()
+                        val rawRows = ((resizeStart.height() + dy + gapY) / pitchY).roundToInt()
+                        val shape = nearestShape(pendingId, rawCols, rawRows)
+                        val cols = shape.first
+                        val rows = shape.second
                         if (cols != resizeCols || rows != resizeRows) {
                             resizeCols = cols
                             resizeRows = rows
@@ -338,6 +358,11 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
                                 resizeStart.left + cols * pitchX - gapX,
                                 resizeStart.top + rows * pitchY - gapY
                             )
+                            // The tile itself stretches right now, with its small bounce, not only once the finger
+                            // lets go.
+                            host.resize(pendingId, cols, rows)
+                            startCols = cols
+                            startRows = rows
                             invalidate()
                         }
                     }
@@ -359,14 +384,15 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
                     if (resizing) {
                         if (resizeCols != startCols || resizeRows != startRows) host.resize(pendingId, resizeCols, resizeRows)
                     } else {
-                        // A tap on the handle steps through the shapes: 1x1, 1x2, 2x1, 2x2.
+                        // A tap on the handle steps through the shapes of the block (1x1, 1x2, 2x1, 2x2 for a tile).
                         val cell = cellAt(wx, wy)
                         if (cell != null && cell.id == pendingId && onHandle(cell, wx, wy)) {
+                            val shapes = host.shapes(cell.id)
                             var index = -1
-                            for (position in SHAPES.indices) {
-                                if (SHAPES[position].first == cell.cols && SHAPES[position].second == cell.rows) index = position
+                            for (position in shapes.indices) {
+                                if (shapes[position].first == cell.cols && shapes[position].second == cell.rows) index = position
                             }
-                            val next = SHAPES[(if (index >= 0) index + 1 else 0) % SHAPES.size]
+                            val next = shapes[(if (index >= 0) index + 1 else 0) % shapes.size]
                             host.resize(pendingId, next.first, next.second)
                         }
                     }
@@ -405,7 +431,6 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         const val CHROME = 3
         const val RESIZE = 4
         const val SCROLL = 5
-        const val MAX_RESIZE = 2
         const val HANDLE_SIZE = 64f
         const val HANDLE_SLOP = 16f
         const val BADGE_INSET = 20f
@@ -415,6 +440,5 @@ internal class IosTilesEditor(context: Context, private val host: Host) : View(c
         const val CHILD_RADIUS = 20f
         const val CHILD_HIT = 40f
         val LABELS = arrayOf("Reset", "Tiles", "Done")
-        val SHAPES = listOf(Pair(1, 1), Pair(1, 2), Pair(2, 1), Pair(2, 2))
     }
 }

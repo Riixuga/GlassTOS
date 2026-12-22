@@ -624,3 +624,29 @@ shortcut tint, then the icon. While there is no backdrop frame yet the stock col
   new shape keep their own motion.
 - Not run on a device here; the iostiles sources were compiled against android.jar with stubs for the hook layer.
   Check the log line `IosTiles v6` and that a toggled folder button keeps its glyph inside the circle.
+
+## iOS tiles v7: Focus tile, 4x2 blocks, stock glow, tile text
+
+- Folder: pressing the small buttons (mobile data, Bluetooth, hotspot, NFC) expands the dialog instead of toggling; the
+  three big buttons still toggle. Stretched to 4x2 in the editor the folder draws all tiles as equal round buttons
+  (`IosFolderView.setWide`), each toggling on a tap. The folder and the 2x2 tiles take the corner radius of the media
+  card (`IosTiles.cardRadius`, learnt from the overlay's media draw, 28 dp before that).
+- The media card can be stretched to 4x2 as well (`place(..., block = true)` measures it to its exact cells; its natural
+  size is the first one seen). `IosLayout.plan` puts a block stretched over the whole width on the top rows first.
+- The editor stretches a tile live while the handle is dragged (`host.resize` on every shape change); the grow
+  animation of `settle()` overshoots a little (`STRETCH`). Folder and media step through 2x2 / 4x2 only
+  (`IosTiles.WIDE_SHAPES`), the other tiles through 1x1, 1x2, 2x1, 2x2.
+- Dialog close: the folder dialog closes with a plain ease that starts at full speed. The opening overshoot played
+  backwards pushed every card away from its button first and made the close start late.
+- Long press in the dialog crashed SystemUI: the tile's own `Expandable` is anchored to the hidden, zero-size tile
+  view. `IosTileRef.click/longClick` now build an `Expandable` from a visible anchor (the folder), or pass none.
+- `IosGlow`: a hook on the panel's `dispatchTouchEvent` only reads the touches; the block under the finger (media
+  card, one of the two sliders, an unstretched tile) gets the glow, painted on the overlay of the panel content.
+  Stretched tiles, the folder and the dialogs keep painting their own glow with their grow and bounce.
+- Stretched tiles: glyphs are tinted white in both states; the ringer tile's circle never turns blue; the plain
+  on/off second lines are dropped; tall tiles have the icon circle centred (as big as the one of a wide tile) and
+  the text centred at the bottom; the title takes two lines and shrinks until it fits (`TranssionGlassOverlay`).
+- Focus: the Do Not Disturb tile reads "Focus" with chevrons. A tap offers `IosFocusDialog` (Do Not Disturb, Personal,
+  Work, Sleep); picking one switches the system's do not disturb on (Sleep, Work and Personal use the mode of that
+  name when the system has one, otherwise Sleep = alarms only, the others = priority only) and the tile shows the
+  name. A tap while it is on switches it off. Not run on a device: check `IosTiles v7` in the log.
