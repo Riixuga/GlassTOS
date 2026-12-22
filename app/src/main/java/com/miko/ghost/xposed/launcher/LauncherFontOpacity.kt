@@ -44,12 +44,23 @@ internal object LauncherFontOpacity {
         if (opacity >= 1f || !isLabel(view)) return chain.proceed()
         synchronized(labels) { labels[view] = true }
         val paint = view.paint
-        val old = paint.alpha
-        paint.alpha = (old * opacity).roundToInt().coerceIn(0, 255)
+        val oldPaint = paint.alpha
+        // TextView.onDraw resets the paint colour from mCurTextColor, so the paint alpha alone is ignored; dim that
+        // colour as well and restore it afterwards.
+        val colorField = runCatching {
+            TextView::class.java.getDeclaredField("mCurTextColor").apply { isAccessible = true }
+        }.getOrNull()
+        val oldColor = colorField?.getInt(view)
+        if (colorField != null && oldColor != null) {
+            val a = (oldColor ushr 24).coerceIn(0, 255)
+            colorField.setInt(view, (oldColor and 0x00FFFFFF) or (((a * opacity).roundToInt()).coerceIn(0, 255) shl 24))
+        }
+        paint.alpha = (oldPaint * opacity).roundToInt().coerceIn(0, 255)
         return try {
             chain.proceed()
         } finally {
-            paint.alpha = old
+            paint.alpha = oldPaint
+            if (colorField != null && oldColor != null) colorField.setInt(view, oldColor)
         }
     }
 
