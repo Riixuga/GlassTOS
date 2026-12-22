@@ -114,9 +114,9 @@ internal class IosTileRef(val view: View, val conn: Int) {
         val copy = state.newDrawable().mutate()
         // Keep the stock drawable's level and state: wifi and mobile data icons are level-list drawables, and a copy
         // starts at level 0, which draws nothing.
-        copy.level = base.level
-        copy.state = base.state
-        copy.isVisible = true
+        copy.setLevel(base.level)
+        copy.setState(base.state)
+        copy.setVisible(true, false)
         copy.alpha = 255
         val bitmap = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
         copy.setBounds(0, 0, ICON_PX, ICON_PX)
