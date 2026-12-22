@@ -69,7 +69,7 @@ internal object IosGlow {
                 spot.press.move(0f, 0f, event.rawX - origin[0], event.rawY - origin[1])
                 if (spot.bounce) {
                     spot.view.getLocationOnScreen(screen)
-                    IosPress.of(spot.view).move(0f, 0f, event.rawX - screen[0], event.rawY - screen[1])
+                    IosPress.of(spot.view).move(event.rawX - screen[0], event.rawY - screen[1])
                 }
                 spot.content.invalidate()
             }
