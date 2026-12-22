@@ -33,6 +33,7 @@ fun SettingsScreen(
     val enabled = state.settings.isOn(GlassToggle.ENABLED)
     val issue = state.status.issueColor()
     var menuOpen by remember { mutableStateOf(false) }
+    var advancedOpen by remember { mutableStateOf(false) }
     val dim by animateFloatAsState(if (enabled) 1f else DIMMED_ALPHA, tween(DIM_MS), label = "masterDim")
     val dimmed = Modifier
         .fillMaxWidth()
@@ -74,7 +75,6 @@ fun SettingsScreen(
                 modifier = dimmed.animateItem()
             )
         }
-        var advancedOpen by remember { mutableStateOf(false) }
         item(key = "advance_settings") {
             GlassContainer(CardShape, dimmed.animateItem(), enabled = enabled) {
                 ChoiceRow(stringResource(R.string.advance_settings), stringResource(R.string.page_style_summary)) {
