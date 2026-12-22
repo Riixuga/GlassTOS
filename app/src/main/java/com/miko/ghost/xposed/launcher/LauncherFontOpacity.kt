@@ -56,10 +56,17 @@ internal object LauncherFontOpacity {
             colorField.setInt(view, (oldColor and 0x00FFFFFF) or (((a * opacity).roundToInt()).coerceIn(0, 255) shl 24))
         }
         paint.alpha = (oldPaint * opacity).roundToInt().coerceIn(0, 255)
+        // A colour filter is applied at draw time, so it survives TextView.onDraw resetting the paint colour.
+        val oldFilter = paint.colorFilter
+        paint.colorFilter = android.graphics.PorterDuffColorFilter(
+            android.graphics.Color.argb((opacity * 255f).roundToInt().coerceIn(0, 255), 255, 255, 255),
+            android.graphics.PorterDuff.Mode.MULTIPLY
+        )
         return try {
             chain.proceed()
         } finally {
             paint.alpha = oldPaint
+            paint.colorFilter = oldFilter
             if (colorField != null && oldColor != null) colorField.setInt(view, oldColor)
         }
     }
