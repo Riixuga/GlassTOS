@@ -225,7 +225,10 @@ object GlassPrefMapper {
 
     fun default(param: StyleParam): Float = when (param) {
         StyleParam.BLUR_RADIUS -> PrefKeys.DEFAULT_BLUR_RADIUS
-        else -> PrefKeys.DEFAULT_STYLE
+        StyleParam.REFRACTION -> 200f
+        StyleParam.REFLECTION -> 20f
+        StyleParam.RIM -> 50f
+        StyleParam.SHADOW -> 50f
     }
 
     fun key(surface: GlassSurface): String = when (surface) {

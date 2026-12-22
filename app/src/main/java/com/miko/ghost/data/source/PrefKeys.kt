@@ -182,7 +182,7 @@ object PrefKeys {
     const val INHERIT = -1f
     const val DEFAULT_ENABLED = false
     const val DEFAULT_MODULE = true
-    const val DEFAULT_BLUR_RADIUS = 12f
+    const val DEFAULT_BLUR_RADIUS = 4f
     const val DEFAULT_STYLE = 100f
     const val DEFAULT_TILE_TINT = 30f
     const val DEFAULT_ACTIVE_TILE_TINT = 65f
@@ -191,13 +191,13 @@ object PrefKeys {
     const val DEFAULT_BRIGHTNESS_TINT = 30f
     const val DEFAULT_ACTIVE_BRIGHTNESS_TINT = 65f
     const val DEFAULT_MEDIA_TINT = 60f
-    const val DEFAULT_BACKGROUND_DIM = 40f
-    const val DEFAULT_BACKGROUND_BLUR = 40f
+    const val DEFAULT_BACKGROUND_DIM = 20f
+    const val DEFAULT_BACKGROUND_BLUR = 60f
     // Off by default: the stock wallpaper is already tuned, this only darkens it.
     const val DEFAULT_WALLPAPER_DIM = 40f
     const val DEFAULT_NOTIFICATION_TINT = 55f
     const val DEFAULT_DOCK_TINT = 30f
-    const val DEFAULT_DOCK_CORNER = 0f
+    const val DEFAULT_DOCK_CORNER = 72f
     const val DEFAULT_FOLDER_TINT = 0f
     // Off by default: XOS's icon glass already has its own blend colours, the wash is only for matching the dock.
     const val DEFAULT_ICONS_TINT = 0f

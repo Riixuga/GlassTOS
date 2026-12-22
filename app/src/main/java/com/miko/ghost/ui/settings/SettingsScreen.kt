@@ -74,32 +74,41 @@ fun SettingsScreen(
                 modifier = dimmed.animateItem()
             )
         }
-        ModGroup.entries.forEach { group ->
-            item(key = "label_${group.name}") { SectionLabel(stringResource(group.title), Modifier.animateItem(), group.icon) }
-            item(key = "group_${group.name}") {
-                GlassContainer(CardShape, dimmed.animateItem(), enabled = enabled) {
-                    group.pages.forEachIndexed { index, page ->
-                        if (index > 0) RowDivider()
-                        val toggle = page.toggle
-                        if (toggle == null) {
-                            // Pages without a switch (the Launcher group) only open their own settings page.
-                            ChoiceRow(
-                                stringResource(page.title),
-                                stringResource(page.summary)
-                            ) { onOpen(page) }
-                        } else if (page.hasSettings) {
-                            SplitToggleRow(
-                                stringResource(page.title),
-                                stringResource(page.summary),
-                                state.settings.isOn(toggle),
-                                { viewModel.onToggle(toggle, it) }
-                            ) { onOpen(page) }
-                        } else {
-                            ToggleRow(
-                                stringResource(page.title),
-                                stringResource(page.summary),
-                                state.settings.isOn(toggle)
-                            ) { viewModel.onToggle(toggle, it) }
+        var advancedOpen by remember { mutableStateOf(false) }
+        item(key = "advance_settings") {
+            GlassContainer(CardShape, dimmed.animateItem(), enabled = enabled) {
+                ChoiceRow(stringResource(R.string.advance_settings), stringResource(R.string.page_style_summary)) {
+                    advancedOpen = !advancedOpen
+                }
+            }
+        }
+        if (advancedOpen) {
+            ModGroup.entries.forEach { group ->
+                item(key = "label_${group.name}") { SectionLabel(stringResource(group.title), Modifier.animateItem(), group.icon) }
+                item(key = "group_${group.name}") {
+                    GlassContainer(CardShape, dimmed.animateItem(), enabled = enabled) {
+                        group.pages.forEachIndexed { index, page ->
+                            if (index > 0) RowDivider()
+                            val toggle = page.toggle
+                            if (toggle == null) {
+                                ChoiceRow(
+                                    stringResource(page.title),
+                                    stringResource(page.summary)
+                                ) { onOpen(page) }
+                            } else if (page.hasSettings) {
+                                SplitToggleRow(
+                                    stringResource(page.title),
+                                    stringResource(page.summary),
+                                    state.settings.isOn(toggle),
+                                    { viewModel.onToggle(toggle, it) }
+                                ) { onOpen(page) }
+                            } else {
+                                ToggleRow(
+                                    stringResource(page.title),
+                                    stringResource(page.summary),
+                                    state.settings.isOn(toggle)
+                                ) { viewModel.onToggle(toggle, it) }
+                            }
                         }
                     }
                 }

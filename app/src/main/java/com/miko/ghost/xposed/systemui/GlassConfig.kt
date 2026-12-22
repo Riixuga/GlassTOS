@@ -398,10 +398,10 @@ object GlassConfig {
     fun reload() {
         masterEnabled = ModulePrefs.boolean(PrefKeys.ENABLED, PrefKeys.DEFAULT_ENABLED)
         val blurDp = ModulePrefs.float(PrefKeys.BLUR_RADIUS, PrefKeys.DEFAULT_BLUR_RADIUS)
-        val refraction = ModulePrefs.float(PrefKeys.REFRACTION, PrefKeys.DEFAULT_STYLE)
-        val reflection = ModulePrefs.float(PrefKeys.REFLECTION, PrefKeys.DEFAULT_STYLE)
-        val rim = ModulePrefs.float(PrefKeys.RIM, PrefKeys.DEFAULT_STYLE)
-        val shadow = ModulePrefs.float(PrefKeys.SHADOW, PrefKeys.DEFAULT_STYLE)
+        val refraction = ModulePrefs.float(PrefKeys.REFRACTION, 200f)
+        val reflection = ModulePrefs.float(PrefKeys.REFLECTION, 20f)
+        val rim = ModulePrefs.float(PrefKeys.RIM, 50f)
+        val shadow = ModulePrefs.float(PrefKeys.SHADOW, 50f)
         global = styleOf(blurDp, refraction, reflection, rim, shadow)
         // The launcher has its own base style, so its sliders never move the notification/global glass and the
         // global sliders never move the launcher. Dock and folders inherit that base and can still be overridden

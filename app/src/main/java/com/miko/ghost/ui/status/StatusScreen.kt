@@ -115,6 +115,18 @@ fun StatusScreen(viewModel: StatusViewModel, onBack: () -> Unit) {
                     }
                 }
             }
+            val unhooked = report.mods.filter { it.hooks == 0 }
+            if (unhooked.isNotEmpty()) {
+                item(key = "unhooked_label") { SectionLabel(stringResource(R.string.not_hooked), Modifier.animateItem(), R.drawable.ic_alert) }
+                item(key = "unhooked") {
+                    GlassContainer(CardShape, Modifier.fillMaxWidth().animateItem()) {
+                        unhooked.forEachIndexed { index, mod ->
+                            if (index > 0) RowDivider()
+                            SurfaceRow(mod)
+                        }
+                    }
+                }
+            }
         }
         if (report != null && report.errors.isNotEmpty()) {
             item(key = "errors_label") { SectionLabel(stringResource(R.string.section_errors), Modifier.animateItem(), R.drawable.ic_alert) }
@@ -454,6 +466,6 @@ private const val SPIN_MS = 800
 private const val MAX_SHOWN_ERRORS = 8
 private const val ERROR_LINES = 4
 private const val REPORT_MIME = "application/zip"
-private const val REPORT_PREFIX = "glasslayer-report-"
+private const val REPORT_PREFIX = "Ghost Report-"
 private const val REPORT_STAMP = "yyyyMMdd-HHmmss"
 private const val REPORT_EXTENSION = ".zip"

@@ -2,6 +2,7 @@ package com.miko.ghost.ui.settings
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -12,8 +13,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,6 +32,8 @@ import com.miko.ghost.ui.components.ChoiceDialog
 import com.miko.ghost.ui.components.ChoiceOption
 import com.miko.ghost.ui.components.GlassContainer
 import com.miko.ghost.ui.components.PageScaffold
+import com.miko.ghost.ui.components.pressable
+import com.miko.ghost.ui.theme.OnInk
 import com.miko.ghost.ui.theme.OnInkMuted
 
 @Composable
@@ -270,6 +275,45 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
                             min = level.min,
                             unit = level.unit
                         )
+                    }
+                }
+            }
+        }
+        if (page == GlassPage.STYLE && state.loaded) {
+            item(key = "presets") {
+                GlassContainer(CardShape, dimmed.animateItem(), enabled = active) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .pressable(Role.Button) {
+                                viewModel.onStyleChange(null, StyleParam.BLUR_RADIUS, 4f)
+                                viewModel.onStyleChange(null, StyleParam.REFRACTION, 200f)
+                                viewModel.onStyleChange(null, StyleParam.REFLECTION, 20f)
+                                viewModel.onStyleChange(null, StyleParam.RIM, 50f)
+                                viewModel.onStyleChange(null, StyleParam.SHADOW, 50f)
+                            }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(stringResource(R.string.preset_liquid_glass), style = MaterialTheme.typography.titleSmall, color = OnInk, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.preset_liquid_glass_summary), style = MaterialTheme.typography.bodySmall, color = OnInkMuted)
+                    }
+                    RowDivider()
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .pressable(Role.Button) {
+                                viewModel.onStyleChange(null, StyleParam.BLUR_RADIUS, 24f)
+                                viewModel.onStyleChange(null, StyleParam.REFRACTION, 200f)
+                                viewModel.onStyleChange(null, StyleParam.REFLECTION, 20f)
+                                viewModel.onStyleChange(null, StyleParam.RIM, 50f)
+                                viewModel.onStyleChange(null, StyleParam.SHADOW, 50f)
+                            }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(stringResource(R.string.preset_frosted), style = MaterialTheme.typography.titleSmall, color = OnInk, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.preset_frosted_summary), style = MaterialTheme.typography.bodySmall, color = OnInkMuted)
                     }
                 }
             }

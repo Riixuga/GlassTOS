@@ -25,8 +25,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 object HookReporter {
 
-    private const val MAX_ERRORS = 30
-    private const val MAX_LOGS = 80
+    private const val MAX_ERRORS = 50
+    private const val MAX_LOGS = 200
     private const val MAX_FRAMES = 6
     private const val RETRY_MS = 1_000L
     private const val MAX_ATTEMPTS = 60
@@ -108,6 +108,7 @@ object HookReporter {
                 updatedAt = moduleUpdatedAt(context)
                 context.registerReceiver(requestReceiver, IntentFilter(ReportContract.ACTION_REQUEST), Context.RECEIVER_EXPORTED)
                 registered = true
+                log("HookReporter attached: framework=$framework, apk=${moduleApkPath()}, updatedAt=$updatedAt")
             }
             send()
         } catch (_: Throwable) {
