@@ -133,9 +133,9 @@ internal class PressState(private val peak: Float = IosPress.PRESS_SCALE) {
 }
 
 /** [PressState] applied to a real view: scale of the view itself, glow drawn by whoever paints it. */
-internal class ViewPress(private val view: View, val motion: Boolean) {
+internal class ViewPress(private val view: View, val motion: Boolean, val peak: Float = if (motion) IosPress.PRESS_SCALE else 1f) {
 
-    val state = PressState(if (motion) IosPress.PRESS_SCALE else 1f)
+    val state = PressState(peak)
 
     private val frame = object : Runnable {
         override fun run() {
@@ -181,6 +181,9 @@ internal object IosPress {
     /** How much a tile grows while it is held. */
     const val PRESS_SCALE = 1.07f
 
+    /** A slightly bigger bounce for the round 1x1 tiles, so it matches the resized tiles. */
+    const val ROUND_PRESS_SCALE = 1.16f
+
     /** The same for the small round buttons of the folder. */
     const val BUTTON_SCALE = 1.16f
 
@@ -195,8 +198,13 @@ internal object IosPress {
     }
 
     /** Full response (grow, follow the finger, bounce, glow) for [view]. */
-    fun of(view: View): ViewPress = synchronized(presses) {
-        presses[view] ?: ViewPress(view, true).also { presses[view] = it }
+    fun of(view: View): ViewPress = of(view, IosPress.PRESS_SCALE)
+
+    /** Same as [of], but with a custom bounce peak (used for the round 1x1 tiles). */
+    fun of(view: View, peak: Float): ViewPress = synchronized(presses) {
+        val existing = presses[view]
+        if (existing != null && existing.peak == peak) return existing
+        ViewPress(view, true, peak).also { presses[view] = it }
     }
 
     /** Glow only: for views whose grow and bounce are done by the stock code (the round tiles). */

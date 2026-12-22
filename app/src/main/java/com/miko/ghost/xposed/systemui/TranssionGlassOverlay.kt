@@ -148,10 +148,14 @@ object TranssionGlassOverlay {
                         }
                     }
                     Guard.run("TranssionGlassOverlay.resized_content", Unit) { drawResizedContent(canvas, view) }
-                    // The whole shape lights up softly while it is held (it grows and follows the finger itself).
+                    // The whole shape lights up softly while it is held (it grows and follows the finger itself). It fades
+                    // with the panel so it never shows on a tile that has not opened yet.
                     Guard.run("TranssionGlassOverlay.resized_glow", Unit) {
-                        scratch.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
-                        IosPress.drawGlow(canvas, view, scratch, radius)
+                        if (IosTiles.panelFraction() > 0.001f) {
+                            scratch.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
+                            val strength = IosPress.glowOf(view) * IosTiles.panelFraction()
+                            if (strength > 0.01f) IosPress.drawGlow(canvas, scratch, radius, strength, IosPress.touchXOf(view, scratch.centerX()), IosPress.touchYOf(view, scratch.centerY()))
+                        }
                     }
                 }
                 null

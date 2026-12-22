@@ -332,6 +332,9 @@ object IosTiles {
     /** True while the iOS tile editor is open. */
     fun isEditing(): Boolean = editing
 
+    /** Fraction of the panel open animation (0..1), used to fade glow in and out with the tiles. */
+    fun panelFraction(): Float = panelFraction
+
     /** True while the folder dialog is open. */
     fun isDialogOpen(): Boolean = dialog != null
 
@@ -604,7 +607,8 @@ object IosTiles {
                 view.scaleX = 1f
                 view.scaleY = 1f
                 view.translationX = 0f
-                view.translationY = (1f - eased) * -(view.height + view.top).toFloat()
+                // Shorter slide: the tile drops from just above its own place, not from the top of the panel.
+                view.translationY = (1f - eased) * -(view.height * 0.6f)
             }
         }
     }
@@ -677,6 +681,15 @@ object IosTiles {
         if (width <= 0) width = view.measuredWidth
         if (height <= 0) height = view.measuredHeight
         view.layout(x, y, x + width, y + height)
+        if (item.id == ID_MEDIA) {
+            // Let the stock media content fill the stretched width instead of keeping its 2x2 left padding.
+            val container = view.field("mTopMediaContainer") as? ViewGroup
+            val params = container?.layoutParams
+            if (params != null && params.width != ViewGroup.LayoutParams.MATCH_PARENT) {
+                params.width = ViewGroup.LayoutParams.MATCH_PARENT
+                container.layoutParams = params
+            }
+        }
         if (item.id == ID_FOLDER) {
             bringToFront(view)
         } else if (resize && !block) {
@@ -1409,7 +1422,7 @@ object IosTiles {
         val target = item ?: return null
         val origin = IntArray(2)
         header.getLocationInWindow(origin)
-        val col = ((left - origin[0] - plan.inset) / plan.pitchX).roundToInt().coerceIn(0, IOS_COLUMNS - target.cols)
+        val col = ((left - origin[0] - plan.inset) / plan.pitchX).roundToInt().coerceIn(0, plan.columns - target.cols)
         val row = ((top - origin[1]) / plan.pitchY).roundToInt().coerceIn(0, MAX_DROP_ROW)
         return IosTilesStore.Cell(col, row)
     }

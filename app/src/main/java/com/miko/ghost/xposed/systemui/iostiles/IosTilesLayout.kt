@@ -1,5 +1,6 @@
 package com.miko.ghost.xposed.systemui.iostiles
 
+import android.content.res.Configuration
 import android.view.View
 import android.view.ViewGroup
 import com.miko.ghost.xposed.hook.call
@@ -44,7 +45,7 @@ internal class IosBody(
 )
 
 /** Cell geometry read from the live layout. One cell is [pitchX] by [pitchY], with a [gapX] / [gapY] gap inside it. */
-internal class IosMetrics(val pitchX: Int, val pitchY: Int, val inset: Int, val gapX: Int, val gapY: Int)
+internal class IosMetrics(val pitchX: Int, val pitchY: Int, val inset: Int, val gapX: Int, val gapY: Int, val columns: Int = 4)
 
 internal class IosItem(
     val id: String,
@@ -66,7 +67,8 @@ internal class IosPlan(
     val pitchY: Int,
     val inset: Int,
     val gapX: Int,
-    val gapY: Int
+    val gapY: Int,
+    val columns: Int = 4
 ) {
     val bodyHeight: Int
         get() = rows * pitchY
@@ -156,7 +158,9 @@ internal object IosLayout {
         val cellHeight = body.tiles.field("mCellHeight") as? Int
         val marginY = body.tiles.field("mCellMarginVertical") as? Int ?: 0
         if (cellHeight != null && abs(cellHeight + marginY - pitchY) > 2) return null
-        return IosMetrics(pitchX, pitchY, inset, gapX, gapY)
+        val landscape = body.content.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val columns = if (landscape) 6 else 4
+        return IosMetrics(pitchX, pitchY, inset, gapX, gapY, columns)
     }
 
     private fun normalize(text: String): String = text.lowercase().filter { it.isLetterOrDigit() }
@@ -205,7 +209,7 @@ internal object IosLayout {
     fun keyFor(view: View): String = keyOf(view, specOf(view))
 
     /** The columns a stretched folder or media card may have: two (stock) or the whole width. */
-    fun wideCols(cols: Int): Int = if (cols >= 3) IOS_COLUMNS else 2
+    fun wideCols(cols: Int, columns: Int = IOS_COLUMNS): Int = if (cols >= 3) columns else 2
 
     fun connOf(key: String): Int = when {
         key.contains("airplane") || key.contains("flight") || key.contains("aeroplane") -> CONN_AIRPLANE
@@ -298,7 +302,7 @@ internal object IosLayout {
         }
         if (folder != null) {
             val chosen = IosTilesStore.sizeOf(ID_FOLDER)
-            val cols = if (chosen != null) wideCols(chosen.cols) else 2
+            val cols = if (chosen != null) wideCols(chosen.cols, m.columns) else 2
             items.add(IosItem(ID_FOLDER, folder, OWNER_TILES, cols, 2, CONN_NONE, 0, order))
             order++
         }
@@ -321,7 +325,7 @@ internal object IosLayout {
             // Our own exact measure of a stretched media card must not be read back as its natural size.
             val chosen = IosTilesStore.sizeOf(id)
             if (chosen != null) {
-                cols = wideCols(chosen.cols)
+                cols = wideCols(chosen.cols, m.columns)
                 rows = 2
             }
         }
@@ -334,6 +338,7 @@ internal object IosLayout {
      * reading order.
      */
     fun plan(m: IosMetrics, items: List<IosItem>, editing: Boolean, folderPresent: Boolean): IosPlan {
+        val C = m.columns
         val store = IosTilesStore
         val folderOn = folderPresent && !store.isHidden(ID_FOLDER)
         val used = HashSet<Int>()
@@ -343,10 +348,10 @@ internal object IosLayout {
         for (item in items) byId[item.id] = item
 
         fun fits(col: Int, row: Int, cols: Int, rows: Int): Boolean {
-            if (col < 0 || row < 0 || col + cols > IOS_COLUMNS) return false
+            if (col < 0 || row < 0 || col + cols > C) return false
             for (r in row until row + rows) {
                 for (c in col until col + cols) {
-                    if (used.contains(r * IOS_COLUMNS + c)) return false
+                    if (used.contains(r * C + c)) return false
                 }
             }
             return true
@@ -354,7 +359,7 @@ internal object IosLayout {
 
         fun take(item: IosItem, col: Int, row: Int) {
             for (r in row until row + item.rows) {
-                for (c in col until col + item.cols) used.add(r * IOS_COLUMNS + c)
+                for (c in col until col + item.cols) used.add(r * C + c)
             }
             slots.add(IosSlot(item, col, row, true, store.isHidden(item.id)))
             done.add(item.id)
@@ -373,7 +378,7 @@ internal object IosLayout {
         // A folder or media card stretched over the whole width takes the top rows, one under the other.
         var wideRow = 0
         for (wide in listOf(folder, byId[ID_MEDIA])) {
-            if (wide == null || done.contains(wide.id) || wide.cols < IOS_COLUMNS) continue
+            if (wide == null || done.contains(wide.id) || wide.cols < C) continue
             if (fits(0, wideRow, wide.cols, wide.rows)) {
                 take(wide, 0, wideRow)
                 wideRow += wide.rows
@@ -391,10 +396,10 @@ internal object IosLayout {
                 row = pillRow
                 pillRow += item.rows
             } else if (item.id == ID_MEDIA) {
-                col = IOS_COLUMNS - item.cols
+                col = C - item.cols
                 row = 0
             } else if (item.id == ID_SEEK) {
-                col = IOS_COLUMNS - item.cols
+                col = C - item.cols
                 row = 2
             }
             if (col >= 0 && fits(col, row, item.cols, item.rows)) take(item, col, row)
@@ -419,7 +424,7 @@ internal object IosLayout {
             var row = 0
             while (!placed && row < MAX_ROWS) {
                 var col = 0
-                while (col + item.cols <= IOS_COLUMNS) {
+                while (col + item.cols <= C) {
                     if (fits(col, row, item.cols, item.rows)) {
                         take(item, col, row)
                         placed = true
@@ -435,6 +440,6 @@ internal object IosLayout {
         for (slot in slots) {
             if (slot.visible) rows = max(rows, slot.row + slot.item.rows)
         }
-        return IosPlan(slots, rows, m.pitchX, m.pitchY, m.inset, m.gapX, m.gapY)
+        return IosPlan(slots, rows, m.pitchX, m.pitchY, m.inset, m.gapX, m.gapY, m.columns)
     }
 }

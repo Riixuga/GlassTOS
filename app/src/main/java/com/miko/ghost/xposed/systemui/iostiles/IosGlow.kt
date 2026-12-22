@@ -59,7 +59,7 @@ internal object IosGlow {
                 spot.press.down(event.rawX - origin[0], event.rawY - origin[1], SystemClock.uptimeMillis())
                 if (spot.bounce) {
                     spot.view.getLocationOnScreen(screen)
-                    IosPress.of(spot.view).down(event.rawX - screen[0], event.rawY - screen[1])
+                    IosPress.of(spot.view, IosPress.ROUND_PRESS_SCALE).down(event.rawX - screen[0], event.rawY - screen[1])
                 }
                 spot.content.invalidate()
             }
@@ -154,7 +154,8 @@ internal object IosGlow {
             val spot = iterator.next()
             if (spot.content !== content) continue
             val moving = spot.press.tick(now)
-            if (spot !== held && !moving && spot.press.glow <= 0.001f) {
+            val glow = spot.press.glow * IosTiles.panelFraction()
+            if (spot !== held && !moving && glow <= 0.001f) {
                 iterator.remove()
                 continue
             }
@@ -165,6 +166,7 @@ internal object IosGlow {
     }
 
     private fun draw(canvas: Canvas, spot: Spot) {
+        if (IosTiles.panelFraction() <= 0.001f) return
         val target = spot.sub ?: spot.view
         if (!target.isAttachedToWindow || target.width <= 0 || target.height <= 0) return
         target.getLocationOnScreen(screen)
@@ -181,7 +183,7 @@ internal object IosGlow {
         }
         rect.set(left, top, left + width, top + height)
         val radius = if (spot.card) min(IosTiles.cardRadius(), min(width, height) / 2f) else min(width, height) / 2f
-        IosPress.drawGlow(canvas, rect, radius, spot.press.glow, spot.press.touchX, spot.press.touchY)
+        IosPress.drawGlow(canvas, rect, radius, spot.press.glow * IosTiles.panelFraction(), spot.press.touchX, spot.press.touchY)
     }
 
     private class GlowDrawable(private val content: ViewGroup) : Drawable() {
