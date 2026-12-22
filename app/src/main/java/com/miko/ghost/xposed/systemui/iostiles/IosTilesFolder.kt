@@ -648,6 +648,8 @@ internal class IosFolderDialog(
     private val startIcons: Map<Int, RectF>,
     /** A visible view with a size (the folder) that a tile's own dialog opens from; the hidden tile views cannot be one. */
     private val anchor: View?,
+    /** Called once when the close animation reaches its halfway point, so the panel behind can fade back in. */
+    private val onReveal: (() -> Unit)? = null,
     private val onClose: (View) -> Unit
 ) : View(context) {
 
@@ -698,6 +700,7 @@ internal class IosFolderDialog(
     private var scale = 1f
     private var progress = 0f
     private var closing = false
+    private var revealed = false
     private var animator: ValueAnimator? = null
     private var followUntil = 0L
 
@@ -738,6 +741,15 @@ internal class IosFolderDialog(
         animation.interpolator = LINEAR
         animation.addUpdateListener {
             progress = it.animatedValue as Float
+            if (closing) {
+                // A small fade at the end of the close: the cards dim as they settle back into the folder buttons.
+                alpha = (progress / CLOSE_FADE).coerceIn(0f, 1f)
+                // Halfway through the close the control center behind starts to fade back in.
+                if (!revealed && progress <= REVEAL_AT) {
+                    revealed = true
+                    onReveal?.invoke()
+                }
+            }
             invalidate()
         }
         animation.addListener(object : AnimatorListenerAdapter() {
@@ -773,6 +785,7 @@ internal class IosFolderDialog(
         refresh()
         if (!closing) {
             progress = 0f
+            alpha = 1f
             animateTo(1f, OPEN_MS)
         }
         ui.post(ticker)
@@ -1125,6 +1138,10 @@ internal class IosFolderDialog(
         // Slower than before so the split can be seen. The timing of the whole motion is these two numbers.
         const val OPEN_MS = 560L
         const val CLOSE_MS = 400L
+        // The last slice of the close over which the dialog fades out (in progress units, 0..1).
+        const val CLOSE_FADE = 0.3f
+        // Closing progress at which the control center behind starts to fade back in.
+        const val REVEAL_AT = 0.5f
         // Share of the motion by which the last card starts later than the first one.
         const val STAGGER = 0.22f
         val LINEAR = android.view.animation.LinearInterpolator()

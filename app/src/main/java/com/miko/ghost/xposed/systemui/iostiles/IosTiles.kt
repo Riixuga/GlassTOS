@@ -87,6 +87,8 @@ object IosTiles {
     private const val RESIZE_MS = 360L
     private const val FADE_OUT_MS = 180L
     private const val FADE_IN_MS = 220L
+    // Runs while the folder dialog is still closing (second half of CLOSE_MS), so the panel is back as it ends.
+    private const val REVEAL_MS = 200L
     private const val SETTLED = 0.999f
     private const val ACCENT_ON = 0xFF0A84FF.toInt()
     private const val CIRCLE_OFF = 0x4DFFFFFF
@@ -161,6 +163,8 @@ object IosTiles {
     )
 
     private var fadedContent: WeakReference<View>? = null
+    /** True once the panel behind the dialog is fading back in, so the fade is not started twice. */
+    private var revealed = false
     private var panelFraction = 1f
     private var lastExpanded = true
     private var motionStart = 0L
@@ -1219,7 +1223,7 @@ object IosTiles {
                 )
             }
         }
-        val view = IosFolderDialog(root.context, refs, folderRect, icons, folder) { removeDialog(it) }
+        val view = IosFolderDialog(root.context, refs, folderRect, icons, folder, onReveal = { revealContent() }) { removeDialog(it) }
         root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         dialog = view
         // The folder stays where it is: the cards grow out of its buttons and the control center (with the folder)
@@ -1253,20 +1257,40 @@ object IosTiles {
     }
 
     /** Fades the control center behind the dialog out, and back in when the dialog is gone. */
-    private fun fadeContent(view: View, hide: Boolean, animate: Boolean) {
+    private fun fadeContent(view: View, hide: Boolean, animate: Boolean, duration: Long = if (hide) FADE_OUT_MS else FADE_IN_MS) {
         view.animate().cancel()
         val target = if (hide) 0f else 1f
+        if (hide) revealed = false
         if (animate && view.isAttachedToWindow && view.alpha != target) {
-            view.animate().alpha(target).setDuration(if (hide) FADE_OUT_MS else FADE_IN_MS).setInterpolator(SLIDE).start()
+            view.animate().alpha(target).setDuration(duration).setInterpolator(SLIDE).start()
         } else {
             view.alpha = target
         }
     }
 
-    private fun restoreContent(animate: Boolean) {
+    /** The folder dialog is halfway through closing: starts fading the control center back in under it. */
+    private fun revealContent() {
+        if (revealed) return
+        restoreContent(true, REVEAL_MS)
+    }
+
+    private fun restoreContent(animate: Boolean, duration: Long = FADE_IN_MS) {
         val view = fadedContent?.get() ?: return
-        fadeContent(view, false, animate)
-        if (!animate) fadedContent = null
+        if (!animate) {
+            fadeContent(view, false, false, duration)
+            fadedContent = null
+            revealed = false
+            return
+        }
+        // Already started from the halfway point of the close: let that fade finish.
+        if (revealed) return
+        revealed = true
+        view.animate().cancel()
+        if (view.isAttachedToWindow && view.alpha != 1f) {
+            view.animate().alpha(1f).setDuration(duration).setInterpolator(SLIDE).start()
+        } else {
+            view.alpha = 1f
+        }
     }
 
     private fun controlRoot(body: IosBody): ViewGroup? {
