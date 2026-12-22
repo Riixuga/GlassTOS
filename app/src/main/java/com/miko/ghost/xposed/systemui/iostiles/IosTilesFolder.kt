@@ -96,6 +96,7 @@ internal class IosTileRef(val view: View, val conn: Int) {
     private fun loadIcon(source: Any?): Bitmap? {
         val candidates = ArrayList<Drawable>()
         (source.call("getDrawable", view.context) as? Drawable)?.let { candidates.add(it) }
+        (source.call("loadDrawable", view.context) as? Drawable)?.let { candidates.add(it) }
         firstImage(view)?.drawable?.let { candidates.add(it) }
         for (candidate in candidates) {
             val picture = still(candidate)
@@ -111,6 +112,12 @@ internal class IosTileRef(val view: View, val conn: Int) {
     private fun still(base: Drawable): Bitmap? = runCatching {
         val state = base.constantState ?: return@runCatching null
         val copy = state.newDrawable().mutate()
+        // Keep the stock drawable's level and state: wifi and mobile data icons are level-list drawables, and a copy
+        // starts at level 0, which draws nothing.
+        copy.level = base.level
+        copy.state = base.state
+        copy.isVisible = true
+        copy.alpha = 255
         val bitmap = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
         copy.setBounds(0, 0, ICON_PX, ICON_PX)
         copy.setTint(Color.WHITE)
@@ -266,7 +273,7 @@ internal class IosFolderView(context: Context, private val onOpen: () -> Unit) :
             longFired = true
             releasePress()
             val ref = if (pressedSlot >= 0) refFor(slotConn[pressedSlot]) else null
-            if (ref != null) ref.longClick(this) else onOpen()
+            if (ref != null) ref.longClick(null) else onOpen()
         }
     }
 
@@ -1104,7 +1111,7 @@ internal class IosFolderDialog(
                         // dialog (Wi-Fi list, mobile data, ...) is what the user sees, not this folder.
                         val ref = pressed.ref
                         onClose(this)
-                        ref.longClick(anchor)
+                        ref.longClick(null)
                     } else {
                         pressed.ref.click(anchor)
                         followUntil = now + FOLLOW_FOR_MS

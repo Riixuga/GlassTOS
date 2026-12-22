@@ -142,8 +142,8 @@ internal object IosLayout {
     }
 
     fun metrics(body: IosBody): IosMetrics? {
-        val columns = body.tiles.field("mColumns") as? Int ?: return null
-        if (columns != IOS_COLUMNS) return null
+        // The stock tile layout may have a different column count in landscape; the iOS arrangement keeps its own four
+        // columns, so only the cell size (from the header group) is needed here.
         val gapX = body.header.field("mCellMarginHorizontal") as? Int ?: return null
         val gapY = body.header.field("mCellMarginVertical") as? Int ?: return null
         val inset = body.header.field("mSidePadding") as? Int ?: return null

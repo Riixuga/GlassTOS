@@ -780,12 +780,17 @@ object IosTiles {
         }
         // No stock white background on the icon frame: the overlay paints the circle.
         if (frame.background != null) frame.background = null
-        // The glyph is white in both states: when the tile is on only the circle behind it turns blue. The stock
-        // glyphs carry their own colours (a blue location arrow on a blue circle is not visible at all).
+        // The glyph is white while the tile is off (on the translucent circle) and keeps its stock colour while it is
+        // on (on the white circle), like the stock 1x1 round tiles.
         val icon = view.field("mIcon") as? ImageView
         icon?.clearColorFilter()
-        icon?.imageTintList = ColorStateList.valueOf(Color.WHITE)
-        icon?.imageTintMode = PorterDuff.Mode.SRC_IN
+        val active = (view.field("mState") as? Int) == 2
+        if (active) {
+            icon?.imageTintList = null
+        } else {
+            icon?.imageTintList = ColorStateList.valueOf(Color.WHITE)
+            icon?.imageTintMode = PorterDuff.Mode.SRC_IN
+        }
 
         val hasSub = resizedLines(view).second.isNotEmpty()
         val pad: Float

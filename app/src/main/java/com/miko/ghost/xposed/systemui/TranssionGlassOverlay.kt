@@ -370,7 +370,8 @@ object TranssionGlassOverlay {
         val on = (view.field("mState") as? Int) == STATE_ACTIVE
         paint.shader = null
         paint.style = Paint.Style.FILL
-        paint.color = if (on && !IosTiles.neutralCircle(view)) 0xFF0A84FF.toInt() else 0x4DFFFFFF
+        // The round icon button is white when the tile is on, like the stock 1x1 round tiles (blue was only our own).
+        paint.color = if (on && !IosTiles.neutralCircle(view)) 0xFFFFFFFF.toInt() else 0x4DFFFFFF
         canvas.drawCircle(look.cx, look.cy, look.radius, paint)
         val lines = IosTiles.resizedLines(view)
         val text = lines.first
