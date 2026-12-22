@@ -396,11 +396,23 @@ internal object IosLayout {
                 row = pillRow
                 pillRow += item.rows
             } else if (item.id == ID_MEDIA) {
-                col = C - item.cols
-                row = 0
+                // In landscape (6 columns) the media card sits beside the activity pills and the volume slider on
+                // the top row; in portrait it stays on the right, above the slider.
+                if (C >= 6) {
+                    col = 2
+                    row = 0
+                } else {
+                    col = C - item.cols
+                    row = 0
+                }
             } else if (item.id == ID_SEEK) {
-                col = C - item.cols
-                row = 2
+                if (C >= 6) {
+                    col = 4
+                    row = 0
+                } else {
+                    col = C - item.cols
+                    row = 2
+                }
             }
             if (col >= 0 && fits(col, row, item.cols, item.rows)) take(item, col, row)
         }

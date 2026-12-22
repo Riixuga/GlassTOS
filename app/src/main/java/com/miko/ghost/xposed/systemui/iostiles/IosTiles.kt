@@ -685,10 +685,17 @@ object IosTiles {
             // Let the stock media content fill the stretched width instead of keeping its 2x2 left padding.
             val container = view.field("mTopMediaContainer") as? ViewGroup
             val params = container?.layoutParams
-            if (params != null && params.width != ViewGroup.LayoutParams.MATCH_PARENT) {
-                params.width = ViewGroup.LayoutParams.MATCH_PARENT
+            if (params != null) {
+                if (params.width != ViewGroup.LayoutParams.MATCH_PARENT) params.width = ViewGroup.LayoutParams.MATCH_PARENT
+                if (params is ViewGroup.MarginLayoutParams) {
+                    params.leftMargin = 0
+                    params.rightMargin = 0
+                    params.topMargin = 0
+                    params.bottomMargin = 0
+                }
                 container.layoutParams = params
             }
+            container?.setPadding(0, 0, 0, 0)
         }
         if (item.id == ID_FOLDER) {
             bringToFront(view)
