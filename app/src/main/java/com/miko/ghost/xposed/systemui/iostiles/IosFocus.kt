@@ -201,16 +201,26 @@ internal class IosFocusDialog(
         super.onDetachedFromWindow()
     }
 
+    private fun statusBarInset(): Float {
+        val resources = resources
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val bar = if (id > 0) resources.getDimension(id) else 32f * resources.displayMetrics.density
+        return bar + 14f * resources.displayMetrics.density
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        // Lay out on a 1080 wide virtual canvas, then fit BOTH axes (like the folder dialog). Scaling only by width
-        // made the cards far taller than a landscape screen, so only one oversized card was visible.
+        // Lay out on a 1080 wide virtual canvas, then fit BOTH axes (like the folder dialog). The cards are kept
+        // smaller and start a little below the status bar, so the dialog no longer fills a landscape screen edge
+        // to edge or runs under the status bar.
         val virtualWidth = 1080f
-        val virtualMargin = 120f
-        val virtualCard = 200f
-        val virtualGap = 36f
+        val virtualMargin = 150f
+        val virtualCard = 156f
+        val virtualGap = 26f
         val virtualHeight = cards.size * virtualCard + (cards.size - 1) * virtualGap
-        val fit = minOf(w / virtualWidth, h / virtualHeight)
+        val topInset = statusBarInset()
+        val available = (h - topInset).coerceAtLeast(1f)
+        val fit = minOf(w / virtualWidth, available / virtualHeight)
         scale = fit
         captureBounds.set(0, 0, w, h)
         val contentWidth = virtualWidth * fit
@@ -219,7 +229,7 @@ internal class IosFocusDialog(
         val cardHeight = virtualCard * fit
         val gap = virtualGap * fit
         val total = cards.size * cardHeight + (cards.size - 1) * gap
-        var top = (h - total) / 2f
+        var top = topInset + ((available - total) / 2f).coerceAtLeast(0f)
         for (card in cards) {
             val left = offsetX + margin
             val right = offsetX + (virtualWidth - virtualMargin) * fit
@@ -320,8 +330,8 @@ internal class IosFocusDialog(
 
         title.color = Color.argb(alpha, 255, 255, 255)
         sub.color = Color.argb((190f * inkAlpha).toInt(), 255, 255, 255)
-        title.textSize = 47f * scale
-        sub.textSize = 38f * scale
+        title.textSize = 42f * scale
+        sub.textSize = 33f * scale
         val room = (live.width() - 2f * 190f * scale).coerceAtLeast(1f)
         val name = TextUtils.ellipsize(card.mode.title, title, room, TextUtils.TruncateAt.END).toString()
         val line = TextUtils.ellipsize(card.mode.subtitle, sub, room, TextUtils.TruncateAt.END).toString()

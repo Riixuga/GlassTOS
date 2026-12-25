@@ -19,6 +19,7 @@ import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.hook.HostApplication
 import com.miko.ghost.xposed.hook.callStatic
 import com.miko.ghost.xposed.hook.hookAllAfter
+import com.miko.ghost.xposed.hook.hookConstructorsAfter
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -32,8 +33,8 @@ import kotlin.math.max
  * wallpaper and draws it in a transparent overlay above the clock, so the subject stands in front of the clock again.
  *
  * The picture is fetched from Custom Pictorial's provider with the extra method `ghost_depth_fg` (implemented by
- * CustomPictorialModule), with file paths as fallback (the app dex keeps `temp_image_fg.png` in its
- * device-protected files folder), and from the provider's normal wallpaper info (`wallpaperFg`).
+ * CustomPictorialModule), with file paths as fallback (the app dex keeps the foreground in its device-protected
+ * files folder; `wallpaper_data_<user>.json` names the final file), and from the provider's normal wallpaper info.
  */
 object LockscreenDepth {
 
@@ -42,6 +43,7 @@ object LockscreenDepth {
     private const val PKG = "com.transsion.livewallpaper.custompictorial"
     private const val METHOD_DEPTH = "ghost_depth_fg"
     private const val OUT_NAME = "ghost_depth_fg.png"
+    private const val RETRY_MS = 1800L
     private val AUTHORITIES = listOf(
         "com.transsion.livewallpaper.custompictorial.provider",
         "com.transsion.livewallpaper.custom.provider"
@@ -50,18 +52,34 @@ object LockscreenDepth {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "GhostDepth").apply { isDaemon = true } }
     private val overlays = WeakHashMap<View, DepthOverlay>()
+    private val watched = WeakHashMap<View, Boolean>()
     private var foreground: Bitmap? = null
     private var loading = false
+    private var lastAttempt = 0L
     private var logged = false
+    private var noImageLogged = false
 
     fun install(): Int {
         val clock = HookEnv.findClass(CLOCK_VIEW) ?: return 0
-        DozeTracker.addListener { mainHandler.post { Guard.run(TAG, Unit) { apply() } } }
-        return clock.hookAllAfter("onAttachedToWindow") { chain, _ ->
-            (chain.thisObject as? View)?.let { view ->
-                mainHandler.post { Guard.run(TAG, Unit) { attach(view) } }
+        var hooks = 0
+        // The clock can already exist when the module loads, so constructors and onAttachedToWindow are both hooked
+        // (same two entry points LockscreenClockGlass uses).
+        hooks += clock.hookConstructorsAfter { chain ->
+            (chain.thisObject as? View)?.let { view -> mainHandler.post { Guard.run(TAG, Unit) { attach(view) } } }
+        }
+        hooks += clock.hookAllAfter("onAttachedToWindow") { chain, _ ->
+            (chain.thisObject as? View)?.let { view -> mainHandler.post { Guard.run(TAG, Unit) { attach(view) } } }
+        }
+        DozeTracker.addListener {
+            mainHandler.post {
+                Guard.run(TAG, Unit) {
+                    apply()
+                    if (foreground == null) loadForeground()
+                }
             }
         }
+        HookEnv.log("$TAG: $hooks clock hooks")
+        return hooks
     }
 
     fun refresh() {
@@ -71,26 +89,51 @@ object LockscreenDepth {
                     hideAll()
                     return@run
                 }
+                // Module settings changed: drop the cached picture so a new wallpaper is picked up too.
+                foreground = null
+                loading = false
+                noImageLogged = false
                 loadForeground()
                 apply()
             }
         }
     }
 
-    private fun onLockscreen(): Boolean {
-        // StatusBarState: 1 = keyguard, 2 = shade locked (shade pulled down on the lockscreen).
-        return DozeTracker.statusBarState == 1 || DozeTracker.statusBarState == 2 || DozeTracker.onLockscreen
+    /** True while the keyguard clock is the visible screen (lockscreen, not the pulled shade and not dozing). */
+    private fun onLockscreen(clock: View): Boolean {
+        if (DozeTracker.isDozing) return false
+        if (DozeTracker.stateKnown) {
+            // StatusBarState: 1 = keyguard. 0 = unlocked/shade, 2 = shade pulled over the lockscreen.
+            if (DozeTracker.statusBarState != 1) return false
+        }
+        return clock.isAttachedToWindow && clock.isShown && clock.windowVisibility == View.VISIBLE
     }
 
     private fun attach(clock: View) {
         if (!GlassConfig.lockscreenClockActive) return
+        if (clock.javaClass.name != CLOCK_VIEW) return
+        if (!watched.containsKey(clock)) {
+            watched[clock] = true
+            clock.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    mainHandler.post { Guard.run(TAG, Unit) { attach(v) } }
+                }
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    overlays.remove(v)?.let { overlay -> (overlay.parent as? ViewGroup)?.removeView(overlay) }
+                }
+            })
+        }
         val root = clock.rootView as? ViewGroup ?: return
-        val overlay = overlays[clock] ?: run {
+        var overlay = overlays[clock]
+        if (overlay == null || overlay.parent == null) {
             val created = DepthOverlay(clock.context)
             overlays[clock] = created
-            root.addView(created, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            created.setImage(foreground)
-            created
+            root.addView(
+                created,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+            overlay = created
         }
         overlay.setImage(foreground)
         loadForeground()
@@ -104,10 +147,11 @@ object LockscreenDepth {
     }
 
     private fun apply() {
-        if (!GlassConfig.lockscreenClockActive || !onLockscreen() || DozeTracker.isDozing) {
+        if (!GlassConfig.lockscreenClockActive) {
             hideAll()
             return
         }
+        if (foreground == null && !loading) loadForeground()
         val image = foreground
         for ((clock, overlay) in overlays.toList()) {
             if (!clock.isAttachedToWindow) {
@@ -115,14 +159,23 @@ object LockscreenDepth {
                 overlays.remove(clock)
                 continue
             }
+            val show = image != null && onLockscreen(clock)
+            if (!show) {
+                overlay.visibility = View.GONE
+                continue
+            }
             overlay.setImage(image)
-            overlay.visibility = if (image != null) View.VISIBLE else View.GONE
-            if (image != null) overlay.bringToFront()
+            overlay.visibility = View.VISIBLE
+            if (overlay.parent is ViewGroup) overlay.bringToFront()
         }
     }
 
-    private fun loadForeground() {
-        if (loading || foreground != null) return
+    private fun loadForeground(force: Boolean = false) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (loading) return
+        if (!force && foreground != null) return
+        if (now - lastAttempt < RETRY_MS) return
+        lastAttempt = now
         loading = true
         worker.execute {
             val context = HostApplication.get()
@@ -131,11 +184,15 @@ object LockscreenDepth {
                 loading = false
                 if (image != null) {
                     foreground = image
+                    noImageLogged = false
                     if (!logged) {
                         logged = true
                         HookEnv.log("$TAG: depth foreground loaded ${image.width}x${image.height}")
                     }
                     apply()
+                } else if (!noImageLogged) {
+                    noImageLogged = true
+                    HookEnv.log("$TAG: depth foreground not found yet; will retry")
                 }
             }
         }

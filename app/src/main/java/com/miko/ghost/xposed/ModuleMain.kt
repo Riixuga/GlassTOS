@@ -50,7 +50,10 @@ class ModuleMain : XposedModule() {
             }
 
             in CustomPictorialModule.PACKAGES -> {
-                if (processName != null && processName != param.packageName) return
+                // Custom Pictorial runs its provider and live wallpaper service in separate processes
+                // (pkg:provider / pkg:service). The provider hook has to be installed in all of them.
+                val process = processName
+                if (process != null && process != param.packageName && !process.startsWith("${param.packageName}:")) return
                 if (!CustomPictorialModule.claim()) return
                 HookEnv.init(this, param.classLoader)
                 CustomPictorialModule.start(param.applicationInfo)

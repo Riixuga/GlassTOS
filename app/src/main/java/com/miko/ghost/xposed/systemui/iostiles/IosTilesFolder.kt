@@ -864,10 +864,15 @@ internal class IosFolderDialog(
             usedHeight = (colY.maxOrNull() ?: padTop) - gap
         }
         val totalVirtual = usedHeight + 2f * padTop
-        val fit = minOf(w / virtualWidth, h / totalVirtual.coerceAtLeast(1f))
+        // Keep the cards below the status bar with a small gap, like the Focus dialog.
+        val statusId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val statusBar = if (statusId > 0) resources.getDimension(statusId) else 32f * resources.displayMetrics.density
+        val topInset = statusBar + 14f * resources.displayMetrics.density
+        val available = (h - topInset).coerceAtLeast(1f)
+        val fit = minOf(w / virtualWidth, available / totalVirtual.coerceAtLeast(1f))
         scale = fit
         val offsetX = (w - virtualWidth * fit) / 2f
-        val offsetY = (h - totalVirtual * fit) / 2f
+        val offsetY = topInset + ((available - totalVirtual * fit) / 2f).coerceAtLeast(0f)
         for (card in virtualCards) {
             cards.add(
                 Card(

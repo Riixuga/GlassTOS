@@ -26,6 +26,11 @@ object DozeTracker {
     var statusBarState = 0
         private set
 
+    /** True once setState has run, so a stale 0 (hook installed after the first setState) is told apart. */
+    @Volatile
+    var stateKnown = false
+        private set
+
     val onLockscreen: Boolean
         get() = statusBarState == STATE_KEYGUARD
 
@@ -45,6 +50,7 @@ object DozeTracker {
         hooks += HookEnv.findClass(STATE_CONTROLLER).hookAllAfter("setState") { chain, _ ->
             val state = chain.thisObject.call("getState") as? Int ?: return@hookAllAfter
             statusBarState = state
+            stateKnown = true
         }
         return hooks
     }

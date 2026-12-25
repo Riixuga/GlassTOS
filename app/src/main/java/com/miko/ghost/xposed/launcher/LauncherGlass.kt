@@ -495,8 +495,14 @@ object LauncherGlass {
         hooks += onDraw.sumOf { method ->
             hook(method) { chain ->
                 val view = chain.thisObject as? View
-                if (view != null && LauncherShapes.active && GlassConfig.launcherFolder && !LauncherShapes.stock) {
-                    null
+                val canvas = chain.args.firstOrNull() as? Canvas
+                if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherFolder &&
+                    !LauncherShapes.stock && !isCategoryFolder(view)
+                ) {
+                    // Return the canvas itself: Folder.dispatchDraw passes this result to super.dispatchDraw, so
+                    // returning null makes the children (the icons) fail to draw. Skipping the call only drops the
+                    // stock rounded background.
+                    canvas
                 } else {
                     chain.proceed()
                 }
@@ -505,8 +511,8 @@ object LauncherGlass {
         return hooks
     }
 
-    private val folderCanvasMatrix = android.graphics.Matrix()
-    private val folderLocation = IntArray(2)
+    private fun isCategoryFolder(folder: View): Boolean =
+        folder.javaClass.name.endsWith("TrNewAZCategoryFolder")
 
     private fun folderContentBounds(folder: View, out: RectF): Boolean {
         // The stock background is a GradientDrawable (not a View), so the panel is built from the content views.
@@ -536,6 +542,9 @@ object LauncherGlass {
 
     private fun drawFolderPanel(folder: View, canvas: Canvas) {
         if (!LauncherShapes.active || !GlassConfig.launcherFolder) return
+        // Only the home-screen folder (TrFolder / Folder) gets the glass panel. The App Library category folder
+        // (TrNewAZCategoryFolder) keeps its stock panel and all of its icons.
+        if (isCategoryFolder(folder)) return
         disableStockBlur(folder)
         val rect = folderPanelRect
         if (!folderContentBounds(folder, rect)) return
@@ -544,24 +553,15 @@ object LauncherGlass {
         val density = folder.resources.displayMetrics.density
         val pad = FOLDER_PANEL_PAD_DP * density
         rect.inset(-pad, -pad)
-        // ComposeLiquidGlass.drawView works in screen coordinates and ignores the canvas transform, so the canvas
-        // matrix (folder open/close scale and translation) and the folder position are applied to the rect here.
-        folderCanvasMatrix.reset()
-        canvas.getMatrix(folderCanvasMatrix)
-        folderCanvasMatrix.mapRect(rect)
-        folder.getLocationOnScreen(folderLocation)
-        rect.offset(-folderLocation[0].toFloat(), -folderLocation[1].toFloat())
+        // drawView takes view-local coordinates: it adds the folder's screen position itself, and the canvas of a
+        // view's dispatchDraw already carries the folder's open/close scale and translation. So the rect from
+        // folderContentBounds is used as-is; the glass then sits exactly behind the icons.
         if (rect.width() < 8f || rect.height() < 8f) return
-        val root = folder.rootView
-        if (root.width > 0 && root.height > 0) {
-            if (rect.right <= 0f || rect.bottom <= 0f || rect.left >= root.width || rect.top >= root.height) return
-            rect.intersect(0f, 0f, root.width.toFloat(), root.height.toFloat())
+        if (folder.width > 0 && folder.height > 0) {
+            if (rect.right <= 0f || rect.bottom <= 0f || rect.left >= folder.width || rect.top >= folder.height) return
+            rect.intersect(0f, 0f, folder.width.toFloat(), folder.height.toFloat())
         }
-        val values = floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
-        folderCanvasMatrix.getValues(values)
-        val scale = kotlin.math.sqrt(kotlin.math.abs(values[0] * values[4] - values[1] * values[3]))
-            .let { if (it > 0.05f) it else 1f }
-        val radius = minOf(FOLDER_PANEL_RADIUS_DP * density * scale, rect.width() / 2f, rect.height() / 2f)
+        val radius = minOf(FOLDER_PANEL_RADIUS_DP * density, rect.width() / 2f, rect.height() / 2f)
         val surface = GlassConfig.surface(LauncherShapes.FOLDER_SURFACE)
         val tint = Color.argb(
             (GlassConfig.folderTint * LauncherShapes.TINT_SCALE * OPAQUE).roundToInt().coerceIn(0, OPAQUE),
