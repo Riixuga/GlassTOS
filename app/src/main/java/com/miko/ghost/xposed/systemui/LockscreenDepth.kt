@@ -31,18 +31,21 @@ import kotlin.math.max
  * foreground (depth) layer is missing. This loads the foreground picture Custom Pictorial saves for the depth
  * wallpaper and draws it in a transparent overlay above the clock, so the subject stands in front of the clock again.
  *
- * The picture is looked up from the Custom Pictorial provider (current_wallpaper -> wallpaperConfig JSON) and from
- * the usual file locations. The Custom Pictorial module also copies it to the app's external files folder where
- * SystemUI can read it.
+ * The picture is fetched from Custom Pictorial's provider with the extra method `ghost_depth_fg` (implemented by
+ * CustomPictorialModule), with file paths as fallback (the app dex keeps `temp_image_fg.png` in its
+ * device-protected files folder), and from the provider's normal wallpaper info (`wallpaperFg`).
  */
 object LockscreenDepth {
 
     private const val TAG = "LockscreenDepth"
     private const val CLOCK_VIEW = "com.transsion.keyguard.clock.ui.KeyguardClockView"
     private const val PKG = "com.transsion.livewallpaper.custompictorial"
-    private const val URI_PRIMARY = "content://com.transsion.livewallpaper.custom.provider.WallpaperProvider/current_wallpaper"
-    private const val URI_SECONDARY = "content://com.transsion.livewallpaper.custompictorial.provider.WallpaperProvider/current_wallpaper"
+    private const val METHOD_DEPTH = "ghost_depth_fg"
     private const val OUT_NAME = "ghost_depth_fg.png"
+    private val AUTHORITIES = listOf(
+        "com.transsion.livewallpaper.custompictorial.provider",
+        "com.transsion.livewallpaper.custom.provider"
+    )
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "GhostDepth").apply { isDaemon = true } }
@@ -53,6 +56,7 @@ object LockscreenDepth {
 
     fun install(): Int {
         val clock = HookEnv.findClass(CLOCK_VIEW) ?: return 0
+        DozeTracker.addListener { mainHandler.post { Guard.run(TAG, Unit) { apply() } } }
         return clock.hookAllAfter("onAttachedToWindow") { chain, _ ->
             (chain.thisObject as? View)?.let { view ->
                 mainHandler.post { Guard.run(TAG, Unit) { attach(view) } }
@@ -73,13 +77,21 @@ object LockscreenDepth {
         }
     }
 
+    private fun onLockscreen(): Boolean {
+        // StatusBarState: 1 = keyguard, 2 = shade locked (shade pulled down on the lockscreen).
+        return DozeTracker.statusBarState == 1 || DozeTracker.statusBarState == 2 || DozeTracker.onLockscreen
+    }
+
     private fun attach(clock: View) {
         if (!GlassConfig.lockscreenClockActive) return
         val root = clock.rootView as? ViewGroup ?: return
-        if (overlays.containsKey(clock)) return
-        val overlay = DepthOverlay(clock.context)
-        overlays[clock] = overlay
-        root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val overlay = overlays[clock] ?: run {
+            val created = DepthOverlay(clock.context)
+            overlays[clock] = created
+            root.addView(created, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            created.setImage(foreground)
+            created
+        }
         overlay.setImage(foreground)
         loadForeground()
         apply()
@@ -92,7 +104,7 @@ object LockscreenDepth {
     }
 
     private fun apply() {
-        if (!GlassConfig.lockscreenClockActive) {
+        if (!GlassConfig.lockscreenClockActive || !onLockscreen() || DozeTracker.isDozing) {
             hideAll()
             return
         }
@@ -104,8 +116,8 @@ object LockscreenDepth {
                 continue
             }
             overlay.setImage(image)
-            overlay.visibility = if (image != null && !DozeTracker.isDozing && clock.isShown) View.VISIBLE else View.GONE
-            overlay.bringToFront()
+            overlay.visibility = if (image != null) View.VISIBLE else View.GONE
+            if (image != null) overlay.bringToFront()
         }
     }
 
@@ -114,7 +126,7 @@ object LockscreenDepth {
         loading = true
         worker.execute {
             val context = HostApplication.get()
-            val image = if (context != null) Guard.run("$TAG.load", null) { load(context) } else null
+            val image = if (context != null) Guard.run("$TAG.load", null as Bitmap?) { load(context) } else null
             mainHandler.post {
                 loading = false
                 if (image != null) {
@@ -130,48 +142,52 @@ object LockscreenDepth {
     }
 
     private fun load(context: Context): Bitmap? {
+        val resolver = context.contentResolver
+        // 1. Ask Custom Pictorial's provider for the foreground PNG bytes (works across app sandboxes).
+        for (authority in AUTHORITIES) {
+            val uri = Uri.parse("content://$authority")
+            val data = try {
+                resolver.call(uri, METHOD_DEPTH, null, null)?.getByteArray("data")
+            } catch (_: Throwable) {
+                null
+            }
+            if (data != null && data.isNotEmpty()) {
+                val image = BitmapFactory.decodeByteArray(data, 0, data.size)
+                if (image != null) return image
+            }
+        }
+        // 2. Files the module mirrored, then the app's own device-protected files folder.
         val user = try {
             ActivityManager::class.java.callStatic("getCurrentUser") as? Int ?: 0
         } catch (_: Throwable) {
             0
         }
         val paths = ArrayList<String>()
+        paths.add("/data/user_de/$user/$PKG/files/$OUT_NAME")
         paths.add("/data/user/$user/$PKG/files/$OUT_NAME")
-        paths.add("/data/data/$PKG/files/$OUT_NAME")
         paths.add("/storage/emulated/$user/Android/data/$PKG/files/$OUT_NAME")
         paths.add("/sdcard/Android/data/$PKG/files/$OUT_NAME")
+        paths.add("/data/user_de/$user/$PKG/files/temp_image_fg.png")
         paths.add("/data/user/$user/$PKG/files/temp_image_fg.png")
+        paths.add("/data/data/$PKG/files/temp_image_fg.png")
         paths.add("/data/user/$user/$PKG/cache/temp_image_fg.png")
         paths.add("/data/user/$user/$PKG/files/fake_expand_temp_image_fg.png")
         for (path in paths) {
             val image = decodeFile(path)
             if (image != null) return image
         }
-        // Ask the Custom Pictorial provider for the current wallpaper config and look for the foreground picture.
-        for (uri in listOf(Uri.parse(URI_PRIMARY), Uri.parse(URI_SECONDARY))) {
+        // 3. The provider's normal wallpaper info: wallpaperFg / wallpaperConfig carries the foreground path.
+        for (authority in AUTHORITIES) {
+            val uri = Uri.parse("content://$authority")
             val found = Guard.run("$TAG.provider", null as Bitmap?) {
-                val resolver = context.contentResolver
                 val values = ArrayList<String>()
-                for (method in listOf("current_wallpaper", "get_current_wallpaper")) {
+                for (method in listOf("getKeyguardWallpaper", "getCurrentWallpaperInfo", "getStaticWallpaperInfo")) {
                     val bundle = try {
                         resolver.call(uri, method, null, null)
                     } catch (_: Throwable) {
                         null
                     }
                     if (bundle != null) collectStrings(bundle, values)
-                    if (values.isNotEmpty()) break
-                }
-                if (values.isEmpty()) {
-                    try {
-                        resolver.query(uri, null, null, null, null)?.use { cursor ->
-                            while (cursor.moveToNext()) {
-                                for (column in 0 until cursor.columnCount) {
-                                    cursor.getString(column)?.let { values.add(it) }
-                                }
-                            }
-                        }
-                    } catch (_: Throwable) {
-                    }
                 }
                 var image: Bitmap? = null
                 for (value in values) {
@@ -203,6 +219,7 @@ object LockscreenDepth {
     }
 
     private fun safeGet(bundle: Bundle, key: String): Any? = try {
+        @Suppress("DEPRECATION")
         bundle.get(key)
     } catch (_: Throwable) {
         null
@@ -217,7 +234,6 @@ object LockscreenDepth {
                 path.contains("foreground", ignoreCase = true)
             ) result.add(path)
         }
-        // Whole value is a path.
         if (text.endsWith(".png") && !text.contains(' ')) result.add(text.removePrefix("file://"))
         return result
     }

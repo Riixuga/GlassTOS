@@ -203,15 +203,27 @@ internal class IosFocusDialog(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        scale = w / 1080f
+        // Lay out on a 1080 wide virtual canvas, then fit BOTH axes (like the folder dialog). Scaling only by width
+        // made the cards far taller than a landscape screen, so only one oversized card was visible.
+        val virtualWidth = 1080f
+        val virtualMargin = 120f
+        val virtualCard = 200f
+        val virtualGap = 36f
+        val virtualHeight = cards.size * virtualCard + (cards.size - 1) * virtualGap
+        val fit = minOf(w / virtualWidth, h / virtualHeight)
+        scale = fit
         captureBounds.set(0, 0, w, h)
-        val margin = 120f * scale
-        val cardHeight = 200f * scale
-        val gap = 36f * scale
+        val contentWidth = virtualWidth * fit
+        val offsetX = (w - contentWidth) / 2f
+        val margin = virtualMargin * fit
+        val cardHeight = virtualCard * fit
+        val gap = virtualGap * fit
         val total = cards.size * cardHeight + (cards.size - 1) * gap
         var top = (h - total) / 2f
         for (card in cards) {
-            card.rect.set(margin, top, w - margin, top + cardHeight)
+            val left = offsetX + margin
+            val right = offsetX + (virtualWidth - virtualMargin) * fit
+            card.rect.set(left, top, right, top + cardHeight)
             top += cardHeight + gap
         }
     }

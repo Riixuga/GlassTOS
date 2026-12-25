@@ -50,6 +50,7 @@ object LauncherGlass {
     private const val DOCK_HELPER = "com.android.launcher3.TrHotseatBackgroundHelper"
     private const val HOTSEAT = "com.android.launcher3.TrHotseat"
     private const val FOLDER = "com.android.launcher3.folder.Folder"
+    private const val FOLDER_XOS = "com.transsion.launcher3.allapps.newarch.folder.TrNewAZCategoryFolder"
     private const val FOLDER_ICON = "com.android.launcher3.folder.FolderIcon"
     private const val FOLDER_ICON_XOS = "com.android.launcher3.folder.TrFolderIcon"
     private const val PREVIEW_BACKGROUND = "com.android.launcher3.folder.PreviewBackground"
@@ -475,8 +476,9 @@ object LauncherGlass {
     private val folderPanelRect = RectF()
     private var folderPanelLogged = false
 
-    private fun installFolderBody(): Int =
-        hook(HookEnv.findClass(FOLDER)?.declaredIn("dispatchDraw", 1)) { chain ->
+    private fun installFolderBody(): Int {
+        var hooks = 0
+        hooks += hook(HookEnv.findClass(FOLDER)?.declaredIn("dispatchDraw", 1)) { chain ->
             val view = chain.thisObject as? View
             val canvas = chain.args.firstOrNull() as? Canvas
             if (view != null && canvas != null && LauncherShapes.active && GlassConfig.launcherFolder) {
@@ -484,28 +486,64 @@ object LauncherGlass {
             }
             chain.proceed()
         }
+        // Folder.onDispatchDraw paints the stock rounded panel (Folder.mBackground, a GradientDrawable) over the
+        // folder before the icons. The glass panel is drawn in dispatchDraw, so while the folder page is active the
+        // stock panel is skipped: it would both cover the glass and leave the system background behind the icons.
+        val onDraw = listOfNotNull(HookEnv.findClass(FOLDER), HookEnv.findClass(FOLDER_XOS))
+            .mapNotNull { it.declaredIn("onDispatchDraw", 1) }
+            .distinct()
+        hooks += onDraw.sumOf { method ->
+            hook(method) { chain ->
+                val view = chain.thisObject as? View
+                if (view != null && LauncherShapes.active && GlassConfig.launcherFolder && !LauncherShapes.stock) {
+                    null
+                } else {
+                    chain.proceed()
+                }
+            }
+        }
+        return hooks
+    }
 
     private val folderCanvasMatrix = android.graphics.Matrix()
     private val folderLocation = IntArray(2)
 
+    private fun folderContentBounds(folder: View, out: RectF): Boolean {
+        // The stock background is a GradientDrawable (not a View), so the panel is built from the content views.
+        // Regular folders expose mContent (the icon grid). Category folders (TrNewAZCategoryFolder) have no
+        // mContent; the page view spans the whole opened folder (card plus the icons below it).
+        var first = true
+        fun include(view: View?) {
+            if (view == null || view.width <= 0 || view.height <= 0 || view.visibility != View.VISIBLE) return
+            val part = folderPanelPart
+            part.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
+            view.matrix.mapRect(part)
+            part.offset(view.left.toFloat(), view.top.toFloat())
+            if (first) {
+                out.set(part)
+                first = false
+            } else {
+                out.union(part)
+            }
+        }
+        include(folder.field("mContent") as? View)
+        include(folder.field("categoryPagedView") as? View)
+        if (first) include(folder.field("contentRoot") as? View)
+        return !first
+    }
+
+    private val folderPanelPart = RectF()
+
     private fun drawFolderPanel(folder: View, canvas: Canvas) {
-        val content = folder.field("mContent") as? View ?: return
-        if (content.width <= 0 || content.height <= 0 || content.visibility != View.VISIBLE) return
-        val alpha = (content.alpha * folder.alpha).coerceIn(0f, 1f)
+        if (!LauncherShapes.active || !GlassConfig.launcherFolder) return
+        disableStockBlur(folder)
+        val rect = folderPanelRect
+        if (!folderContentBounds(folder, rect)) return
+        val alpha = folder.alpha.coerceIn(0f, 1f)
         if (alpha <= 0.01f) return
         val density = folder.resources.displayMetrics.density
         val pad = FOLDER_PANEL_PAD_DP * density
-        // Use the folder's own background panel when the build has one: it already has the right size and follows
-        // the stock open/close animation. The content grid is only the fallback.
-        val background = folder.field("mBackground") as? View
-        val source = background?.takeIf { it.width > 0 && it.height > 0 && it.visibility == View.VISIBLE } ?: content
-        val fromBackground = source === background
-        val rect = folderPanelRect
-        rect.set(0f, 0f, source.width.toFloat(), source.height.toFloat())
-        // The view's own transform, then its place in the folder.
-        source.matrix.mapRect(rect)
-        rect.offset(source.left.toFloat(), source.top.toFloat())
-        if (!fromBackground) rect.inset(-pad, -pad)
+        rect.inset(-pad, -pad)
         // ComposeLiquidGlass.drawView works in screen coordinates and ignores the canvas transform, so the canvas
         // matrix (folder open/close scale and translation) and the folder position are applied to the rect here.
         folderCanvasMatrix.reset()
@@ -548,7 +586,7 @@ object LauncherGlass {
         )
         if (!folderPanelLogged) {
             folderPanelLogged = true
-            HookEnv.log("LauncherGlass: folder panel on ${folder.javaClass.name} ${rect.width().roundToInt()}x${rect.height().roundToInt()} source=${if (fromBackground) "background" else "content"} drawn=$drawn")
+            HookEnv.log("LauncherGlass: folder panel on ${folder.javaClass.name} ${rect.width().roundToInt()}x${rect.height().roundToInt()} drawn=$drawn")
         }
     }
 
