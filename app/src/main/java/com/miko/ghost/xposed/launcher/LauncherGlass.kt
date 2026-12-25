@@ -514,22 +514,35 @@ object LauncherGlass {
     private fun isCategoryFolder(folder: View): Boolean =
         folder.javaClass.name.endsWith("TrNewAZCategoryFolder")
 
+    // Bounds of `child` in `folder`'s own coordinates, walking every view between them. XOS opens folders in
+    // TrFolder, where mContent (CellLayout) sits inside a ScrollView and a FrameLayout, so its own left/top is
+    // relative to the wrong parent and put the glass panel too high. Scroll offsets and the open/close transform
+    // of each level are followed too.
+    private fun boundsInFolder(folder: View, child: View, out: RectF): Boolean {
+        if (child.width <= 0 || child.height <= 0 || child.visibility != View.VISIBLE) return false
+        out.set(0f, 0f, child.width.toFloat(), child.height.toFloat())
+        var current: View = child
+        while (current !== folder) {
+            val parent = current.parent as? View ?: return false
+            current.matrix.mapRect(out)
+            out.offset(current.left - parent.scrollX.toFloat(), current.top - parent.scrollY.toFloat())
+            current = parent
+        }
+        return true
+    }
+
     private fun folderContentBounds(folder: View, out: RectF): Boolean {
         // The stock background is a GradientDrawable (not a View), so the panel is built from the content views.
-        // Regular folders expose mContent (the icon grid). Category folders (TrNewAZCategoryFolder) have no
-        // mContent; the page view spans the whole opened folder (card plus the icons below it).
+        // Regular folders expose mContent (the icon grid; on TrFolder the CellLayout grid). Category folders
+        // (TrNewAZCategoryFolder) have no mContent; the page view spans the whole opened folder.
         var first = true
         fun include(view: View?) {
-            if (view == null || view.width <= 0 || view.height <= 0 || view.visibility != View.VISIBLE) return
-            val part = folderPanelPart
-            part.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
-            view.matrix.mapRect(part)
-            part.offset(view.left.toFloat(), view.top.toFloat())
+            if (view == null || !boundsInFolder(folder, view, folderPanelPart)) return
             if (first) {
-                out.set(part)
+                out.set(folderPanelPart)
                 first = false
             } else {
-                out.union(part)
+                out.union(folderPanelPart)
             }
         }
         include(folder.field("mContent") as? View)

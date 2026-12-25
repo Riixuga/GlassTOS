@@ -2,6 +2,8 @@ package com.miko.ghost.xposed.systemui
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -43,8 +45,13 @@ object LockscreenDepth {
     private const val PKG = "com.transsion.livewallpaper.custompictorial"
     private const val METHOD_DEPTH = "ghost_depth_fg"
     private const val OUT_NAME = "ghost_depth_fg.png"
-    private const val RETRY_MS = 1800L
+    private const val RETRY_MS = 2000L
+    private const val DEFAULT_MAX_ZOOM = 1.1f
+    // Real provider authorities read from Custom Pictorial's dex (CustomWallpaperProvider UriMatcher) and the launcher.
+    // The short guesses are kept last in case another build registers them.
     private val AUTHORITIES = listOf(
+        "com.transsion.livewallpaper.custompictorial.provider.WallpaperProvider",
+        "com.transsion.livewallpaper.custom.provider.WallpaperProvider",
         "com.transsion.livewallpaper.custompictorial.provider",
         "com.transsion.livewallpaper.custom.provider"
     )
@@ -53,11 +60,47 @@ object LockscreenDepth {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "GhostDepth").apply { isDaemon = true } }
     private val overlays = WeakHashMap<View, DepthOverlay>()
     private val watched = WeakHashMap<View, Boolean>()
+    private val clocks = WeakHashMap<View, Boolean>()
     private var foreground: Bitmap? = null
     private var loading = false
+    private var reload = false
+    private var generation = 0
     private var lastAttempt = 0L
+    private var retryScheduled = false
     private var logged = false
+    private var shownLogged = false
     private var noImageLogged = false
+
+    private val retry = Runnable {
+        retryScheduled = false
+        Guard.run(TAG, Unit) {
+            if (GlassConfig.lockscreenClockActive && foreground == null && clocks.keys.any { it.isAttachedToWindow }) {
+                loadForeground(force = true)
+                apply()
+            }
+        }
+    }
+
+    /** Keeps trying while the depth foreground is missing, e.g. the wallpaper app writes it a moment later. */
+    private fun ensureRetry() {
+        if (foreground != null || loading || retryScheduled) return
+        if (!GlassConfig.lockscreenClockActive) return
+        if (clocks.keys.none { it.isAttachedToWindow }) return
+        retryScheduled = true
+        mainHandler.removeCallbacks(retry)
+        mainHandler.postDelayed(retry, RETRY_MS)
+    }
+
+    /** Every provider authority of Custom Pictorial, plus the known ones. */
+    private fun authorities(context: Context): List<String> {
+        val out = LinkedHashSet(AUTHORITIES)
+        try {
+            val info = context.packageManager.getPackageInfo(PKG, PackageManager.GET_PROVIDERS)
+            info.providers?.forEach { provider -> provider.authority?.let { out.add(it) } }
+        } catch (_: Throwable) {
+        }
+        return out.toList()
+    }
 
     fun install(): Int {
         val clock = HookEnv.findClass(CLOCK_VIEW) ?: return 0
@@ -74,7 +117,10 @@ object LockscreenDepth {
             mainHandler.post {
                 Guard.run(TAG, Unit) {
                     apply()
-                    if (foreground == null) loadForeground()
+                    if (foreground == null) {
+                        loadForeground()
+                        ensureRetry()
+                    }
                 }
             }
         }
@@ -90,9 +136,15 @@ object LockscreenDepth {
                     return@run
                 }
                 // Module settings changed: drop the cached picture so a new wallpaper is picked up too.
+                generation++
                 foreground = null
                 loading = false
+                reload = false
                 noImageLogged = false
+                lastAttempt = 0L
+                mainHandler.removeCallbacks(retry)
+                retryScheduled = false
+                clocks.keys.toList().forEach { clock -> attach(clock) }
                 loadForeground()
                 apply()
             }
@@ -110,8 +162,9 @@ object LockscreenDepth {
     }
 
     private fun attach(clock: View) {
-        if (!GlassConfig.lockscreenClockActive) return
         if (clock.javaClass.name != CLOCK_VIEW) return
+        // Remember every clock instance even while the glass clock is off, so refresh() can attach it later.
+        clocks[clock] = true
         if (!watched.containsKey(clock)) {
             watched[clock] = true
             clock.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -123,6 +176,10 @@ object LockscreenDepth {
                     overlays.remove(v)?.let { overlay -> (overlay.parent as? ViewGroup)?.removeView(overlay) }
                 }
             })
+        }
+        if (!GlassConfig.lockscreenClockActive) {
+            overlays[clock]?.visibility = View.GONE
+            return
         }
         val root = clock.rootView as? ViewGroup ?: return
         var overlay = overlays[clock]
@@ -141,6 +198,8 @@ object LockscreenDepth {
     }
 
     private fun hideAll() {
+        mainHandler.removeCallbacks(retry)
+        retryScheduled = false
         for (overlay in overlays.values.toList()) {
             overlay.visibility = View.GONE
         }
@@ -167,32 +226,56 @@ object LockscreenDepth {
             overlay.setImage(image)
             overlay.visibility = View.VISIBLE
             if (overlay.parent is ViewGroup) overlay.bringToFront()
+            if (!shownLogged) {
+                shownLogged = true
+                HookEnv.log("$TAG: depth foreground shown over the clock (${image.width}x${image.height})")
+            }
         }
     }
 
     private fun loadForeground(force: Boolean = false) {
         val now = android.os.SystemClock.uptimeMillis()
-        if (loading) return
+        if (loading) {
+            // A newer wallpaper (or a settings change) came in while a load is running: load again after it.
+            if (force && foreground == null) reload = true
+            return
+        }
         if (!force && foreground != null) return
-        if (now - lastAttempt < RETRY_MS) return
+        if (!force && now - lastAttempt < RETRY_MS) {
+            ensureRetry()
+            return
+        }
         lastAttempt = now
         loading = true
+        val request = generation
         worker.execute {
             val context = HostApplication.get()
             val image = if (context != null) Guard.run("$TAG.load", null as Bitmap?) { load(context) } else null
             mainHandler.post {
+                if (request != generation) return@post
                 loading = false
                 if (image != null) {
                     foreground = image
                     noImageLogged = false
+                    mainHandler.removeCallbacks(retry)
+                    retryScheduled = false
                     if (!logged) {
                         logged = true
                         HookEnv.log("$TAG: depth foreground loaded ${image.width}x${image.height}")
                     }
                     apply()
-                } else if (!noImageLogged) {
-                    noImageLogged = true
-                    HookEnv.log("$TAG: depth foreground not found yet; will retry")
+                } else {
+                    if (!noImageLogged) {
+                        noImageLogged = true
+                        HookEnv.log("$TAG: depth foreground not found yet; will retry")
+                    }
+                    // The wallpaper app may write the cutout right after the lock screen appears, so keep trying
+                    // while a clock is attached instead of waiting for the next settings change.
+                    ensureRetry()
+                }
+                if (reload) {
+                    reload = false
+                    loadForeground(force = true)
                 }
             }
         }
@@ -200,8 +283,9 @@ object LockscreenDepth {
 
     private fun load(context: Context): Bitmap? {
         val resolver = context.contentResolver
+        val candidates = authorities(context)
         // 1. Ask Custom Pictorial's provider for the foreground PNG bytes (works across app sandboxes).
-        for (authority in AUTHORITIES) {
+        for (authority in candidates) {
             val uri = Uri.parse("content://$authority")
             val data = try {
                 resolver.call(uri, METHOD_DEPTH, null, null)?.getByteArray("data")
@@ -234,7 +318,7 @@ object LockscreenDepth {
             if (image != null) return image
         }
         // 3. The provider's normal wallpaper info: wallpaperFg / wallpaperConfig carries the foreground path.
-        for (authority in AUTHORITIES) {
+        for (authority in candidates) {
             val uri = Uri.parse("content://$authority")
             val found = Guard.run("$TAG.provider", null as Bitmap?) {
                 val values = ArrayList<String>()
@@ -314,6 +398,14 @@ object LockscreenDepth {
         private val matrix = Matrix()
         private var image: Bitmap? = null
 
+        // Same center zoom the lock wallpaper uses (LockscreenClockGlass.mapWallpaper), so the cutout stays aligned
+        // with the wallpaper background behind it.
+        private val maxZoom by lazy {
+            val system = Resources.getSystem()
+            val id = system.getIdentifier(MAX_SCALE_RES, "dimen", "android")
+            if (id == 0) DEFAULT_MAX_ZOOM else runCatching { system.getFloat(id) }.getOrNull()?.takeIf { it > 0f } ?: DEFAULT_MAX_ZOOM
+        }
+
         init {
             isClickable = false
             isFocusable = false
@@ -329,14 +421,15 @@ object LockscreenDepth {
         override fun onDraw(canvas: Canvas) {
             val bitmap = image ?: return
             if (width <= 0 || height <= 0 || bitmap.width <= 0 || bitmap.height <= 0) return
-            val scale = max(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
-            val dx = (width - bitmap.width * scale) / 2f
-            val dy = (height - bitmap.height * scale) / 2f
+            val cover = max(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
+            val scale = cover * maxZoom
             matrix.setScale(scale, scale)
-            matrix.postTranslate(dx, dy)
+            matrix.postTranslate(width / 2f - bitmap.width * scale / 2f, height / 2f - bitmap.height * scale / 2f)
             canvas.drawBitmap(bitmap, matrix, paint)
         }
 
         override fun onTouchEvent(event: android.view.MotionEvent?): Boolean = false
     }
 }
+
+private const val MAX_SCALE_RES = "config_wallpaperMaxScale"

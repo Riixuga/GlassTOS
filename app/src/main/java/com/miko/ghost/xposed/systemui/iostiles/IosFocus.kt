@@ -211,16 +211,16 @@ internal class IosFocusDialog(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         // Lay out on a 1080 wide virtual canvas, then fit BOTH axes (like the folder dialog). The cards are kept
-        // smaller and start a little below the status bar, so the dialog no longer fills a landscape screen edge
-        // to edge or runs under the status bar.
+        // compact and start a little below the status bar, and the whole stack is capped to 68% of the free
+        // height, so the pills stay small on a landscape screen instead of filling it edge to edge.
         val virtualWidth = 1080f
-        val virtualMargin = 150f
-        val virtualCard = 156f
-        val virtualGap = 26f
+        val virtualMargin = 220f
+        val virtualCard = 128f
+        val virtualGap = 22f
         val virtualHeight = cards.size * virtualCard + (cards.size - 1) * virtualGap
         val topInset = statusBarInset()
         val available = (h - topInset).coerceAtLeast(1f)
-        val fit = minOf(w / virtualWidth, available / virtualHeight)
+        val fit = minOf(w / virtualWidth, available / virtualHeight * 0.68f)
         scale = fit
         captureBounds.set(0, 0, w, h)
         val contentWidth = virtualWidth * fit
@@ -326,30 +326,30 @@ internal class IosFocusDialog(
         canvas.clipPath(clip)
         val alpha = (255f * inkAlpha).toInt()
         ink.color = Color.argb(alpha, 255, 255, 255)
-        drawIcon(canvas, card.mode.id, live.left + 100f * scale, live.centerY(), 30f * scale)
+        drawIcon(canvas, card.mode.id, live.left + 90f * scale, live.centerY(), 28f * scale)
 
         title.color = Color.argb(alpha, 255, 255, 255)
         sub.color = Color.argb((190f * inkAlpha).toInt(), 255, 255, 255)
-        title.textSize = 42f * scale
-        sub.textSize = 33f * scale
-        val room = (live.width() - 2f * 190f * scale).coerceAtLeast(1f)
+        title.textSize = 36f * scale
+        sub.textSize = 28f * scale
+        val room = (live.width() - 2f * 170f * scale).coerceAtLeast(1f)
         val name = TextUtils.ellipsize(card.mode.title, title, room, TextUtils.TruncateAt.END).toString()
         val line = TextUtils.ellipsize(card.mode.subtitle, sub, room, TextUtils.TruncateAt.END).toString()
-        canvas.drawText(name, live.centerX(), live.centerY() - 8f * scale, title)
-        canvas.drawText(line, live.centerX(), live.centerY() + 38f * scale, sub)
+        canvas.drawText(name, live.centerX(), live.centerY() - 7f * scale, title)
+        canvas.drawText(line, live.centerX(), live.centerY() + 32f * scale, sub)
 
-        val x = live.right - 100f * scale
+        val x = live.right - 90f * scale
         if (card.mode.id == IosFocus.DND) {
-            for (dot in -1..1) canvas.drawCircle(x + dot * 21f * scale, live.centerY(), 5.5f * scale, ink)
+            for (dot in -1..1) canvas.drawCircle(x + dot * 19f * scale, live.centerY(), 5f * scale, ink)
         } else if (card.mode.title == selected) {
             ink.style = Paint.Style.STROKE
-            ink.strokeWidth = 7f * scale
+            ink.strokeWidth = 6.5f * scale
             ink.strokeCap = Paint.Cap.ROUND
             ink.strokeJoin = Paint.Join.ROUND
             path.reset()
-            path.moveTo(x - 20f * scale, live.centerY())
-            path.lineTo(x - 5f * scale, live.centerY() + 16f * scale)
-            path.lineTo(x + 22f * scale, live.centerY() - 16f * scale)
+            path.moveTo(x - 18f * scale, live.centerY())
+            path.lineTo(x - 5f * scale, live.centerY() + 14f * scale)
+            path.lineTo(x + 20f * scale, live.centerY() - 14f * scale)
             canvas.drawPath(path, ink)
             ink.style = Paint.Style.FILL
         }

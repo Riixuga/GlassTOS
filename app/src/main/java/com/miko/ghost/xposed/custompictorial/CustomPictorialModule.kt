@@ -54,16 +54,20 @@ object CustomPictorialModule {
         val provider = HookEnv.findClass(PROVIDER)
         if (provider != null) {
             provider.declaredMethods
-                .filter { it.name == "call" && it.parameterTypes.size == 3 }
+                .filter { it.name == "call" && (it.parameterTypes.size == 3 || it.parameterTypes.size == 4) }
                 .forEach { method ->
                     method.isAccessible = true
+                    // call(String method, String arg, Bundle extras): method is arg 0.
+                    // call(String authority, String method, String arg, Bundle extras): method is arg 1.
+                    val nameIndex = if (method.parameterTypes.size == 4) 1 else 0
                     if (method.intercept { chain ->
-                            val name = chain.args.getOrNull(1) as? String
+                            val name = chain.args.getOrNull(nameIndex) as? String
                             if (name == METHOD_DEPTH) {
                                 val context = (chain.thisObject as? ContentProvider)?.context ?: HostApplication.get()
                                 val bundle = Bundle()
                                 val data = Guard.run("$TAG.depth", null as ByteArray?) { readDepthBytes(context) }
                                 if (data != null) bundle.putByteArray("data", data)
+                                note("$METHOD_DEPTH answered bytes=${data?.size ?: 0}")
                                 return@intercept bundle
                             }
                             val result = chain.proceed()
