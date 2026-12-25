@@ -17,6 +17,7 @@ import com.miko.ghost.xposed.hook.call
 import com.miko.ghost.xposed.hook.field
 import com.miko.ghost.xposed.hook.hookAllAfter
 import java.lang.ref.WeakReference
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -32,6 +33,20 @@ internal object LockWallpaperTracker {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var engine: WeakReference<Any>? = null
     private var listener: (() -> Unit)? = null
+    private val extraListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    fun addListener(onChanged: () -> Unit) {
+        extraListeners += onChanged
+    }
+
+    private fun notifyChanged() {
+        mainHandler.post {
+            Guard.run(TAG_CHANGED, Unit) {
+                listener?.invoke()
+                extraListeners.forEach { it() }
+            }
+        }
+    }
 
     @Volatile
     private var loggedCapture = false
@@ -88,7 +103,7 @@ internal object LockWallpaperTracker {
         }
         generation++
         updateScale(engine)
-        mainHandler.post { Guard.run(TAG_CHANGED, Unit) { listener?.invoke() } }
+        notifyChanged()
     }
 
     private fun updateScale(engine: Any) {
@@ -97,7 +112,7 @@ internal object LockWallpaperTracker {
         val next = if (zoomsOut) 1f + (maxScale() - 1f) * (1f - zoom) else 1f
         if (next == scale) return
         scale = next
-        mainHandler.post { Guard.run(TAG_CHANGED, Unit) { listener?.invoke() } }
+        notifyChanged()
     }
 
     private fun isLock(engine: Any): Boolean {

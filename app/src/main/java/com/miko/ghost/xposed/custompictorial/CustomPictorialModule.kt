@@ -156,22 +156,6 @@ object CustomPictorialModule {
         return if (file.canRead() && file.length() > 0) file else null
     }
 
-    /**
-     * True when the current wallpaper is "fake expand": the stored foreground equals the background (the whole
-     * picture). There is no separate depth layer then, so nothing may be drawn over the glass clock.
-     */
-    private fun isFlatWallpaper(context: Context?): Boolean {
-        val json = wallpaperJsonPath(context) ?: return false
-        return try {
-            val obj = JSONObject(File(json).readText())
-            val fg = obj.optString("wallpaperFg")
-            val bg = obj.optString("wallpaperBg")
-            fg.isNotEmpty() && fg == bg
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
     /** The foreground picture as stored by Custom Pictorial, in order of preference. */
     private fun sourceFiles(context: Context?): List<File> {
         val files = ArrayList<File>()
@@ -195,10 +179,8 @@ object CustomPictorialModule {
     }
 
     private fun readDepthBytes(context: Context?): ByteArray? {
-        if (isFlatWallpaper(context)) {
-            note("depth request: current wallpaper has no separate foreground layer")
-            return null
-        }
+        // The system side checks the picture itself (a cutout has transparent pixels), so a wallpaper without a
+        // depth layer (foreground == full picture) is rejected there instead of here.
         val local = sourceFiles(context)
         val source = local.firstOrNull { it.canRead() && it.length() > 0 }
         val bytes = source?.let { file ->

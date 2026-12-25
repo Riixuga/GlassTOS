@@ -1,5 +1,8 @@
 package com.miko.ghost.xposed.launcher
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
@@ -7,6 +10,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.os.SystemClock
 import android.view.View
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import com.miko.ghost.xposed.glass.ComposeLiquidGlass
 import com.miko.ghost.xposed.hook.Guard
 import com.miko.ghost.xposed.hook.HookEnv
@@ -50,6 +55,7 @@ object LauncherGlass {
     private const val DOCK_HELPER = "com.android.launcher3.TrHotseatBackgroundHelper"
     private const val HOTSEAT = "com.android.launcher3.TrHotseat"
     private const val FOLDER = "com.android.launcher3.folder.Folder"
+    private const val TR_FOLDER = "com.transsion.xlauncher.folder.TrFolder"
     private const val FOLDER_XOS = "com.transsion.launcher3.allapps.newarch.folder.TrNewAZCategoryFolder"
     private const val FOLDER_ICON = "com.android.launcher3.folder.FolderIcon"
     private const val FOLDER_ICON_XOS = "com.android.launcher3.folder.TrFolderIcon"
@@ -79,6 +85,10 @@ object LauncherGlass {
     private const val FOLDER_PANEL_PAD_DP = 14f
     private const val FOLDER_PANEL_RADIUS_DP = 32f
     private const val FOLDER_PANEL_KEY = 0x464f4c44
+    // The glass panel grows in when the folder opens and shrinks out when it closes, from its own centre.
+    private const val FOLDER_PANEL_OPEN_MS = 280L
+    private const val FOLDER_PANEL_CLOSE_MS = 200L
+    private const val FOLDER_PANEL_GROW_FROM = 0.55f
     private const val TAG_SHADE = "LauncherGlass.shade"
 
     private const val OPAQUE = 255
@@ -473,8 +483,72 @@ object LauncherGlass {
         return null
     }
 
-    private val folderPanelRect = RectF()
+    private class FolderPanelState {
+        // Panel bounds in folder coordinates, captured once per open so scrolling or swiping the folder content
+        // (scroll offsets, page slides, item scale animations) never moves the glass panel.
+        val rect = RectF()
+        var hasRect = false
+        var progress = 0f
+        var open = false
+        var animator: ValueAnimator? = null
+    }
+
+    private val folderPanels = WeakHashMap<View, FolderPanelState>()
     private var folderPanelLogged = false
+
+    // Grow in on open, shrink out on close. Called from the hooks on the launcher's open / close entry points.
+    private fun startFolderPanelOpen(folder: View) {
+        val state = folderPanels[folder] ?: FolderPanelState().also { folderPanels[folder] = it }
+        if (state.open && (state.animator?.isRunning == true || state.progress > 0.99f)) return
+        state.open = true
+        // Measure again on the next draw so the panel uses the settled layout of this open.
+        state.rect.setEmpty()
+        state.hasRect = false
+        animateFolderPanel(folder, state, 1f, FOLDER_PANEL_OPEN_MS, true)
+    }
+
+    private fun startFolderPanelClose(folder: View) {
+        val state = folderPanels[folder] ?: return
+        if (!state.open && state.animator?.isRunning == true) return
+        state.open = false
+        animateFolderPanel(folder, state, 0f, FOLDER_PANEL_CLOSE_MS, false)
+    }
+
+    private fun animateFolderPanel(folder: View, state: FolderPanelState, target: Float, durationMs: Long, opening: Boolean) {
+        state.animator?.cancel()
+        val start = state.progress.coerceIn(0f, 1f)
+        val distance = kotlin.math.abs(target - start)
+        if (distance < 0.001f) {
+            state.progress = target
+            if (target <= 0f) {
+                state.hasRect = false
+                state.rect.setEmpty()
+            }
+            if (folder.isAttachedToWindow) folder.invalidate()
+            return
+        }
+        val anim = ValueAnimator.ofFloat(start, target)
+        anim.duration = (durationMs * distance).toLong().coerceAtLeast(1L)
+        anim.interpolator = if (opening) DecelerateInterpolator(1.8f) else AccelerateInterpolator(1.6f)
+        anim.addUpdateListener { animation ->
+            state.progress = (animation.animatedValue as? Float) ?: target
+            if (folder.isAttachedToWindow) folder.invalidate()
+        }
+        anim.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (state.animator !== animation) return
+                state.animator = null
+                state.progress = target
+                if (target <= 0f) {
+                    state.hasRect = false
+                    state.rect.setEmpty()
+                }
+                if (folder.isAttachedToWindow) folder.invalidate()
+            }
+        })
+        state.animator = anim
+        anim.start()
+    }
 
     private fun installFolderBody(): Int {
         var hooks = 0
@@ -486,6 +560,37 @@ object LauncherGlass {
             }
             chain.proceed()
         }
+        // Open / close entry points of the launcher folder (XOS TrFolder and plain AOSP Folder).
+        val folderClasses = listOfNotNull(HookEnv.findClass(FOLDER), HookEnv.findClass(TR_FOLDER)).distinct()
+        val openMethods = (
+            folderClasses.mapNotNull { it.declaredIn("animateOpen", 0) } +
+                listOfNotNull(HookEnv.findClass(TR_FOLDER)?.declaredIn("openFolder", 1)) +
+                listOfNotNull(HookEnv.findClass(FOLDER)?.declaredIn("animateOpen", 2))
+            ).distinct()
+        hooks += openMethods.sumOf { method ->
+            hook(method) { chain ->
+                (chain.thisObject as? View)?.let { folder ->
+                    if (!isCategoryFolder(folder)) Guard.run(TAG_PANEL, Unit) { startFolderPanelOpen(folder) }
+                }
+                chain.proceed()
+            }
+        }
+        val closeMethods = folderClasses.flatMap { cls ->
+            listOfNotNull(
+                cls.declaredIn("onCloseBefore", 0),
+                cls.declaredIn("handleClose", 1),
+                cls.declaredIn("doCloseFolder", 0)
+            )
+        }.distinct()
+        hooks += closeMethods.sumOf { method ->
+            hook(method) { chain ->
+                (chain.thisObject as? View)?.let { folder ->
+                    if (!isCategoryFolder(folder)) Guard.run(TAG_PANEL, Unit) { startFolderPanelClose(folder) }
+                }
+                chain.proceed()
+            }
+        }
+        note("folder panel: open hooks=${openMethods.size} close hooks=${closeMethods.size}")
         // Folder.onDispatchDraw paints the stock rounded panel (Folder.mBackground, a GradientDrawable) over the
         // folder before the icons. The glass panel is drawn in dispatchDraw, so while the folder page is active the
         // stock panel is skipped: it would both cover the glass and leave the system background behind the icons.
@@ -524,7 +629,8 @@ object LauncherGlass {
         var current: View = child
         while (current !== folder) {
             val parent = current.parent as? View ?: return false
-            current.matrix.mapRect(out)
+            // Layout position only: the child matrices (page slide, item scale) are ignored so the panel keeps the
+            // same resting bounds. Scroll offsets are read only at capture time, before any swipe changes them.
             out.offset(current.left - parent.scrollX.toFloat(), current.top - parent.scrollY.toFloat())
             current = parent
         }
@@ -558,22 +664,36 @@ object LauncherGlass {
         // Only the home-screen folder (TrFolder / Folder) gets the glass panel. The App Library category folder
         // (TrNewAZCategoryFolder) keeps its stock panel and all of its icons.
         if (isCategoryFolder(folder)) return
+        val state = folderPanels[folder] ?: FolderPanelState().also {
+            // No open hook seen (other build): show the panel as before, without an entry animation.
+            it.open = true
+            it.progress = 1f
+            folderPanels[folder] = it
+        }
+        if (!state.open && state.progress <= 0.001f) return
         disableStockBlur(folder)
-        val rect = folderPanelRect
-        if (!folderContentBounds(folder, rect)) return
-        val alpha = folder.alpha.coerceIn(0f, 1f)
+        val rect = state.rect
+        // Capture the resting bounds once per open. Later scrolls, page swipes and item animations change the
+        // content transforms, but the cached rect keeps the panel still.
+        if (!state.hasRect) {
+            if (!folderContentBounds(folder, rect)) return
+            val captureDensity = folder.resources.displayMetrics.density
+            val capturePad = FOLDER_PANEL_PAD_DP * captureDensity
+            rect.inset(-capturePad, -capturePad)
+            if (folder.width > 0 && folder.height > 0) {
+                rect.intersect(0f, 0f, folder.width.toFloat(), folder.height.toFloat())
+            }
+            if (rect.width() < 8f || rect.height() < 8f) {
+                rect.setEmpty()
+                return
+            }
+            state.hasRect = true
+        }
+        val progress = state.progress.coerceIn(0f, 1f)
+        if (progress <= 0.001f) return
+        val alpha = folder.alpha.coerceIn(0f, 1f) * progress
         if (alpha <= 0.01f) return
         val density = folder.resources.displayMetrics.density
-        val pad = FOLDER_PANEL_PAD_DP * density
-        rect.inset(-pad, -pad)
-        // drawView takes view-local coordinates: it adds the folder's screen position itself, and the canvas of a
-        // view's dispatchDraw already carries the folder's open/close scale and translation. So the rect from
-        // folderContentBounds is used as-is; the glass then sits exactly behind the icons.
-        if (rect.width() < 8f || rect.height() < 8f) return
-        if (folder.width > 0 && folder.height > 0) {
-            if (rect.right <= 0f || rect.bottom <= 0f || rect.left >= folder.width || rect.top >= folder.height) return
-            rect.intersect(0f, 0f, folder.width.toFloat(), folder.height.toFloat())
-        }
         val radius = minOf(FOLDER_PANEL_RADIUS_DP * density, rect.width() / 2f, rect.height() / 2f)
         val surface = GlassConfig.surface(LauncherShapes.FOLDER_SURFACE)
         val tint = Color.argb(
@@ -583,23 +703,39 @@ object LauncherGlass {
             0
         )
         ComposeLiquidGlass.keepAlive(folder, true)
-        val drawn = ComposeLiquidGlass.drawView(
-            folder,
-            canvas,
-            rect.left,
-            rect.top,
-            rect.width(),
-            rect.height(),
-            FloatArray(8) { radius },
-            surface.blurRadiusPx,
-            tint,
-            surface.style,
-            alpha,
-            key = FOLDER_PANEL_KEY
-        )
+        // drawView takes view-local coordinates: it adds the folder's screen position itself, and the canvas of a
+        // view's dispatchDraw already carries the folder's open/close scale and translation. So the rect from
+        // folderContentBounds is used as-is; the glass then sits exactly behind the icons.
+        val scale = FOLDER_PANEL_GROW_FROM + (1f - FOLDER_PANEL_GROW_FROM) * progress
+        val centerX = rect.centerX()
+        val centerY = rect.centerY()
+        val layer = canvas.save()
+        if (scale != 1f) {
+            canvas.translate(centerX, centerY)
+            canvas.scale(scale, scale)
+            canvas.translate(-centerX, -centerY)
+        }
+        val drawn = try {
+            ComposeLiquidGlass.drawView(
+                folder,
+                canvas,
+                rect.left,
+                rect.top,
+                rect.width(),
+                rect.height(),
+                FloatArray(8) { radius },
+                surface.blurRadiusPx,
+                tint,
+                surface.style,
+                alpha,
+                key = FOLDER_PANEL_KEY
+            )
+        } finally {
+            canvas.restoreToCount(layer)
+        }
         if (!folderPanelLogged) {
             folderPanelLogged = true
-            HookEnv.log("LauncherGlass: folder panel on ${folder.javaClass.name} ${rect.width().roundToInt()}x${rect.height().roundToInt()} drawn=$drawn")
+            HookEnv.log("LauncherGlass: folder panel on ${folder.javaClass.name} ${rect.width().roundToInt()}x${rect.height().roundToInt()} drawn=$drawn anim=${state.progress}")
         }
     }
 

@@ -49,8 +49,11 @@ object DozeTracker {
         }
         hooks += HookEnv.findClass(STATE_CONTROLLER).hookAllAfter("setState") { chain, _ ->
             val state = chain.thisObject.call("getState") as? Int ?: return@hookAllAfter
+            if (state == statusBarState && stateKnown) return@hookAllAfter
             statusBarState = state
             stateKnown = true
+            // Lockscreen show / hide (keyguard <-> shade) must wake listeners (depth clock, lockscreen media).
+            listeners.forEach { it() }
         }
         return hooks
     }

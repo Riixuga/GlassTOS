@@ -7,8 +7,10 @@ import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -22,7 +24,9 @@ import com.miko.ghost.xposed.hook.HostApplication
 import com.miko.ghost.xposed.hook.callStatic
 import com.miko.ghost.xposed.hook.hookAllAfter
 import com.miko.ghost.xposed.hook.hookConstructorsAfter
+import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.max
 
@@ -61,6 +65,7 @@ object LockscreenDepth {
     private val overlays = WeakHashMap<View, DepthOverlay>()
     private val watched = WeakHashMap<View, Boolean>()
     private val clocks = WeakHashMap<View, Boolean>()
+    private val noted: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     private var foreground: Bitmap? = null
     private var loading = false
     private var reload = false
@@ -70,6 +75,10 @@ object LockscreenDepth {
     private var logged = false
     private var shownLogged = false
     private var noImageLogged = false
+
+    private fun note(message: String) {
+        if (noted.add(message)) HookEnv.log("$TAG: $message")
+    }
 
     private val retry = Runnable {
         retryScheduled = false
@@ -116,12 +125,18 @@ object LockscreenDepth {
         DozeTracker.addListener {
             mainHandler.post {
                 Guard.run(TAG, Unit) {
-                    apply()
-                    if (foreground == null) {
-                        loadForeground()
-                        ensureRetry()
+                    // Relock / wake: reload the picture (a new wallpaper may have been applied) and re-evaluate.
+                    if (GlassConfig.lockscreenClockActive && DozeTracker.statusBarState == 1 && !DozeTracker.isDozing) {
+                        loadForeground(force = true)
                     }
+                    apply()
+                    if (foreground == null) ensureRetry()
                 }
+            }
+        }
+        LockWallpaperTracker.addListener {
+            Guard.run(TAG, Unit) {
+                for (overlay in overlays.values.toList()) overlay.invalidate()
             }
         }
         HookEnv.log("$TAG: $hooks clock hooks")
@@ -141,6 +156,7 @@ object LockscreenDepth {
                 loading = false
                 reload = false
                 noImageLogged = false
+                shownLogged = false
                 lastAttempt = 0L
                 mainHandler.removeCallbacks(retry)
                 retryScheduled = false
@@ -161,6 +177,10 @@ object LockscreenDepth {
         return clock.isAttachedToWindow && clock.isShown && clock.windowVisibility == View.VISIBLE
     }
 
+    private fun removeOverlay(overlay: View) {
+        (overlay.parent as? ViewGroup)?.removeView(overlay)
+    }
+
     private fun attach(clock: View) {
         if (clock.javaClass.name != CLOCK_VIEW) return
         // Remember every clock instance even while the glass clock is off, so refresh() can attach it later.
@@ -173,7 +193,7 @@ object LockscreenDepth {
                 }
 
                 override fun onViewDetachedFromWindow(v: View) {
-                    overlays.remove(v)?.let { overlay -> (overlay.parent as? ViewGroup)?.removeView(overlay) }
+                    overlays.remove(v)?.let { overlay -> removeOverlay(overlay) }
                 }
             })
         }
@@ -181,18 +201,25 @@ object LockscreenDepth {
             overlays[clock]?.visibility = View.GONE
             return
         }
-        val root = clock.rootView as? ViewGroup ?: return
-        var overlay = overlays[clock]
-        if (overlay == null || overlay.parent == null) {
-            val created = DepthOverlay(clock.context)
-            overlays[clock] = created
-            root.addView(
-                created,
-                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            )
-            overlay = created
+        val root = clock.rootView as? ViewGroup
+        // Only attach once the clock is in its window: before that rootView is the clock itself, and an overlay
+        // parented there would stay inside the clock (clipped to its height and under its render effect).
+        if (clock.isAttachedToWindow && root != null && root !== clock) {
+            var overlay = overlays[clock]
+            if (overlay == null) {
+                overlay = DepthOverlay(clock.context)
+                overlays[clock] = overlay
+            }
+            if (overlay.parent !== root) {
+                removeOverlay(overlay)
+                root.addView(
+                    overlay,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+                note("overlay attached to ${root.javaClass.simpleName}")
+            }
+            overlay.setImage(foreground)
         }
-        overlay.setImage(foreground)
         loadForeground()
         apply()
     }
@@ -214,9 +241,21 @@ object LockscreenDepth {
         val image = foreground
         for ((clock, overlay) in overlays.toList()) {
             if (!clock.isAttachedToWindow) {
-                (overlay.parent as? ViewGroup)?.removeView(overlay)
+                removeOverlay(overlay)
                 overlays.remove(clock)
                 continue
+            }
+            val root = clock.rootView as? ViewGroup
+            if (root == null || root === clock) {
+                overlay.visibility = View.GONE
+                continue
+            }
+            if (overlay.parent !== root) {
+                removeOverlay(overlay)
+                root.addView(
+                    overlay,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
             }
             val show = image != null && onLockscreen(clock)
             if (!show) {
@@ -224,8 +263,8 @@ object LockscreenDepth {
                 continue
             }
             overlay.setImage(image)
-            overlay.visibility = View.VISIBLE
-            if (overlay.parent is ViewGroup) overlay.bringToFront()
+            if (overlay.visibility != View.VISIBLE) overlay.visibility = View.VISIBLE
+            overlay.bringToFront()
             if (!shownLogged) {
                 shownLogged = true
                 HookEnv.log("$TAG: depth foreground shown over the clock (${image.width}x${image.height})")
@@ -284,19 +323,25 @@ object LockscreenDepth {
     private fun load(context: Context): Bitmap? {
         val resolver = context.contentResolver
         val candidates = authorities(context)
+        val errors = ArrayList<String>()
         // 1. Ask Custom Pictorial's provider for the foreground PNG bytes (works across app sandboxes).
         for (authority in candidates) {
             val uri = Uri.parse("content://$authority")
             val data = try {
                 resolver.call(uri, METHOD_DEPTH, null, null)?.getByteArray("data")
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                errors.add("$authority:${t.javaClass.simpleName}")
                 null
             }
             if (data != null && data.isNotEmpty()) {
-                val image = BitmapFactory.decodeByteArray(data, 0, data.size)
-                if (image != null) return image
+                val image = decodeCutout(data, context)
+                if (image != null) {
+                    note("depth image from provider $authority")
+                    return image
+                }
             }
         }
+        if (errors.isNotEmpty()) note("provider depth call failed: ${errors.joinToString()}")
         // 2. Files the module mirrored, then the app's own device-protected files folder.
         val user = try {
             ActivityManager::class.java.callStatic("getCurrentUser") as? Int ?: 0
@@ -314,8 +359,11 @@ object LockscreenDepth {
         paths.add("/data/user/$user/$PKG/cache/temp_image_fg.png")
         paths.add("/data/user/$user/$PKG/files/fake_expand_temp_image_fg.png")
         for (path in paths) {
-            val image = decodeFile(path)
-            if (image != null) return image
+            val image = decodeCutoutFile(path, context)
+            if (image != null) {
+                note("depth image from file $path")
+                return image
+            }
         }
         // 3. The provider's normal wallpaper info: wallpaperFg / wallpaperConfig carries the foreground path.
         for (authority in candidates) {
@@ -334,9 +382,9 @@ object LockscreenDepth {
                 for (value in values) {
                     for (candidate in candidatesIn(value)) {
                         image = if (candidate.startsWith("content:")) {
-                            decodeUri(context, candidate)
+                            decodeCutoutUri(context, candidate)
                         } else {
-                            decodeFile(candidate)
+                            decodeCutoutFile(candidate, context)
                         }
                         if (image != null) break
                     }
@@ -347,6 +395,97 @@ object LockscreenDepth {
             if (found != null) return found
         }
         return null
+    }
+
+    private fun decodeCutout(data: ByteArray, context: Context): Bitmap? {
+        val image = decodeSampled(data, context) ?: return null
+        if (isCutout(image)) return image
+        image.recycle()
+        note("depth picture rejected: no transparent area (no separate depth layer)")
+        return null
+    }
+
+    private fun decodeSampled(data: ByteArray, context: Context): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        try {
+            BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        } catch (_: Throwable) {
+            return null
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inScaled = false
+        }
+        return try {
+            BitmapFactory.decodeByteArray(data, 0, data.size, options)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun sampleSize(width: Int, height: Int): Int {
+        val longest = max(width, height)
+        if (longest <= 0) return 1
+        val metrics = Resources.getSystem().displayMetrics
+        val limit = max(metrics.widthPixels, metrics.heightPixels) * 3 / 2
+        if (limit <= 0) return 1
+        var sample = 1
+        while (longest / (sample * 2) >= limit) sample *= 2
+        return sample
+    }
+
+    /** A depth foreground is a cutout of the wallpaper subject, so it has transparent pixels. */
+    private fun isCutout(bitmap: Bitmap): Boolean {
+        if (!bitmap.hasAlpha()) return false
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return false
+        val stepX = max(1, w / 16)
+        val stepY = max(1, h / 16)
+        var x = 0
+        while (x < w) {
+            if (transparent(bitmap, x, 0) || transparent(bitmap, x, h - 1)) return true
+            x += stepX
+        }
+        var y = 0
+        while (y < h) {
+            if (transparent(bitmap, 0, y) || transparent(bitmap, w - 1, y)) return true
+            y += stepY
+        }
+        val cols = 24
+        val rows = 24
+        for (r in 1 until rows) {
+            val py = (h * r / rows).coerceAtMost(h - 1)
+            for (c in 1 until cols) {
+                val px = (w * c / cols).coerceAtMost(w - 1)
+                if (transparent(bitmap, px, py)) return true
+            }
+        }
+        return false
+    }
+
+    private fun transparent(bitmap: Bitmap, x: Int, y: Int): Boolean {
+        val px = x.coerceIn(0, bitmap.width - 1)
+        val py = y.coerceIn(0, bitmap.height - 1)
+        return Color.alpha(bitmap.getPixel(px, py)) < 250
+    }
+
+    private fun decodeCutoutFile(path: String, context: Context): Bitmap? = try {
+        val clean = path.removePrefix("file://")
+        val file = java.io.File(clean)
+        if (file.canRead() && file.length() > 0) decodeCutout(file.readBytes(), context) else null
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun decodeCutoutUri(context: Context, uri: String): Bitmap? = try {
+        context.contentResolver.openInputStream(Uri.parse(uri))?.use { input ->
+            decodeCutout(input.readBytes(), context)
+        }
+    } catch (_: Throwable) {
+        null
     }
 
     private fun collectStrings(value: Any?, out: MutableList<String>, depth: Int = 0) {
@@ -379,23 +518,12 @@ object LockscreenDepth {
         return result
     }
 
-    private fun decodeFile(path: String): Bitmap? = try {
-        val clean = path.removePrefix("file://")
-        if (java.io.File(clean).canRead()) BitmapFactory.decodeFile(clean) else null
-    } catch (_: Throwable) {
-        null
-    }
-
-    private fun decodeUri(context: Context, uri: String): Bitmap? = try {
-        context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) }
-    } catch (_: Throwable) {
-        null
-    }
-
     /** Transparent, non-interactive layer that draws the depth foreground picture over the clock. */
     private class DepthOverlay(context: Context) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val matrix = Matrix()
+        private val src = RectF()
+        private val dst = RectF()
         private var image: Bitmap? = null
 
         // Same center zoom the lock wallpaper uses (LockscreenClockGlass.mapWallpaper), so the cutout stays aligned
@@ -409,6 +537,7 @@ object LockscreenDepth {
         init {
             isClickable = false
             isFocusable = false
+            isSoundEffectsEnabled = false
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
@@ -421,10 +550,32 @@ object LockscreenDepth {
         override fun onDraw(canvas: Canvas) {
             val bitmap = image ?: return
             if (width <= 0 || height <= 0 || bitmap.width <= 0 || bitmap.height <= 0) return
-            val cover = max(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
-            val scale = cover * maxZoom
-            matrix.setScale(scale, scale)
-            matrix.postTranslate(width / 2f - bitmap.width * scale / 2f, height / 2f - bitmap.height * scale / 2f)
+            src.set(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
+            val placed = LockWallpaperTracker.placement
+            val centerX = width / 2f
+            val centerY = height / 2f
+            if (placed != null && LockWallpaperTracker.source != null) {
+                val zoom = LockWallpaperTracker.scale
+                dst.set(
+                    centerX + (placed.left - centerX) * zoom,
+                    centerY + (placed.top - centerY) * zoom,
+                    centerX + (placed.right - centerX) * zoom,
+                    centerY + (placed.bottom - centerY) * zoom
+                )
+            } else {
+                val scale = max(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height) * maxZoom
+                val drawnWidth = bitmap.width * scale
+                val drawnHeight = bitmap.height * scale
+                val left = (width - drawnWidth) / 2f
+                val top = (height - drawnHeight) / 2f
+                dst.set(
+                    centerX + (left - centerX) * maxZoom,
+                    centerY + (top - centerY) * maxZoom,
+                    centerX + (left + drawnWidth - centerX) * maxZoom,
+                    centerY + (top + drawnHeight - centerY) * maxZoom
+                )
+            }
+            matrix.setRectToRect(src, dst, Matrix.ScaleToFit.FILL)
             canvas.drawBitmap(bitmap, matrix, paint)
         }
 
