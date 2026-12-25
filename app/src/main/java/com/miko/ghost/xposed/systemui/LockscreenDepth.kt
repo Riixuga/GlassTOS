@@ -152,7 +152,7 @@ object LockscreenDepth {
             val found = Guard.run("$TAG.provider", null as Bitmap?) {
                 val resolver = context.contentResolver
                 val values = ArrayList<String>()
-                for (method in listOf("current_wallpaper", "get_current_wallpaper", null)) {
+                for (method in listOf("current_wallpaper", "get_current_wallpaper")) {
                     val bundle = try {
                         resolver.call(uri, method, null, null)
                     } catch (_: Throwable) {
