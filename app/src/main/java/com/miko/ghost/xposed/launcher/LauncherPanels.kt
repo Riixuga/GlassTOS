@@ -487,12 +487,7 @@ object LauncherPanels {
     // The opened category folder. Its panel is the FrameLayout with the id az_category_folder_content_root; the
     // first child (az_category_folder_scrim) is the full screen dim and must not get glass.
     private fun applyLibraryPanel(folder: View) {
-        val id = folder.resources.getIdentifier(FOLDER_CONTENT_ROOT, "id", folder.context.packageName)
-        if (id == 0) return
-        val panel = folder.findViewById<View>(id) ?: return
-        stockBlurOff(folder)
-        stockBlurOff(panel)
-        glassOn(panel, PrefKeys.LAUNCHER_APP_LIBRARY, { GlassConfig.launcherAppLibraryTint }, false)
+        // The expanded App Library category folder keeps its stock panel: no glass in expand mode.
     }
 
     // ----- shared -------------------------------------------------------------------------------------------------

@@ -2,6 +2,7 @@ package com.miko.ghost.xposed
 
 import com.miko.ghost.xposed.hook.HookEnv
 import com.miko.ghost.xposed.apps.AppModule
+import com.miko.ghost.xposed.custompictorial.CustomPictorialModule
 import com.miko.ghost.xposed.ioslock.IOSLockModule
 import com.miko.ghost.xposed.launcher.LauncherModule
 import com.miko.ghost.xposed.systemui.SystemUiModule
@@ -46,6 +47,13 @@ class ModuleMain : XposedModule() {
                 if (!IOSLockModule.claim()) return
                 HookEnv.init(this, param.classLoader)
                 IOSLockModule.start(param.applicationInfo)
+            }
+
+            in CustomPictorialModule.PACKAGES -> {
+                if (processName != null && processName != param.packageName) return
+                if (!CustomPictorialModule.claim()) return
+                HookEnv.init(this, param.classLoader)
+                CustomPictorialModule.start(param.applicationInfo)
             }
 
         }

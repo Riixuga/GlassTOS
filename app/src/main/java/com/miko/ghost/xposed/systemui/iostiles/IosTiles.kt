@@ -221,6 +221,13 @@ object IosTiles {
             count += tileView.hookAllAfter("onLayout") { chain, _ ->
                 Guard.run("IosTiles.tileLayout", Unit) { onTileLaidOut(chain.thisObject) }
             }
+            // Newer builds (V2) reset the icon frame layout when the tile state changes; restyle right after.
+            count += tileView.hookAllAfter("updateIconFrameLayoutParams") { chain, _ ->
+                Guard.run("IosTiles.tileFrameLayout", Unit) { onTileStateChanged(chain.thisObject) }
+            }
+            count += tileView.hookAllAfter("updateIconFrameColors") { chain, _ ->
+                Guard.run("IosTiles.tileFrameColors", Unit) { onTileStateChanged(chain.thisObject) }
+            }
         }
         // While our editor or folder dialog is up, or for a touch that starts on the media card, the control
         // center must not intercept the gesture: its swipe would close quick settings and cut the interaction.

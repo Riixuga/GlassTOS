@@ -286,34 +286,40 @@ fun GlassPageScreen(page: GlassPage, viewModel: SettingsViewModel, onBack: () ->
                         Modifier
                             .fillMaxWidth()
                             .pressable(Role.Button) {
-                                viewModel.onStyleChange(null, StyleParam.BLUR_RADIUS, 4f)
-                                viewModel.onStyleChange(null, StyleParam.REFRACTION, 200f)
-                                viewModel.onStyleChange(null, StyleParam.REFLECTION, 20f)
-                                viewModel.onStyleChange(null, StyleParam.RIM, 50f)
-                                viewModel.onStyleChange(null, StyleParam.SHADOW, 50f)
+                                viewModel.onPreset(
+                                    mapOf(
+                                        StyleParam.BLUR_RADIUS to 4f,
+                                        StyleParam.REFRACTION to 200f,
+                                        StyleParam.REFLECTION to 20f,
+                                        StyleParam.RIM to 50f,
+                                        StyleParam.SHADOW to 50f
+                                    )
+                                )
                             }
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(stringResource(R.string.preset_liquid_glass), style = MaterialTheme.typography.titleSmall, color = OnInk, modifier = Modifier.weight(1f))
-                        Text(stringResource(R.string.preset_liquid_glass_summary), style = MaterialTheme.typography.bodySmall, color = OnInkMuted)
+                        Text(stringResource(R.string.preset_liquid_glass), style = MaterialTheme.typography.titleSmall, color = OnInk)
                     }
                     RowDivider()
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .pressable(Role.Button) {
-                                viewModel.onStyleChange(null, StyleParam.BLUR_RADIUS, 24f)
-                                viewModel.onStyleChange(null, StyleParam.REFRACTION, 200f)
-                                viewModel.onStyleChange(null, StyleParam.REFLECTION, 20f)
-                                viewModel.onStyleChange(null, StyleParam.RIM, 50f)
-                                viewModel.onStyleChange(null, StyleParam.SHADOW, 50f)
+                                viewModel.onPreset(
+                                    mapOf(
+                                        StyleParam.BLUR_RADIUS to 24f,
+                                        StyleParam.REFRACTION to 200f,
+                                        StyleParam.REFLECTION to 20f,
+                                        StyleParam.RIM to 50f,
+                                        StyleParam.SHADOW to 50f
+                                    )
+                                )
                             }
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(stringResource(R.string.preset_frosted), style = MaterialTheme.typography.titleSmall, color = OnInk, modifier = Modifier.weight(1f))
-                        Text(stringResource(R.string.preset_frosted_summary), style = MaterialTheme.typography.bodySmall, color = OnInkMuted)
+                        Text(stringResource(R.string.preset_frosted), style = MaterialTheme.typography.titleSmall, color = OnInk)
                     }
                 }
             }

@@ -809,39 +809,78 @@ internal class IosFolderDialog(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        scale = w / 1080f
         cards.clear()
-        val margin = 105f * scale
-        val gap = 43f * scale
-        val cardWidth = w - 2f * margin
-        val pill = 188f * scale
-        val square = (cardWidth - gap) / 2f
-        val squareHeight = 420f * scale
-        var y = 345f * scale
+        if (w <= 0 || h <= 0) return
+        // Lay the cards out on a 1080 wide virtual canvas, then fit that canvas into the real screen. The old code
+        // scaled only by the width, so in landscape (or on a short screen) the cards were bigger than the screen and
+        // only the first one was visible. Landscape uses two columns so the cards stay readable.
+        val landscape = w > h
+        val virtualWidth = 1080f
+        val columns = if (landscape) 2 else 1
+        val margin = if (landscape) 40f else 105f
+        val gap = if (landscape) 36f else 43f
+        val pillHeight = if (landscape) 150f else 188f
+        val squareHeight = if (landscape) 300f else 420f
+        val columnWidth = if (columns == 1) virtualWidth - 2f * margin else (virtualWidth - 2f * margin - gap) / 2f
+        val padTop = 40f
 
+        class Virtual(val ref: IosTileRef, val x0: Float, val y0: Float, val x1: Float, val y1: Float, val square: Boolean)
+        val virtualCards = ArrayList<Virtual>()
         val first = refOf(CONN_AIRPLANE)
-        if (first != null) {
-            cards.add(Card(first, RectF(margin, y, margin + cardWidth, y + pill), false))
-            y += pill + gap
-        }
         val squares = ArrayList<IosTileRef>()
-        for (conn in SQUARE_ORDER) {
-            val ref = refOf(conn)
-            if (ref != null) squares.add(ref)
-        }
-        var index = 0
-        while (index < squares.size) {
-            cards.add(Card(squares[index], RectF(margin, y, margin + square, y + squareHeight), true))
-            if (index + 1 < squares.size) {
-                cards.add(Card(squares[index + 1], RectF(margin + square + gap, y, margin + cardWidth, y + squareHeight), true))
+        for (conn in SQUARE_ORDER) refOf(conn)?.let { squares.add(it) }
+        val pills = ArrayList<IosTileRef>()
+        for (conn in PILL_ORDER) refOf(conn)?.let { pills.add(it) }
+
+        var usedHeight: Float
+        if (columns == 1) {
+            var y = padTop
+            fun row(items: List<IosTileRef>, square: Boolean, height: Float) {
+                if (items.isEmpty()) return
+                val cellWidth = (columnWidth - gap * (items.size - 1)) / items.size
+                items.forEachIndexed { index, ref ->
+                    val x0 = margin + index * (cellWidth + gap)
+                    virtualCards.add(Virtual(ref, x0, y, x0 + cellWidth, y + height, square))
+                }
+                y += height + gap
             }
-            y += squareHeight + gap
-            index += 2
+            first?.let { row(listOf(it), false, pillHeight) }
+            squares.chunked(2).forEach { row(it, true, squareHeight) }
+            pills.forEach { row(listOf(it), false, pillHeight) }
+            usedHeight = y - gap
+        } else {
+            val colY = FloatArray(columns) { padTop }
+            fun place(ref: IosTileRef, square: Boolean, height: Float) {
+                var col = 0
+                for (c in 1 until columns) if (colY[c] < colY[col]) col = c
+                val x0 = margin + col * (columnWidth + gap)
+                val y0 = colY[col]
+                virtualCards.add(Virtual(ref, x0, y0, x0 + columnWidth, y0 + height, square))
+                colY[col] = y0 + height + gap
+            }
+            first?.let { place(it, false, pillHeight) }
+            squares.forEach { place(it, true, squareHeight) }
+            pills.forEach { place(it, false, pillHeight) }
+            usedHeight = (colY.maxOrNull() ?: padTop) - gap
         }
-        for (conn in PILL_ORDER) {
-            val ref = refOf(conn) ?: continue
-            cards.add(Card(ref, RectF(margin, y, margin + cardWidth, y + pill), false))
-            y += pill + gap
+        val totalVirtual = usedHeight + 2f * padTop
+        val fit = minOf(w / virtualWidth, h / totalVirtual.coerceAtLeast(1f))
+        scale = fit
+        val offsetX = (w - virtualWidth * fit) / 2f
+        val offsetY = (h - totalVirtual * fit) / 2f
+        for (card in virtualCards) {
+            cards.add(
+                Card(
+                    card.ref,
+                    RectF(
+                        offsetX + card.x0 * fit,
+                        offsetY + card.y0 * fit,
+                        offsetX + card.x1 * fit,
+                        offsetY + card.y1 * fit
+                    ),
+                    card.square
+                )
+            )
         }
         for (card in cards) layoutCard(card)
         live = Array(cards.size) { RectF() }

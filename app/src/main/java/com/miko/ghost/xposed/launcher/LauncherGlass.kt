@@ -485,6 +485,9 @@ object LauncherGlass {
             chain.proceed()
         }
 
+    private val folderCanvasMatrix = android.graphics.Matrix()
+    private val folderLocation = IntArray(2)
+
     private fun drawFolderPanel(folder: View, canvas: Canvas) {
         val content = folder.field("mContent") as? View ?: return
         if (content.width <= 0 || content.height <= 0 || content.visibility != View.VISIBLE) return
@@ -492,14 +495,35 @@ object LauncherGlass {
         if (alpha <= 0.01f) return
         val density = folder.resources.displayMetrics.density
         val pad = FOLDER_PANEL_PAD_DP * density
+        // Use the folder's own background panel when the build has one: it already has the right size and follows
+        // the stock open/close animation. The content grid is only the fallback.
+        val background = folder.field("mBackground") as? View
+        val source = background?.takeIf { it.width > 0 && it.height > 0 && it.visibility == View.VISIBLE } ?: content
+        val fromBackground = source === background
         val rect = folderPanelRect
-        rect.set(0f, 0f, content.width.toFloat(), content.height.toFloat())
-        // The grid's own transform (scale / translation of the open animation), then its place in the folder.
-        content.matrix.mapRect(rect)
-        rect.offset(content.left.toFloat(), content.top.toFloat())
-        rect.inset(-pad, -pad)
+        rect.set(0f, 0f, source.width.toFloat(), source.height.toFloat())
+        // The view's own transform, then its place in the folder.
+        source.matrix.mapRect(rect)
+        rect.offset(source.left.toFloat(), source.top.toFloat())
+        if (!fromBackground) rect.inset(-pad, -pad)
+        // ComposeLiquidGlass.drawView works in screen coordinates and ignores the canvas transform, so the canvas
+        // matrix (folder open/close scale and translation) and the folder position are applied to the rect here.
+        folderCanvasMatrix.reset()
+        canvas.getMatrix(folderCanvasMatrix)
+        folderCanvasMatrix.mapRect(rect)
+        folder.getLocationOnScreen(folderLocation)
+        rect.offset(-folderLocation[0].toFloat(), -folderLocation[1].toFloat())
         if (rect.width() < 8f || rect.height() < 8f) return
-        val radius = minOf(FOLDER_PANEL_RADIUS_DP * density, rect.width() / 2f, rect.height() / 2f)
+        val root = folder.rootView
+        if (root.width > 0 && root.height > 0) {
+            if (rect.right <= 0f || rect.bottom <= 0f || rect.left >= root.width || rect.top >= root.height) return
+            rect.intersect(0f, 0f, root.width.toFloat(), root.height.toFloat())
+        }
+        val values = floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
+        folderCanvasMatrix.getValues(values)
+        val scale = kotlin.math.sqrt(kotlin.math.abs(values[0] * values[4] - values[1] * values[3]))
+            .let { if (it > 0.05f) it else 1f }
+        val radius = minOf(FOLDER_PANEL_RADIUS_DP * density * scale, rect.width() / 2f, rect.height() / 2f)
         val surface = GlassConfig.surface(LauncherShapes.FOLDER_SURFACE)
         val tint = Color.argb(
             (GlassConfig.folderTint * LauncherShapes.TINT_SCALE * OPAQUE).roundToInt().coerceIn(0, OPAQUE),
@@ -524,7 +548,7 @@ object LauncherGlass {
         )
         if (!folderPanelLogged) {
             folderPanelLogged = true
-            HookEnv.log("LauncherGlass: folder panel on ${folder.javaClass.name} ${rect.width().roundToInt()}x${rect.height().roundToInt()} drawn=$drawn")
+            HookEnv.log("LauncherGlass: folder panel on ${folder.javaClass.name} ${rect.width().roundToInt()}x${rect.height().roundToInt()} source=${if (fromBackground) "background" else "content"} drawn=$drawn")
         }
     }
 

@@ -103,6 +103,16 @@ class SettingsViewModel(
         viewModelScope.launch { setStyle(surface, param, null) }
     }
 
+    /** Applies a preset to every page: sets the global value and clears the per-surface overrides. */
+    fun onPreset(values: Map<StyleParam, Float>) {
+        viewModelScope.launch {
+            for ((param, value) in values) {
+                setStyle(null, param, value)
+                for (surface in GlassSurface.entries) setStyle(surface, param, null)
+            }
+        }
+    }
+
     fun onPerformance(mode: PerformanceMode) {
         viewModelScope.launch { setPerformanceMode(mode) }
     }

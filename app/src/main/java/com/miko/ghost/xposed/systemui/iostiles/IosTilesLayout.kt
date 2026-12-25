@@ -45,7 +45,17 @@ internal class IosBody(
 )
 
 /** Cell geometry read from the live layout. One cell is [pitchX] by [pitchY], with a [gapX] / [gapY] gap inside it. */
-internal class IosMetrics(val pitchX: Int, val pitchY: Int, val inset: Int, val gapX: Int, val gapY: Int, val columns: Int = 4)
+internal class IosMetrics(
+    val pitchX: Int,
+    val pitchY: Int,
+    val inset: Int,
+    val gapX: Int,
+    val gapY: Int,
+    val columns: Int = 4,
+    /** Cell pitch the stock layout measured its tiles with; natural tile sizes are read against this. */
+    val basePitchX: Int = pitchX,
+    val basePitchY: Int = pitchY
+)
 
 internal class IosItem(
     val id: String,
@@ -144,23 +154,40 @@ internal object IosLayout {
     }
 
     fun metrics(body: IosBody): IosMetrics? {
-        // The stock tile layout may have a different column count in landscape; the iOS arrangement keeps its own four
-        // columns, so only the cell size (from the header group) is needed here.
-        val gapX = body.header.field("mCellMarginHorizontal") as? Int ?: return null
-        val gapY = body.header.field("mCellMarginVertical") as? Int ?: return null
-        val inset = body.header.field("mSidePadding") as? Int ?: return null
-        val oneCell = body.group?.field("mOneCellWidth") as? Int ?: return null
-        if (oneCell <= 0) return null
-        val pitchX = oneCell + gapX
-        val pitchY = oneCell + gapY
-        val cellWidth = body.tiles.field("mCellWidth") as? Int
-        if (cellWidth != null && abs(cellWidth - pitchX) > 2) return null
-        val cellHeight = body.tiles.field("mCellHeight") as? Int
-        val marginY = body.tiles.field("mCellMarginVertical") as? Int ?: 0
-        if (cellHeight != null && abs(cellHeight + marginY - pitchY) > 2) return null
+        // Screen sizes and stock builds differ in rounding and in the column count of the tile layout. The stock
+        // values are only a starting point: the cell size must fit the panel, and a missing stock value must not turn
+        // the whole arrangement (and the folder) off.
+        val header = body.header
+        val tiles = body.tiles
+        val gapX = (header.field("mCellMarginHorizontal") as? Int)?.takeIf { it > 0 }
+            ?: (tiles.field("mCellMarginHorizontal") as? Int)?.takeIf { it > 0 } ?: 0
+        val gapY = (header.field("mCellMarginVertical") as? Int)?.takeIf { it > 0 }
+            ?: (tiles.field("mCellMarginVertical") as? Int)?.takeIf { it > 0 } ?: gapX
+        val inset = (header.field("mSidePadding") as? Int)?.takeIf { it >= 0 }
+            ?: (header.paddingLeft.takeIf { it >= 0 } ?: 0)
+        val stockWidth = (body.group?.field("mOneCellWidth") as? Int)?.takeIf { it > 0 }
+            ?: (tiles.field("mCellWidth") as? Int)?.takeIf { it > 0 }
+            ?: (header.width.takeIf { it > 0 }?.let { (it - 2 * inset - 3 * gapX) / 4 })
+            ?: return null
+        val stockCellHeight = (tiles.field("mCellHeight") as? Int)?.takeIf { it > 0 } ?: stockWidth
         val landscape = body.content.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val columns = if (landscape) 6 else 4
-        return IosMetrics(pitchX, pitchY, inset, gapX, gapY, columns)
+        var pitchX = stockWidth + gapX
+        var pitchY = stockCellHeight + gapY
+        val widthPx = (tiles.width.takeIf { it > 0 } ?: header.width)
+        if (widthPx > 0) {
+            val maxPitch = (widthPx - 2 * inset) / columns
+            if (maxPitch > 0) {
+                // In landscape the stock grid can have fewer columns with larger cells: shrink the pitch so six
+                // columns fit inside the panel on every screen size.
+                if (pitchX > maxPitch) pitchX = maxPitch
+                if (pitchY > maxPitch) pitchY = maxPitch
+            }
+        }
+        // Square cells: the iOS grid always uses square cells, whatever the stock layout did.
+        pitchY = pitchX
+        if (pitchX <= 0) return null
+        return IosMetrics(pitchX, pitchY, inset, gapX, gapY, columns, stockWidth + gapX, stockCellHeight + gapY)
     }
 
     private fun normalize(text: String): String = text.lowercase().filter { it.isLetterOrDigit() }
@@ -261,8 +288,8 @@ internal object IosLayout {
         var rows = 1
         if (!absorbed) {
             val original = originalSize(view)
-            cols = spanOf(original.first, m.gapX, m.pitchX)
-            rows = spanOf(original.second, m.gapY, m.pitchY)
+            cols = spanOf(original.first, m.gapX, m.basePitchX)
+            rows = spanOf(original.second, m.gapY, m.basePitchY)
             val chosen = IosTilesStore.sizeOf(id)
             if (chosen != null) {
                 cols = chosen.cols
@@ -319,8 +346,8 @@ internal object IosLayout {
     private fun blockItem(id: String, view: View, m: IosMetrics, order: Int): IosItem {
         // The media card may be measured to a stretched size by the layout, so its natural size is the first one seen.
         val natural = if (id == ID_MEDIA) originalSize(view) else Pair(view.measuredWidth, view.measuredHeight)
-        var cols = spanOf(natural.first, m.gapX, m.pitchX)
-        var rows = spanOf(natural.second, m.gapY, m.pitchY)
+        var cols = spanOf(natural.first, m.gapX, m.basePitchX)
+        var rows = spanOf(natural.second, m.gapY, m.basePitchY)
         if (id == ID_MEDIA) {
             // Our own exact measure of a stretched media card must not be read back as its natural size.
             val chosen = IosTilesStore.sizeOf(id)
@@ -428,8 +455,13 @@ internal object IosLayout {
         for (item in items) {
             if (!done.contains(item.id)) flow.add(item)
         }
+        // Bigger blocks first, then the rest in reading order. A wide / big block placed after single tiles would
+        // leave holes in the rows and push the last tiles far down; this packs them without gaps.
         flow.sortWith(
-            compareBy<IosItem>({ if (it.owner == OWNER_TILES) 0 else 1 }, { it.priority }, { it.order })
+            compareByDescending<IosItem> { it.cols * it.rows }
+                .thenBy { if (it.owner == OWNER_TILES) 0 else 1 }
+                .thenBy { it.priority }
+                .thenBy { it.order }
         )
         for (item in flow) {
             var placed = false

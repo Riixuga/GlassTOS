@@ -438,8 +438,6 @@
     <string name="donate_url" translatable="false">https://sociabuzz.com/mikobatagore</string>
     <string name="preset_liquid_glass">Liquid glass</string>
     <string name="preset_frosted">Frosted</string>
-    <string name="preset_liquid_glass_summary">Blur 10%, rim 50, shadow 50, reflection 20, refraction 200</string>
-    <string name="preset_frosted_summary">Frosted: blur 60%</string>
     <string name="advance_settings">Advance settings</string>
     <string name="not_hooked">Not hooked</string>
 </resources>
